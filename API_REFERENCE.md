@@ -508,7 +508,7 @@ file_cache), and error logging.
 ### Constructor
 
 ```python
-ApplierRunner(db_name=None, uid=None, data=None, force=False)
+ApplierRunner(db_name=None, uid=None, data=None, force=False, *, activation='policy')
 ```
 
 | Parameter | Type         | Description |
@@ -517,6 +517,63 @@ ApplierRunner(db_name=None, uid=None, data=None, force=False)
 | `uid`     | `int` or `None` | User UID. |
 | `data`    | `dict` or `None` | Plain dict; when given, no dconf access is performed. |
 | `force`   | `bool` | If `True`, read from the specified database only (bypass merged profile) and re-apply even if target state is already reached. Default `False`. |
+| `activation` | `str` | `policy` preserves the legacy enablement gates. `explicit` requires a separately adapted component; it is not authorization or privilege elevation. |
+
+### Policy and explicit activation
+
+`ExecutionContext(activation='policy')` is an immutable caller-supplied value,
+not a registry key. Normal `gpoa`/GPO discovery still uses policy mode. Adapted
+constructors receive the context **before** computing their enablement; explicit
+mode bypasses only the module/GlobalExperimental gate, without manufacturing
+GPO flags or changing semantic parameters such as `Enabled=0`. `force` is separate.
+
+The initial built-in pilot supports **machine NTP only**. Other components,
+including Firewall and KDE, fail as unsupported before source reads or
+construction. Custom prefixes and user NTP execution are not supported yet.
+
+```python
+from gpoa_lib import ApplierRunner
+
+runner = ApplierRunner(activation='explicit', data={
+    'Software/Policies/Microsoft/W32time/Parameters': {'Type': 'NTP'},
+    'Software/Policies/Microsoft/W32time/TimeProviders/NtpClient': {'Enabled': 1},
+})
+checked = runner.check('ntp')  # Routing/capability only; no source or OS writes.
+if not checked:
+    raise RuntimeError(checked.error)
+result = runner.run('ntp')    # Actually starts the already configured client.
+if not result:
+    raise RuntimeError(result.error)
+```
+
+Explicit inputs are read strictly from the supplied dictionary (even `{}`) or
+the named database, with native types, no merged-profile fallback, and only the
+declared branches/exact keys. Selected keys must include all dependencies.
+Creation validates the selected NTP operation and required binaries before any
+commands: `Type=NTP`, exactly one client/server `Enabled`, integer/string `0/1`.
+Client `0/1` stops/starts the existing client configuration; server `0` selects
+the client role, while server `1` also consumes one `NtpServer=host,flags` address.
+The existing writer does **not** consume an address in the client operation,
+so such assignments, lists of servers, unknown fields and incomplete inputs are
+rejected rather than silently ignored. No clock synchronization is certified.
+
+Explicit role operations run `control chrony client/server` and then
+`systemctl try-restart chronyd`, rather than relying on a helper's implicit
+restart. Disabling server access does not start a stopped daemon. Server enable
+adds/activates the requested source **after** the restart; an existing source
+(Chrony status `511`, exit 1) is accepted, but other errors fail the operation.
+There is no global `chronyc offline`. The address is a runtime setting, not a
+persistent edit to `chrony.conf`; a role restart reloads configured sources and
+can discard other runtime-only sources. Reapplying restores the selected source.
+
+Explicit `run()` succeeds only for structured `applied` without error or any
+non-success items; negative structured results remain in `Result.data`.
+Constructor/command failures are visible failures, not empty-policy success.
+Policy-mode result behavior stays backward compatible. Legacy `run_auto()`
+returns a name rather than an outcome and is deliberately rejected in explicit
+mode; use `check()`/`run()` instead. There is no automatic retry, rollback,
+resource ownership arbitration, or guarantee of atomic multi-command execution.
+The caller must obtain authorization separately (for example via Alterator).
 
 ### Methods
 
@@ -650,7 +707,8 @@ are unchanged. Callers must explicitly use this new API to dispatch plugins.
 ```python
 ApplierPluginRunner(db_name=None, uid=None, data=None, force=False,
                     registrations=None)
-PluginRegistration(name, module, branches, contexts=('machine',), file_cache=False)
+PluginRegistration(name, module, branches, contexts=('machine',), file_cache=False,
+                   activation_contract='independent')
 ```
 
 - `data`: section dictionary; takes precedence over `db_name`, even when empty.
@@ -675,6 +733,20 @@ PluginRegistration(name, module, branches, contexts=('machine',), file_cache=Fal
 - `branches`: allowed registry subtrees. `contexts` declares `machine` and/or
   `user`. `file_cache=True` explicitly requests a cache at creation time;
   by default factories receive `None`.
+- `activation_contract='independent'`: the registered plugin is declared not to
+  need GPO enablement adaptation. Legacy factories keep their
+  three/four-argument signature. This declaration does not disable internal
+  checks in arbitrary plugins. For an adapted gated plugin use `'context'`:
+  its factory must accept keyword `execution_context` and pass the exact immutable
+  value to the base constructor before any activation decisions. `check()`
+  validates the signature; `create()` verifies forwarding before application.
+  A signature alone is not proof that a factory constructs a usable plugin.
+
+`ApplierPluginRunner.execution_context` always describes explicit caller intent.
+Factories accepting `execution_context` receive it; older independent factories
+need no change. An independent legacy `**kwargs` factory receives no new context
+keyword unless it declares that parameter explicitly. A `'context'` registration
+may opt in through `**kwargs`. Normal GPO plugin-manager calls still default to policy mode.
 
 ### Methods
 
@@ -749,7 +821,8 @@ Abstract base class for all plugins (built-in and external).  Provides
 ### Constructor
 
 ```python
-plugin(dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None)
+plugin(dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None,
+       *, execution_context=None)
 ```
 
 | Parameter        | Type   | Description |
@@ -836,7 +909,8 @@ automatically.
 ### Constructor
 
 ```python
-FrontendPlugin(dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None)
+FrontendPlugin(dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None,
+               *, execution_context=None)
 ```
 
 ### Abstract Methods

@@ -60,6 +60,44 @@ errors or failed/skipped items as success. Other structured outcomes remain
 available in `Result.data`; bool/None do not confirm application. See
 `API_REFERENCE.md` for source selection, preflight and trust boundaries.
 
+For plugins with an automatic activation gate, register
+`activation_contract='context'` and accept keyword `execution_context` in the
+factory **and** constructor. Forward it before computing enablement:
+
+```python
+from gpoa_lib import FrontendPlugin, StorageAdapter, ApplierResult
+from gpoa_lib.frontend.applier_frontend import check_enabled
+
+class AdaptedPlugin(FrontendPlugin):
+    def __init__(self, data, username=None, fs_file_cache=None, registry_path=None,
+                 *, execution_context=None):
+        super().__init__(data, username, fs_file_cache, registry_path,
+                         execution_context=execution_context)
+        self.enabled = check_enabled(StorageAdapter.from_dict(data), 'ExampleApplier', True,
+                                     execution_context=self.execution_context)
+
+    def run(self):
+        if not self.enabled:
+            return ApplierResult.skipped('example')
+        # Replace with validated application; do not claim success for a stub.
+        return ApplierResult.not_implemented('example')
+
+def create_machine_applier(data, username=None, fs_file_cache=None, registry_path=None,
+                           *, execution_context=None):
+    return AdaptedPlugin(data, username, fs_file_cache, registry_path,
+                         execution_context=execution_context)
+```
+
+The skeleton does not implement the operation and honestly reports that fact.
+Without a supplied context the base defaults to policy mode, so
+normal GPO factories keep their existing gates. Do not flip private enablement
+fields after construction, invent registry flags, or interpret `force` as
+activation. `activation_contract='independent'` remains the default for plugins
+that already work without domain enablement. It is a declaration
+by trusted registration code, not proof that arbitrary plugin code is independent.
+Explicit activation grants no privileges and does not replace value validation,
+dependencies, context support or external authorization.
+
 ## Creating a Simple Plugin
 
 ### Example: Basic Plugin with Logging

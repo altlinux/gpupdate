@@ -494,7 +494,7 @@ writer.clear().write({'Section': {'key': 'val'}}).compile()
 ### Конструктор
 
 ```python
-ApplierRunner(db_name=None, uid=None, data=None, force=False)
+ApplierRunner(db_name=None, uid=None, data=None, force=False, *, activation='policy')
 ```
 
 | Параметр  | Тип         | Описание |
@@ -503,6 +503,64 @@ ApplierRunner(db_name=None, uid=None, data=None, force=False)
 | `uid`     | `int` или `None` | UID пользователя. |
 | `data`    | `dict` или `None` | Словарь; при указании доступ к dconf не выполняется. |
 | `force`   | `bool` | Если `True`, читать только из указанной базы (обход объединённого профиля) и повторно применять, даже если целевое состояние уже достигнуто. По умолчанию `False`. |
+| `activation` | `str` | `policy` сохраняет прежние условия включения. `explicit` разрешён только адаптированным компонентам; не является авторизацией или повышением привилегий. |
+
+### Активация policy и explicit
+
+`ExecutionContext(activation='policy')` — неизменяемый параметр доверенного
+вызывающего кода, а не ключ реестра. Обычный `gpoa`/GPO остаётся в режиме policy.
+Адаптированный конструктор получает контекст **до** вычисления включённости.
+Explicit обходит только переключатель модуля/GlobalExperimental, не подставляет
+GPO-флаги и не меняет смысл параметров вроде `Enabled=0`. `force` — отдельный флаг.
+
+Первый встроенный пилот — **только машинный NTP**. Firewall, KDE и остальные
+неадаптированные компоненты отклоняются до чтения источника и создания объекта.
+User NTP и произвольные префиксы пока не поддерживаются.
+
+```python
+from gpoa_lib import ApplierRunner
+
+runner = ApplierRunner(activation='explicit', data={
+    'Software/Policies/Microsoft/W32time/Parameters': {'Type': 'NTP'},
+    'Software/Policies/Microsoft/W32time/TimeProviders/NtpClient': {'Enabled': 1},
+})
+checked = runner.check('ntp')  # Только маршрут/возможность; без чтения источника и записей.
+if not checked:
+    raise RuntimeError(checked.error)
+result = runner.run('ntp')    # Реально запускает уже настроенный клиент.
+if not result:
+    raise RuntimeError(result.error)
+```
+
+Explicit строго читает переданный словарь (даже `{}`) или указанную базу с
+сохранением native-типов, без fallback к объединённому профилю; передаёт только
+заявленные ветки/выбранные точные ключи. Выборка должна содержать все зависимости.
+До команд создание проверяет операцию и необходимые бинарники: `Type=NTP`,
+ровно один client/server `Enabled`, целое/строковое `0/1`. Client `0/1`
+останавливает/запускает существующую конфигурацию; server `0` выбирает роль
+клиента, server `1` также использует один адрес `NtpServer=host,flags`.
+Прежний writer **не** использует адрес в client-операции, поэтому такие назначения,
+списки серверов, неизвестные поля и неполный ввод отклоняются, а не игнорируются.
+Реальная синхронизация часов этим не подтверждается.
+
+Explicit-операции роли выполняют `control chrony client/server`, затем
+`systemctl try-restart chronyd`, не полагаясь на неявный рестарт helper.
+Отключение серверного доступа не запускает остановленный демон. При включении
+сервера выбранный источник добавляется/активируется **после** рестарта.
+Существующий источник (ответ Chrony `511`, exit 1) допустим, остальные ошибки
+означают отказ. Общего `chronyc offline` нет. Адрес задаётся в runtime, а не
+сохраняется в `chrony.conf`; рестарт роли перечитывает настроенные источники и
+может удалить другие runtime-only источники. Повторный вызов восстанавливает
+выбранный источник.
+
+Explicit `run()` успешен только при структурированном `applied`, отсутствии
+ошибки и результате `success` у всех items; отрицательный результат сохраняется в
+`Result.data`. Ошибки конструктора/команд не превращаются в успешную пустую
+политику. Policy сохраняет прежнюю семантику результатов. Старый `run_auto()`
+возвращает имя, а не результат, поэтому в explicit отклоняется: используйте
+`check()`/`run()`. Нет автоматического retry/rollback, разрешения конфликтов
+writers или атомарности цепочки команд. Авторизация остаётся обязанностью
+вызывающего приложения, например Alterator.
 
 ### Методы
 
@@ -631,7 +689,8 @@ print(name)  # 'control'
 ```python
 ApplierPluginRunner(db_name=None, uid=None, data=None, force=False,
                     registrations=None)
-PluginRegistration(name, module, branches, contexts=('machine',), file_cache=False)
+PluginRegistration(name, module, branches, contexts=('machine',), file_cache=False,
+                   activation_contract='independent')
 ```
 
 - `data` — словарь секций, приоритетнее `db_name`, даже если пустой. Создаваемый
@@ -657,6 +716,21 @@ PluginRegistration(name, module, branches, contexts=('machine',), file_cache=Fal
 - `branches` — разрешённые поддеревья реестра; `contexts` — `machine` и/или
   `user`. При `file_cache=True` кэш создаётся во время создания плагина;
   по умолчанию фабрике передаётся `None`.
+- `activation_contract='independent'` означает, что зарегистрированный плагин
+  не требует адаптации GPO-переключателей. Старые фабрики с
+  тремя/четырьмя аргументами сохраняются. Декларация не отключает внутренние
+  проверки произвольного плагина. Для адаптированного gated-плагина задайте
+  `'context'`: фабрика обязана принять keyword `execution_context` и передать
+  **тот же** неизменяемый объект базовому конструктору до вычисления включённости.
+  `check()` проверяет сигнатуру, `create()` — передачу контекста до применения.
+  Одна сигнатура ещё не доказывает работоспособность создаваемого объекта.
+
+`ApplierPluginRunner.execution_context` всегда описывает explicit-намерение
+вызывающего кода. Поддерживающая `execution_context` фабрика получает его;
+старые независимые фабрики не требуют изменений. В старую independent-фабрику
+с `**kwargs` новый keyword не добавляется без явно объявленного параметра.
+Регистрация `'context'` может принять его через `**kwargs`. Обычный GPO plugin manager
+по-прежнему использует policy по умолчанию.
 
 ### Методы
 
@@ -732,7 +806,8 @@ Backend должен проверить маршрутизацию всех вы
 ### Конструктор
 
 ```python
-plugin(dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None)
+plugin(dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None,
+       *, execution_context=None)
 ```
 
 | Параметр         | Тип    | Описание |
@@ -817,7 +892,8 @@ plugin(dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None
 ### Конструктор
 
 ```python
-FrontendPlugin(dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None)
+FrontendPlugin(dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None,
+               *, execution_context=None)
 ```
 
 ### Абстрактные методы

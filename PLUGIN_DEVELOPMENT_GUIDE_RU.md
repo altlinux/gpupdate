@@ -62,6 +62,44 @@ items. Остальные структурированные статусы со
 bool/None не подтверждают применение. Источники данных, preflight и границы
 доверия описаны в `API_REFERENCE_RU.md`.
 
+Для плагина с автоматическим gate задайте `activation_contract='context'`.
+Фабрика и конструктор должны принимать keyword `execution_context` и передавать
+его до вычисления включённости:
+
+```python
+from gpoa_lib import FrontendPlugin, StorageAdapter, ApplierResult
+from gpoa_lib.frontend.applier_frontend import check_enabled
+
+class AdaptedPlugin(FrontendPlugin):
+    def __init__(self, data, username=None, fs_file_cache=None, registry_path=None,
+                 *, execution_context=None):
+        super().__init__(data, username, fs_file_cache, registry_path,
+                         execution_context=execution_context)
+        self.enabled = check_enabled(StorageAdapter.from_dict(data), 'ExampleApplier', True,
+                                     execution_context=self.execution_context)
+
+    def run(self):
+        if not self.enabled:
+            return ApplierResult.skipped('example')
+        # Замените на реальную проверенную операцию; заглушка не является успехом.
+        return ApplierResult.not_implemented('example')
+
+def create_machine_applier(data, username=None, fs_file_cache=None, registry_path=None,
+                           *, execution_context=None):
+    return AdaptedPlugin(data, username, fs_file_cache, registry_path,
+                         execution_context=execution_context)
+```
+
+Шаблон пока не реализует операцию и честно возвращает `not_implemented`.
+Без переданного контекста базовый класс использует policy, и обычные GPO-фабрики
+сохраняют прежние gates. Не меняйте приватные поля включённости после создания,
+не подставляйте GPO-флаги и не используйте `force` как активацию.
+`activation_contract='independent'` остаётся значением по умолчанию для уже
+независимых плагинов. Это заявление доверенной регистрации,
+а не доказательство отсутствия внутренних зависимостей у произвольного плагина.
+Explicit не даёт привилегий и не заменяет валидацию, зависимости, поддержку
+контекста и авторизацию вызывающего приложения.
+
 ## Создание простого плагина
 
 ### Пример: Базовый плагин с логированием
