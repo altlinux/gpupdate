@@ -30,6 +30,36 @@ Main Python file:       device_control_applier.py
 
 For example, the `gpoa-plugin-udev` package installs `udev_applier.py`.
 
+### Explicit API execution
+
+`ApplierPluginRunner` is an additional administrative API; it does not change
+normal GPO plugin discovery or its enablement switches. The trusted caller
+registers an entrypoint, readable branches and supported contexts:
+
+```python
+from gpoa_lib import ApplierPluginRunner, PluginRegistration
+
+registration = PluginRegistration(
+    'example', 'example_applier', ('Software/BaseALT/Policies/Example',),
+    contexts=('machine',), file_cache=False,
+)
+runner = ApplierPluginRunner(db_name='local', registrations=[registration])
+result = runner.run('example', keys=['Software/BaseALT/Policies/Example/Setting'])
+```
+
+Provide `create_machine_applier` and/or `create_user_applier` returning a
+`FrontendPlugin` (or the original `plugin` base), or a common `create_plugin`. Three-argument factories keep
+working. An optional fourth `registry_path` argument enables full-branch
+overrides; use that path instead of ignoring it. A missing user factory or
+`None` result must not be worked around with a machine-context fallback.
+
+Declare all required branches and contexts; the instance receives only the
+caller's selected values, not the whole database. File cache creation is opt-in.
+Return an honest `ApplierResult`: the explicit API accepts only `applied` without
+errors or failed/skipped items as success. Other structured outcomes remain
+available in `Result.data`; bool/None do not confirm application. See
+`API_REFERENCE.md` for source selection, preflight and trust boundaries.
+
 ## Creating a Simple Plugin
 
 ### Example: Basic Plugin with Logging

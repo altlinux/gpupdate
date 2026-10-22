@@ -13,19 +13,20 @@
 3. [StorageAdapter](#storageadapter)
 4. [StorageWriter](#storagewriter)
 5. [ApplierRunner](#applierrunner)
-6. [plugin (абстрактный базовый класс)](#plugin)
-7. [FrontendPlugin](#frontendplugin)
-8. [applier_frontend](#applier_frontend)
-9. [DualContextApplier](#dualcontextapplier)
-10. [plugin_manager](#plugin_manager)
-11. [Dconf_registry](#dconf_registry)
-12. [GppStateManager](#gppstatemanager)
-13. [DynamicAttributes / RegistryKeyMetadata](#dynamicattributes--registrykeymetadata)
-14. [Типы данных](#типы-данных)
-15. [Фильтры (FilterChecker)](#фильтры)
-16. [TimedExecution](#timedexecution)
-17. [Вспомогательные функции](#вспомогательные-функции)
-18. [Функции путей](#функции-путей)
+6. [ApplierPluginRunner / PluginRegistration](#applierpluginrunner--pluginregistration)
+7. [plugin (абстрактный базовый класс)](#plugin)
+8. [FrontendPlugin](#frontendplugin)
+9. [applier_frontend](#applier_frontend)
+10. [DualContextApplier](#dualcontextapplier)
+11. [plugin_manager](#plugin_manager)
+12. [Dconf_registry](#dconf_registry)
+13. [GppStateManager](#gppstatemanager)
+14. [DynamicAttributes / RegistryKeyMetadata](#dynamicattributes--registrykeymetadata)
+15. [Типы данных](#типы-данных)
+16. [Фильтры (FilterChecker)](#фильтры)
+17. [TimedExecution](#timedexecution)
+18. [Вспомогательные функции](#вспомогательные-функции)
+19. [Функции путей](#функции-путей)
 
 ---
 
@@ -39,6 +40,8 @@ from gpoa_lib import (
     StorageAdapter,
     StorageWriter,
     ApplierRunner,
+    ApplierPluginRunner,
+    PluginRegistration,
     FrontendPlugin,
     applier_frontend,
     DualContextApplier,
@@ -611,6 +614,110 @@ print(name)  # 'control'
 | `package`        | `package_applier`      | `Software\BaseALT\Policies\Packages`                       | ---                |
 | `polkit`         | `polkit_applier`       | `Software\BaseALT\Policies\Polkit`                         | ---                |
 | `systemd`        | `systemd_applier`      | `Software/BaseALT/Policies/SystemdUnits`                   | ---                |
+
+---
+
+## ApplierPluginRunner / PluginRegistration
+
+`gpoa_lib.applier_plugin_runner`
+
+Явный административный запуск одного **зарегистрированного внешнего плагина**.
+Это отдельный API: поведение встроенного `ApplierRunner`, штатного
+`plugin_manager` и доменных переключателей `Plugins`/`PluginsList` не меняется.
+Вызывающий backend должен явно использовать новый runner для маршрутизации.
+
+### Конструкторы
+
+```python
+ApplierPluginRunner(db_name=None, uid=None, data=None, force=False,
+                    registrations=None)
+PluginRegistration(name, module, branches, contexts=('machine',), file_cache=False)
+```
+
+- `data` — словарь секций, приоритетнее `db_name`, даже если пустой. Создаваемый
+  плагин получает отдельную отфильтрованную копию, включая вложенные значения.
+- `db_name` — имя базы в `/etc/dconf/db`. Ошибки чтения не подменяются пустым
+  набором; native-типы GVariant сохраняются. Нет fallback на другую базу.
+  Для пользователя `policy` означает `policy{uid}`, остальные имена, например
+  `local`, используются буквально. UID задаёт контекст исполнения, а не
+  доказывает происхождение переданного вызывающим словаря.
+- `uid=None` — машинный контекст с текущими привилегиями, без их повышения.
+  Пользовательский контекст требует положительный целый UID, разрешение через
+  NSS, заявленную поддержку User и запуск от root либо этого пользователя.
+  Отсутствие User-фабрики не приводит к запуску Machine-фабрики.
+- `registrations` — доверенный каталог вызывающего приложения, не данные GPO.
+  По умолчанию зарегистрирован `example`: модуль `example_applier.py`, ветка
+  `Software/Example/Settings`. Плагин-пример необязателен, его код
+  не импортируется вместе с gpoa_lib. Переданный каталог заменяет стандартный
+  только у данного runner.
+- `module` — простое имя entrypoint-файла в `/usr/lib/gpoa/plugins`, а не
+  произвольный путь или import-выражение. Загружается только выбранный модуль.
+  Модули и Python-зависимости кэшируются в процессе: после обновления пакетов
+  плагинов перезапустите длительно работающее вызывающее приложение.
+- `branches` — разрешённые поддеревья реестра; `contexts` — `machine` и/или
+  `user`. При `file_cache=True` кэш создаётся во время создания плагина;
+  по умолчанию фабрике передаётся `None`.
+
+### Методы
+
+| Метод | Результат |
+|-------|-----------|
+| `list_plugins()` | Имена регистраций без проверки установки и импорта модулей. |
+| `resolve(key_or_prefix)` | Имя либо `None`; неоднозначность вызывает `ValueError`. |
+| `check(name, registry_path=None, keys=None)` | `Result`: маршрутизация, контекст, наличие и сигнатура фабрики. Не читает политики, не создаёт объект и не вызывает обработчик, но импортирует доверенный код. |
+| `create(name, registry_path=None, keys=None)` | `Result` с одним `plugin`/`FrontendPlugin`; конструктор выполняется, это не dry-run. |
+| `run(name, registry_path=None, keys=None)` | `Result` со структурированным результатом исполнения. |
+
+Пути принимают начальный `/`, обратные слеши и сопоставление без учёта регистра;
+учитываются границы компонентов. Сами значения не нормализуются.
+`keys` — непустой list/tuple **точных путей значений**. Отсутствующие, повторные
+и посторонние ключи отклоняются до конструктора; `keys=[]` не означает «всё».
+Без `keys` выбираются все настроенные значения зарегистрированных веток, но не
+вся база. Зависимые ключи должны присутствовать в регистрации и выборке:
+runner не восстанавливает данные, ранее отфильтрованные вызывающим.
+
+`registry_path` заменяет **полную ветку**, а не префикс перед именем плагина.
+Для замены фабрика должна поддерживать аргумент `registry_path`. Старые фабрики
+с тремя аргументами поддерживаются для их зарегистрированных веток.
+Выбирается фабрика Machine/User; общая `create_plugin` используется только при
+отсутствии соответствующей функции. Возврат `None` — отказ, не повод менять
+контекст исполнения.
+
+### Статусы и доверие
+
+`run().ok` истинно только для `ApplierResult` со статусом `applied`, без ошибки
+и failed/skipped items. `partial`, `failed`, `not_implemented`, `skipped` и
+старые ответы bool/None не подтверждают применение. Отрицательный
+структурированный результат сохраняется в `Result.data`. Ошибки загрузки,
+чтения, создания и исполнения возвращаются как failed result.
+
+Проверяется отчёт плагина, а не соответствие ОС нормативным требованиям.
+Плагин — доверенный исполняемый код, а не sandbox. Автоматических повторов,
+транзакции, отката и запуска другого применителя после отказа нет: часть
+изменений к моменту ошибки уже могла произойти.
+
+### Пример
+
+```python
+from gpoa_lib import ApplierPluginRunner
+
+key = '/Software/Example/Settings/Setting'
+runner = ApplierPluginRunner(db_name='local')
+name = runner.resolve(key)
+if name is None:
+    raise ValueError('Нет зарегистрированного плагина')
+checked = runner.check(name, keys=[key])
+if not checked:
+    raise RuntimeError(checked.error)
+result = runner.run(name, keys=[key])
+if not result:
+    raise RuntimeError(result.error)
+```
+
+Выбран только параметр плагина-примера. Другие настройки могут возвращать
+`not_implemented`: новый runner не реализует отсутствующие обработчики.
+Backend должен проверить маршрутизацию всех выбранных мер **до** записи и
+компиляции фрагментов, затем передавать каждому плагину точные ключи этих мер.
 
 ---
 

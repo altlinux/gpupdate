@@ -13,19 +13,20 @@ development instructions see `PLUGIN_DEVELOPMENT_GUIDE.md`.
 3. [StorageAdapter](#storageadapter)
 4. [StorageWriter](#storagewriter)
 5. [ApplierRunner](#applierrunner)
-6. [plugin (abstract base)](#plugin)
-7. [FrontendPlugin](#frontendplugin)
-8. [applier_frontend](#applier_frontend)
-9. [DualContextApplier](#dualcontextapplier)
-10. [plugin_manager](#plugin_manager)
-11. [Dconf_registry](#dconf_registry)
-12. [GppStateManager](#gppstatemanager)
-13. [DynamicAttributes / RegistryKeyMetadata](#dynamicattributes--registrykeymetadata)
-14. [Data Types](#data-types)
-15. [Filters (FilterChecker)](#filters)
-16. [TimedExecution](#timedexecution)
-17. [Utility Functions](#utility-functions)
-18. [Path Functions](#path-functions)
+6. [ApplierPluginRunner / PluginRegistration](#applierpluginrunner--pluginregistration)
+7. [plugin (abstract base)](#plugin)
+8. [FrontendPlugin](#frontendplugin)
+9. [applier_frontend](#applier_frontend)
+10. [DualContextApplier](#dualcontextapplier)
+11. [plugin_manager](#plugin_manager)
+12. [Dconf_registry](#dconf_registry)
+13. [GppStateManager](#gppstatemanager)
+14. [DynamicAttributes / RegistryKeyMetadata](#dynamicattributes--registrykeymetadata)
+15. [Data Types](#data-types)
+16. [Filters (FilterChecker)](#filters)
+17. [TimedExecution](#timedexecution)
+18. [Utility Functions](#utility-functions)
+19. [Path Functions](#path-functions)
 
 ---
 
@@ -39,6 +40,8 @@ from gpoa_lib import (
     StorageAdapter,
     StorageWriter,
     ApplierRunner,
+    ApplierPluginRunner,
+    PluginRegistration,
     FrontendPlugin,
     applier_frontend,
     DualContextApplier,
@@ -630,6 +633,109 @@ Return the list of available applier names.
 | `package`        | `package_applier`     | `Software\BaseALT\Policies\Packages`                      | -                  |
 | `polkit`         | `polkit_applier`      | `Software\BaseALT\Policies\Polkit`                        | -                  |
 | `systemd`        | `systemd_applier`     | `Software/BaseALT/Policies/SystemdUnits`                  | -                  |
+
+---
+
+## ApplierPluginRunner / PluginRegistration
+
+`gpoa_lib.applier_plugin_runner`
+
+Explicit administrative execution of one **registered external plugin**.
+This is separate from the built-in `ApplierRunner` and the normal GPO
+`plugin_manager`. Their behavior and domain `Plugins`/`PluginsList` switches
+are unchanged. Callers must explicitly use this new API to dispatch plugins.
+
+### Constructor
+
+```python
+ApplierPluginRunner(db_name=None, uid=None, data=None, force=False,
+                    registrations=None)
+PluginRegistration(name, module, branches, contexts=('machine',), file_cache=False)
+```
+
+- `data`: section dictionary; takes precedence over `db_name`, even when empty.
+  Each created plugin gets a detached, filtered copy, with nested values intact.
+- `db_name`: basename under `/etc/dconf/db`, with strict read errors and native
+  GVariant types preserved. There is no fallback to another database or source.
+  In user context, `policy` means `policy{uid}`; other names such as `local`
+  are literal. Passing a UID binds execution, not ownership of caller-supplied data.
+- `uid=None`: machine context using current privileges, without elevation.
+  User context requires a positive integer UID, NSS resolution, declared user
+  support, and execution as root or that same user. An unsupported user request
+  never falls back to the machine factory.
+- `registrations`: trusted application configuration, not policy data. The
+  default catalog registers `example` with `example_applier.py` and branch
+  `Software/Example/Settings`. The example plugin is optional;
+  merely importing gpoa_lib does not import it. A supplied catalog replaces
+  the default for this runner only.
+- `module`: a simple entrypoint basename in `/usr/lib/gpoa/plugins`, not an
+  arbitrary filesystem path or import expression. Only the selected trusted
+  entrypoint is loaded. Modules and their Python dependencies are cached in
+  the process; restart a long-running caller after updating plugin packages.
+- `branches`: allowed registry subtrees. `contexts` declares `machine` and/or
+  `user`. `file_cache=True` explicitly requests a cache at creation time;
+  by default factories receive `None`.
+
+### Methods
+
+| Method | Result |
+|--------|--------|
+| `list_plugins()` | Registered names; does not check package availability or import code. |
+| `resolve(key_or_prefix)` | Registered name or `None`; raises `ValueError` for ambiguous routes. |
+| `check(name, registry_path=None, keys=None)` | `Result` with routing, context and factory-signature validation. Does not read policy data, construct a plugin, or call its handler. Importing trusted code is still executable activity. |
+| `create(name, registry_path=None, keys=None)` | `Result` containing one `plugin`/`FrontendPlugin`; constructors are executed, so this is not a dry-run. |
+| `run(name, registry_path=None, keys=None)` | `Result` containing the structured execution outcome. |
+
+Registry paths accept a leading slash, backslashes and case-insensitive
+matching, with component boundaries. Values themselves are not normalized.
+`keys` is a nonempty list/tuple of **exact value paths**. Missing, duplicate or
+out-of-branch selections fail before construction; `keys=[]` never means all.
+Omitting `keys` selects all configured values in the registered branches, not
+the entire database. Include every dependency a plugin needs in its registration
+and selection; this API cannot recover data omitted by the caller.
+
+`registry_path` overrides the **full branch**, not a prefix to which a plugin
+name is appended. Such an override requires factory support for `registry_path`.
+Legacy three-argument factories remain supported at their registered branches.
+Machine/user factories are selected by context, with `create_plugin` as the
+common factory only when the context-specific function is absent. A factory
+returning `None` fails; the runner does not try another execution context.
+
+### Outcomes and trust
+
+`run().ok` is true only for `ApplierResult.status == 'applied'`, without an
+error or failed/skipped items. `partial`, `failed`, `not_implemented`, `skipped`,
+and legacy boolean/None responses do not confirm application. Negative
+structured outcomes retain their original `ApplierResult` in `Result.data`.
+Import/read/construction/execution exceptions return a failed result.
+
+This validates a plugin's report, not independent OS compliance. Plugins are
+trusted code running with the caller's or selected user's privileges, not a
+sandbox. There is no automatic retry, transaction, rollback, or fallback to a
+different applier after execution; a failed call may already have changed state.
+
+### Example
+
+```python
+from gpoa_lib import ApplierPluginRunner
+
+key = '/Software/Example/Settings/Setting'
+runner = ApplierPluginRunner(db_name='local')
+name = runner.resolve(key)
+if name is None:
+    raise ValueError('No registered plugin for this key')
+checked = runner.check(name, keys=[key])
+if not checked:
+    raise RuntimeError(checked.error)
+result = runner.run(name, keys=[key])
+if not result:
+    raise RuntimeError(result.error)
+```
+
+Only the example setting is selected. Additional plugin settings may
+return `not_implemented`; adding this runner does not implement those handlers.
+Backend integrations should resolve and preflight **all** selected measures
+before writing/compiling fragments, then pass each plugin its exact measure keys.
 
 ---
 

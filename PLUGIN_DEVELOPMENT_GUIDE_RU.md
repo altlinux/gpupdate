@@ -31,6 +31,37 @@ RPM-пакет/репозиторий: gpoa-plugin-device-control
 
 Например, пакет `gpoa-plugin-udev` устанавливает файл `udev_applier.py`.
 
+### Явный запуск через API
+
+`ApplierPluginRunner` — дополнительный административный API. Он не меняет
+штатное обнаружение плагинов GPO и переключатели их включения. Доверенное
+приложение регистрирует entrypoint, доступные ветки и контексты:
+
+```python
+from gpoa_lib import ApplierPluginRunner, PluginRegistration
+
+registration = PluginRegistration(
+    'example', 'example_applier', ('Software/BaseALT/Policies/Example',),
+    contexts=('machine',), file_cache=False,
+)
+runner = ApplierPluginRunner(db_name='local', registrations=[registration])
+result = runner.run('example', keys=['Software/BaseALT/Policies/Example/Setting'])
+```
+
+Нужны `create_machine_applier` и/или `create_user_applier`, возвращающие
+`FrontendPlugin` (либо исходный базовый `plugin`), или общая `create_plugin`.
+Фабрики с тремя аргументами
+сохраняют совместимость. Необязательный четвёртый аргумент `registry_path`
+позволяет заменить полную ветку: плагин должен учитывать переданный путь.
+Отсутствие User-фабрики или возврат `None` не должны обходиться запуском Machine.
+
+Заявляйте все необходимые ветки и контексты. Объект получает только выбранные
+ключи, не всю базу; создание файлового кэша включается явно. Возвращайте честный
+`ApplierResult`: успехом считается только `applied` без ошибки и failed/skipped
+items. Остальные структурированные статусы сохраняются в `Result.data`, а
+bool/None не подтверждают применение. Источники данных, preflight и границы
+доверия описаны в `API_REFERENCE_RU.md`.
+
 ## Создание простого плагина
 
 ### Пример: Базовый плагин с логированием
