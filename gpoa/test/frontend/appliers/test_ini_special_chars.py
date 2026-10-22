@@ -115,22 +115,26 @@ class TestIniSpecialChars(unittest.TestCase):
             self.assertIn("key =  spaces ", content)
             self.assertNotIn('" spaces "', content)
 
-    def test_quote_enabled_hash(self):
+    def test_quote_enabled_comment_markers_round_trip(self):
         '''
-        When allow_special_chars=True, values with # should NOT be quoted.
-        Note: This may cause the # to be interpreted as a comment.
+        Comment markers must stay quoted even when other special characters
+        may be unquoted, so reading the file does not truncate the value.
         '''
-        with tempfile.TemporaryDirectory() as tmpdir:
-            filepath = os.path.join(tmpdir, 'test.ini')
-            config = GpoaConfigObj(filepath, allow_special_chars=True)
-            config['section'] = {}
-            config['section']['key'] = "value # comment"
-            config.write()
+        for marker in ('#', ';'):
+            with self.subTest(marker=marker), tempfile.TemporaryDirectory() as tmpdir:
+                filepath = os.path.join(tmpdir, 'test.ini')
+                value = 'value {} comment'.format(marker)
+                config = GpoaConfigObj(filepath, allow_special_chars=True, list_values=True)
+                config['section'] = {}
+                config['section']['key'] = value
+                config.write()
 
-            with open(filepath, 'r') as f:
-                content = f.read()
+                with open(filepath, 'r') as f:
+                    content = f.read()
 
-            self.assertIn("key = value # comment", content)
+                self.assertIn('key = "{}"'.format(value), content)
+                restored = GpoaConfigObj(filepath, allow_special_chars=True, list_values=True)
+                self.assertEqual(restored['section']['key'], value)
 
     def test_backward_compatibility_default(self):
         '''
