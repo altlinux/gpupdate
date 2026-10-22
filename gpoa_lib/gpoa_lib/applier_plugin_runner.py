@@ -1,0 +1,327 @@
+#
+# GPOA - GPO Applier for Linux
+#
+# Copyright (C) 2026 BaseALT Ltd.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+#
+
+"""Explicit administrative execution of installed policy plugins.
+
+Unlike plugin_manager this API uses the caller's data source, selects one
+plugin, and does not consult domain Plugins/PluginsList switches. Installed
+plugins are trusted executable code, not a security sandbox.
+"""
+
+import copy
+import hashlib
+import importlib.util
+import inspect
+import os
+from pathlib import Path
+import pwd
+import re
+import stat
+import sys
+import threading
+
+from .applier_result import ApplierResult, STATUS_APPLIED
+from .plugin.plugin import plugin as PluginBase
+from .result import Result
+from .plugin_registration import DEFAULT_REGISTRATIONS, PluginRegistration
+from .storage.policy_source import normalize_path as _path, within_branch as _within
+from .util.logging import log
+
+
+PLUGIN_DIR = Path('/usr/lib/gpoa/plugins')
+DCONF_DB_DIR = Path('/etc/dconf/db')
+_IMPORT_LOCK = threading.RLock()
+
+
+class ApplierPluginRunner:
+    """Create and run one registered external plugin using selected policies.
+
+    ``data`` takes precedence over ``db_name``. A positive ``uid`` selects
+    user execution; None means machine execution with current privileges.
+    A user request for ``policy`` reads policy{uid}; other database names
+    are literal, e.g. ``local`` remains local. No implicit source fallback.
+
+    Registrations are per-runner trusted configuration. Supplying them
+    replaces the default catalog, without changing other runners or GPOs.
+    """
+
+    def __init__(self, db_name=None, uid=None, data=None, force=False,
+                 registrations=None):
+        self.db_name = db_name
+        self.uid = uid
+        self._data = data
+        self.force = force
+        self._file_cache = None
+        self._file_cache_username = None
+        self._modules = {}
+        self._registrations = {}
+        for entry in DEFAULT_REGISTRATIONS if registrations is None else registrations:
+            if not isinstance(entry, PluginRegistration):
+                raise TypeError('Expected PluginRegistration')
+            name = entry.name.casefold()
+            if name in self._registrations:
+                raise ValueError('Duplicate plugin registration: ' + entry.name)
+            self._registrations[name] = entry
+
+    def list_plugins(self):
+        """List registered names, not a claim that their packages are installed."""
+        return [entry.name for entry in self._registrations.values()]
+
+    def resolve(self, key_or_prefix):
+        """Resolve a component-bounded path without importing plugin code.
+
+        Returns a name or None. Ambiguous registrations raise ValueError.
+        A resolved name must still pass check() before execution.
+        """
+        path = _path(key_or_prefix)
+        matches = [entry.name for entry in self._registrations.values()
+                   if any(_within(path, branch) for branch in entry.branches)]
+        if len(matches) > 1:
+            raise ValueError('Ambiguous plugin registry path: ' + path)
+        return matches[0] if matches else None
+
+    def _context(self, entry):
+        context = 'machine' if self.uid is None else 'user'
+        if self.uid is not None and (type(self.uid) is not int or self.uid <= 0):
+            raise ValueError('User context requires a positive integer UID')
+        if context not in entry.contexts:
+            raise ValueError('Plugin does not support ' + context + ' context')
+        if context == 'machine':
+            return context, None
+        username = pwd.getpwuid(self.uid).pw_name
+        if os.getuid() not in (0, self.uid):
+            raise PermissionError('Cannot execute a plugin as another user')
+        return context, username
+
+    def _load_module(self, entry):
+        with _IMPORT_LOCK:
+            return self._load_module_locked(entry)
+
+    def _load_module_locked(self, entry):
+        if entry.name in self._modules:
+            return self._modules[entry.name]
+        directory_info = PLUGIN_DIR.stat()
+        if (not stat.S_ISDIR(directory_info.st_mode) or directory_info.st_mode & 0o022 or
+                directory_info.st_uid not in (0, os.geteuid())):
+            raise ValueError('Plugin directory must be trusted: ' + str(PLUGIN_DIR))
+        path = PLUGIN_DIR / (entry.module + '.py')
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022 or
+                info.st_uid not in (0, os.geteuid())):
+            raise ValueError('Plugin entrypoint must be a trusted regular file: ' + str(path))
+        source = path.read_bytes()
+        identity = hashlib.sha256(str(path.resolve()).encode() + b'\x00' + source).hexdigest()
+        module_name = '_gpoa_plugin_api_' + identity
+        if module_name in sys.modules:
+            module = sys.modules[module_name]
+            self._modules[entry.name] = module
+            return module
+        spec = importlib.util.spec_from_file_location(module_name, path)
+        if spec is None or spec.loader is None:
+            raise ImportError('Cannot load plugin: ' + entry.name)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[module_name] = module
+        try:
+            # Cache one module per path/content version, like normal imports.
+            # Retain it even if the runner is discarded: objects returned by
+            # create() may still need module globals for reflection/type hints.
+            exec(compile(source, str(path), 'exec'), module.__dict__)
+        except BaseException:
+            sys.modules.pop(module_name, None)
+            raise
+        self._modules[entry.name] = module
+        return module
+
+    @staticmethod
+    def _factory_arguments(factory, data, username, file_cache, branch, custom):
+        signature = inspect.signature(factory)
+        args = (data, username, file_cache)
+        kwargs = {}
+        parameter = signature.parameters.get('registry_path')
+        if (branch is not None and parameter is not None and
+                parameter.kind == inspect.Parameter.POSITIONAL_ONLY):
+            args += (branch,)
+        elif branch is not None and (parameter is not None or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in signature.parameters.values())):
+            kwargs['registry_path'] = branch
+        elif custom:
+            raise TypeError('Plugin factory does not support registry_path')
+        signature.bind(*args, **kwargs)
+        return args, kwargs
+
+    def _prepare(self, name, registry_path, keys):
+        entry = self._registrations.get(name.casefold())
+        if entry is None:
+            raise ValueError('Unknown plugin: ' + name)
+        context, username = self._context(entry)
+        branches = (_path(registry_path),) if registry_path is not None else entry.branches
+        selected = None
+        if keys is not None:
+            if not isinstance(keys, (list, tuple)) or not keys:
+                raise ValueError('keys must be a nonempty list of exact registry keys')
+            selected = tuple(_path(key) for key in keys)
+            if len({key.casefold() for key in selected}) != len(selected):
+                raise ValueError('Duplicate selected registry keys')
+            if any(not any(_within(key, b) for b in branches) for key in selected):
+                raise ValueError('Selected keys are outside the plugin registry branches')
+        module = self._load_module(entry)
+        factory = getattr(module, 'create_' + context + '_applier', None)
+        if factory is None:
+            factory = getattr(module, 'create_plugin', None)
+        if not callable(factory):
+            raise TypeError('No ' + context + ' factory for plugin: ' + entry.name)
+        if len(branches) != 1 and registry_path is None:
+            branch = None  # Multi-branch plugins retain their own default lookup.
+        else:
+            branch = branches[0]
+        self._factory_arguments(factory, None, username, None, branch, registry_path is not None)
+        return entry, context, username, branches, selected, factory, branch
+
+    def check(self, plugin_name, registry_path=None, keys=None):
+        """Check routing and factory signature, without reading data or constructing.
+
+        Imports only the selected trusted entrypoint. This is not a dry-run
+        of plugin-specific validation and does not prove it will return an instance.
+        """
+        try:
+            entry, context, _, branches, selected, _, _ = self._prepare(
+                plugin_name, registry_path, keys)
+            return Result.ok_result({'name': entry.name, 'context': context,
+                                     'branches': branches, 'keys': selected})
+        except (Exception, SystemExit) as exc:
+            return Result.fail(str(exc))
+
+    def _read_data(self):
+        if self._data is not None:
+            return copy.deepcopy(self._data)
+        name = self.db_name
+        if (not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', name)
+                or name in ('.', '..')):
+            raise ValueError('A policy dictionary or a valid dconf database name is required')
+        if name == 'policy' and self.uid is not None:
+            name += str(self.uid)
+        # StorageAdapter's legacy loader masks read failures as {} and omits
+        # native types other than string/int. This explicit API must do neither.
+        import gi
+        gi.require_version('GLib', '2.0')
+        gi.require_version('Gvdb', '1.0')
+        from gi.repository import GLib, Gvdb
+
+        ok, contents = GLib.file_get_contents(str(DCONF_DB_DIR / name))
+        if not ok:
+            raise OSError('Cannot read dconf database: ' + name)
+        table = Gvdb.Table.new_from_bytes(GLib.Bytes.new(contents), True)
+        data = {}
+        for key in table.get_names():
+            value = table.get_value(key)
+            if value is not None:
+                section, _, leaf = _path(key).rpartition('/')
+                if section:  # Root values cannot belong to a nonempty plugin subtree.
+                    data.setdefault(section, {})[leaf] = value.unpack()
+        return data
+
+    @staticmethod
+    def _select_data(data, branches, selected):
+        if not isinstance(data, dict):
+            raise TypeError('Policy data must be a section dictionary')
+        values = {}
+        for raw_section, section_values in data.items():
+            section = _path(raw_section)
+            if not isinstance(section_values, dict):
+                raise TypeError('Policy sections must contain dictionaries')
+            matches = [b for b in branches if _within(section, b)]
+            if not matches:
+                continue
+            branch = max(matches, key=len)
+            suffix = section.split('/')[len(branch.split('/')):]
+            canonical = '/'.join((branch, *suffix))
+            for leaf, value in section_values.items():
+                if not isinstance(leaf, str) or not leaf or '/' in leaf or '\\' in leaf:
+                    raise ValueError('Registry value names must be single path components')
+                full = _path(section + '/' + leaf).casefold()
+                if full in values:
+                    raise ValueError('Ambiguous policy key: ' + full)
+                values[full] = canonical, leaf, value
+        wanted = list(values) if selected is None else [key.casefold() for key in selected]
+        if not wanted:
+            raise ValueError('No configured keys for the selected plugin')
+        if any(key not in values for key in wanted):
+            raise ValueError('A selected registry key is missing from the data source')
+        result = {}
+        for key in wanted:
+            section, leaf, value = values[key]
+            result.setdefault(section, {})[leaf] = copy.deepcopy(value)
+        return result
+
+    def _get_file_cache(self, username):
+        if self._file_cache is None or self._file_cache_username != username:
+            from .storage.fs_file_cache import fs_file_cache
+            self._file_cache = fs_file_cache('file_cache', username)
+            self._file_cache_username = username
+        return self._file_cache
+
+    def create(self, plugin_name, registry_path=None, keys=None):
+        """Create one plugin with detached, filtered data; return Result."""
+        try:
+            entry, context, username, branches, selected, factory, branch = self._prepare(
+                plugin_name, registry_path, keys)
+            data = self._select_data(self._read_data(), branches, selected)
+            cache = self._get_file_cache(username) if entry.file_cache else None
+            args, kwargs = self._factory_arguments(
+                factory, data, username, cache, branch, registry_path is not None)
+            obj = factory(*args, **kwargs)
+            if not isinstance(obj, PluginBase):
+                raise TypeError('Factory must return a plugin instance for ' + context + ' context')
+            if callable(getattr(obj, 'set_context', None)):
+                obj.set_context(context == 'machine', username)
+            return Result.ok_result(obj)
+        except (Exception, SystemExit) as exc:
+            return Result.fail(str(exc))
+
+    def run(self, plugin_name, registry_path=None, keys=None):
+        """Return successful Result only for confirmed structured application.
+
+        Negative structured results retain their full ApplierResult in data.
+        No retries, automatic rollback, elevation, or domain policy activation.
+        """
+        try:
+            created = self.create(plugin_name, registry_path, keys)
+            if not created:
+                raise RuntimeError(created.error)
+            obj = created.data
+            if hasattr(obj, 'force'):
+                obj.force = self.force
+            if self.uid is not None and os.getuid() != self.uid:
+                result = obj.apply_user(pwd.getpwuid(self.uid).pw_name)
+            else:
+                result = obj.apply()
+            if not isinstance(result, ApplierResult):
+                raise TypeError('Plugin must return ApplierResult, got ' + type(result).__name__)
+            ok = (result.status == STATUS_APPLIED and not result.error and
+                  all(item.result == 'success' for item in result.items))
+            error = None if ok else (result.error or next(
+                (item.detail for item in result.items if item.result != 'success' and item.detail),
+                'Plugin did not confirm complete application: ' + str(result.status)))
+            log('I39', {'name': result.name, 'status': result.status,
+                        'succeeded': result.applied_count, 'failed': result.failed_count,
+                        'skipped': result.skipped_count, 'error': error})
+            return Result(ok, data=result, error=error)
+        except (Exception, SystemExit) as exc:
+            error = str(exc)
+            return Result(False, data=ApplierResult.failed(plugin_name, error), error=error)

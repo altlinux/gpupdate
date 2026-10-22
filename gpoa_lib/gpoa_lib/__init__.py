@@ -46,6 +46,8 @@ StorageWriter
     Write policy data to arbitrary dconf databases and compile them.
 ApplierRunner
     High-level facade for creating and running appliers.
+ApplierPluginRunner, PluginRegistration
+    Explicit execution and routing of installed external plugins.
 Result
     Type-safe return wrapper for operations.
 ApplierResult, ItemStatus
@@ -72,3 +74,4 @@ from gpoa_lib.applier_result import ApplierResult, ItemStatus
 from gpoa_lib.frontend.applier_frontend import applier_frontend, DualContextApplier
 from gpoa_lib.plugin.plugin_base import FrontendPlugin
 from gpoa_lib.applier_runner import ApplierRunner
+from gpoa_lib.applier_plugin_runner import ApplierPluginRunner, PluginRegistration
