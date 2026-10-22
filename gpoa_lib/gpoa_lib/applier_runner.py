@@ -21,9 +21,13 @@ from .storage.fs_file_cache import fs_file_cache
 from .result import Result
 from .applier_result import ApplierResult
 from .util.logging import log
+from .execution_context import ExecutionContext
+from .storage.policy_source import read_policy_data, select_policy_data, normalize_path, within_branch
+from pathlib import Path
 
 
 _APPLIER_MAP = None
+DCONF_DB_DIR = Path('/etc/dconf/db')
 
 
 def _get_applier_map():
@@ -37,7 +41,7 @@ def _get_applier_map():
     from .frontend.firewall_applier import firewall_applier
     from .frontend.gsettings_applier import gsettings_applier
     from .frontend.kde_applier import kde_applier
-    from .frontend.ntp_applier import ntp_applier
+    from .frontend.ntp_applier import ntp_applier, EXPLICIT_BRANCHES, prepare_explicit_data
     from .frontend.package_applier import package_applier
     from .frontend.polkit_applier import polkit_applier
     from .frontend.systemd_applier import systemd_applier
@@ -85,6 +89,8 @@ def _get_applier_map():
         'ntp': {
             'class': ntp_applier,
             'branch': r'Software\Policies\Microsoft\W32time\Parameters',
+            'explicit': {'contexts': ('machine',), 'branches': EXPLICIT_BRANCHES,
+                         'prepare_data': prepare_explicit_data},
         },
         'package': {
             'class': package_applier,
@@ -126,12 +132,72 @@ class ApplierRunner:
         runner.run('control', keys=['Software/X/key1', 'Software/X/key2'])
     '''
 
-    def __init__(self, db_name=None, uid=None, data=None, force=False):
+    def __init__(self, db_name=None, uid=None, data=None, force=False, *, activation='policy'):
         self.db_name = db_name
         self.uid = uid
         self._data = data
         self.force = force
         self._file_cache = None
+        self._execution_context = ExecutionContext(activation)
+
+    @property
+    def execution_context(self):
+        return self._execution_context
+
+    @property
+    def activation(self):
+        return self.execution_context.activation
+
+    def _explicit_spec(self, name, prefix, keys):
+        entry = _get_applier_map().get(name)
+        if entry is None:
+            raise ValueError('Unknown applier: ' + str(name))
+        spec = entry.get('explicit')
+        if not spec:
+            raise ValueError('Explicit activation is not supported for applier: ' + name)
+        context = 'machine' if self.uid is None else 'user'
+        if self.uid is not None and (type(self.uid) is not int or self.uid <= 0):
+            raise ValueError('User context requires a positive integer UID')
+        if context not in spec['contexts']:
+            raise ValueError('Explicit ' + context + ' context is not supported for: ' + name)
+        if prefix is not None:
+            raise ValueError('Custom prefixes are not supported for explicit appliers')
+        if keys is not None:
+            if not isinstance(keys, (list, tuple)) or not keys:
+                raise ValueError('keys must be a nonempty list of exact registry keys')
+            normalized = [normalize_path(key).casefold() for key in keys]
+            if len(set(normalized)) != len(normalized):
+                raise ValueError('Duplicate selected registry keys')
+            if any(not any(within_branch(key, b) for b in spec['branches']) for key in normalized):
+                raise ValueError('Selected keys are outside the declared registry branches')
+        return entry, spec, context
+
+    def check(self, applier_name, prefix=None, keys=None):
+        """Check explicit routing/capabilities, not values, tools or GPO enablement.
+
+        No source reads, cache creation, construction or application occur here.
+        Policy-mode callers retain the existing create/run interface.
+        """
+        try:
+            if not self.execution_context.is_explicit:
+                raise ValueError('check() requires explicit activation')
+            _, spec, context = self._explicit_spec(applier_name, prefix, keys)
+            return Result.ok_result({'name': applier_name, 'activation': self.activation,
+                                     'context': context, 'branches': spec['branches']})
+        except (Exception, SystemExit) as exc:
+            return Result.fail(str(exc))
+
+    def _create_explicit(self, name, prefix, keys):
+        try:
+            entry, spec, _ = self._explicit_spec(name, prefix, keys)
+            data = read_policy_data(self._data, self.db_name, self.uid, db_dir=DCONF_DB_DIR)
+            data = select_policy_data(data, spec['branches'], keys)
+            data = spec['prepare_data'](data)
+            storage = StorageAdapter.from_dict(data)
+            obj = entry['class'](storage, execution_context=self.execution_context)
+            return Result.ok_result(obj)
+        except (Exception, SystemExit) as exc:
+            return Result.fail(str(exc))
 
     def _get_storage(self, prefix=None, keys=None):
         if prefix:
@@ -173,6 +239,8 @@ class ApplierRunner:
         Returns:
             Result with applier instance as data, or failed Result if not found
         '''
+        if self.execution_context.is_explicit:
+            return self._create_explicit(applier_name, prefix, keys)
         amap = _get_applier_map()
         if applier_name not in amap:
             logdata = {'applier_name': applier_name, 'available': list(amap.keys())}
@@ -208,6 +276,8 @@ class ApplierRunner:
         When the applier returns an ApplierResult, it is available as
         ``result.data``. Otherwise ``result.data`` is ``None``.
         '''
+        if self.execution_context.is_explicit:
+            return self._run_explicit(applier_name, prefix, keys)
         create_result = self.create(applier_name, prefix, keys)
         if not create_result:
             return create_result
@@ -231,6 +301,30 @@ class ApplierRunner:
             logdata = {'applier_name': applier_name, 'msg': str(exc)}
             log('E24', logdata)
             return Result.fail(str(exc))
+
+    def _run_explicit(self, name, prefix, keys):
+        try:
+            created = self.create(name, prefix, keys)
+            if not created:
+                raise RuntimeError(created.error)
+            applier = created.data
+            if hasattr(applier, 'force'):
+                applier.force = self.force
+            result = applier.apply()
+            if not isinstance(result, ApplierResult):
+                raise TypeError('Explicit applier must return ApplierResult')
+            ok = (result.status == 'applied' and not result.error and
+                  all(item.result == 'success' for item in result.items))
+            error = None if ok else (result.error or next(
+                (item.detail for item in result.items if item.result != 'success' and item.detail),
+                'Applier did not confirm complete application: ' + str(result.status)))
+            log('I37', {'name': result.name, 'status': result.status,
+                         'succeeded': result.applied_count, 'failed': result.failed_count,
+                         'skipped': result.skipped_count, 'activation': self.activation,
+                         'error': error})
+            return Result(ok, data=result, error=error)
+        except (Exception, SystemExit) as exc:
+            return Result(False, data=ApplierResult.failed(name, str(exc)), error=str(exc))
 
     @staticmethod
     def list_appliers():
@@ -287,6 +381,8 @@ class ApplierRunner:
         str or None
             Name of the applier that was run, or ``None`` if no match.
         '''
+        if self.execution_context.is_explicit:
+            raise ValueError('Explicit activation requires run(); run_auto returns a legacy name')
         if not keys:
             return None
         name = ApplierRunner.resolve(keys[0])
