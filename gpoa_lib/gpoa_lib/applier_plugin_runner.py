@@ -24,14 +24,12 @@ plugin, and does not consult domain Plugins/PluginsList switches. Installed
 plugins are trusted executable code, not a security sandbox.
 """
 
-import copy
 import hashlib
 import importlib.util
 import inspect
 import os
 from pathlib import Path
 import pwd
-import re
 import stat
 import sys
 import threading
@@ -40,7 +38,8 @@ from .applier_result import ApplierResult, STATUS_APPLIED
 from .plugin.plugin import plugin as PluginBase
 from .result import Result
 from .plugin_registration import DEFAULT_REGISTRATIONS, PluginRegistration
-from .storage.policy_source import normalize_path as _path, within_branch as _within
+from .storage.policy_source import (normalize_path as _path, within_branch as _within,
+                                    read_policy_data, select_policy_data)
 from .util.logging import log
 
 
@@ -208,66 +207,11 @@ class ApplierPluginRunner:
             return Result.fail(str(exc))
 
     def _read_data(self):
-        if self._data is not None:
-            return copy.deepcopy(self._data)
-        name = self.db_name
-        if (not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', name)
-                or name in ('.', '..')):
-            raise ValueError('A policy dictionary or a valid dconf database name is required')
-        if name == 'policy' and self.uid is not None:
-            name += str(self.uid)
-        # StorageAdapter's legacy loader masks read failures as {} and omits
-        # native types other than string/int. This explicit API must do neither.
-        import gi
-        gi.require_version('GLib', '2.0')
-        gi.require_version('Gvdb', '1.0')
-        from gi.repository import GLib, Gvdb
-
-        ok, contents = GLib.file_get_contents(str(DCONF_DB_DIR / name))
-        if not ok:
-            raise OSError('Cannot read dconf database: ' + name)
-        table = Gvdb.Table.new_from_bytes(GLib.Bytes.new(contents), True)
-        data = {}
-        for key in table.get_names():
-            value = table.get_value(key)
-            if value is not None:
-                section, _, leaf = _path(key).rpartition('/')
-                if section:  # Root values cannot belong to a nonempty plugin subtree.
-                    data.setdefault(section, {})[leaf] = value.unpack()
-        return data
+        return read_policy_data(self._data, self.db_name, self.uid, db_dir=DCONF_DB_DIR)
 
     @staticmethod
     def _select_data(data, branches, selected):
-        if not isinstance(data, dict):
-            raise TypeError('Policy data must be a section dictionary')
-        values = {}
-        for raw_section, section_values in data.items():
-            section = _path(raw_section)
-            if not isinstance(section_values, dict):
-                raise TypeError('Policy sections must contain dictionaries')
-            matches = [b for b in branches if _within(section, b)]
-            if not matches:
-                continue
-            branch = max(matches, key=len)
-            suffix = section.split('/')[len(branch.split('/')):]
-            canonical = '/'.join((branch, *suffix))
-            for leaf, value in section_values.items():
-                if not isinstance(leaf, str) or not leaf or '/' in leaf or '\\' in leaf:
-                    raise ValueError('Registry value names must be single path components')
-                full = _path(section + '/' + leaf).casefold()
-                if full in values:
-                    raise ValueError('Ambiguous policy key: ' + full)
-                values[full] = canonical, leaf, value
-        wanted = list(values) if selected is None else [key.casefold() for key in selected]
-        if not wanted:
-            raise ValueError('No configured keys for the selected plugin')
-        if any(key not in values for key in wanted):
-            raise ValueError('A selected registry key is missing from the data source')
-        result = {}
-        for key in wanted:
-            section, leaf, value = values[key]
-            result.setdefault(section, {})[leaf] = copy.deepcopy(value)
-        return result
+        return select_policy_data(data, branches, selected)
 
     def _get_file_cache(self, username):
         if self._file_cache is None or self._file_cache_username != username:

@@ -1,5 +1,9 @@
 """Path rules shared by explicit administrative policy inputs."""
 
+import copy
+from pathlib import Path
+import re
+
 
 def normalize_path(value):
     if not isinstance(value, str) or any(c in value for c in '\x00\r\n'):
@@ -13,3 +17,79 @@ def normalize_path(value):
 def within_branch(path, branch):
     path, branch = path.casefold(), branch.casefold()
     return path == branch or path.startswith(branch + '/')
+
+
+def read_policy_data(data=None, db_name=None, uid=None, *, db_dir=Path('/etc/dconf/db')):
+    """Read a detached typed source; never fall back after a read failure."""
+    if data is not None:
+        return copy.deepcopy(data)
+    if (not isinstance(db_name, str) or
+            not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', db_name) or
+            db_name in ('.', '..')):
+        raise ValueError('A policy dictionary or a valid dconf database name is required')
+    if uid is not None and (type(uid) is not int or uid <= 0):
+        raise ValueError('User context requires a positive integer UID')
+    if db_name == 'policy' and uid is not None:
+        db_name += str(uid)
+    import gi
+    gi.require_version('GLib', '2.0')
+    gi.require_version('Gvdb', '1.0')
+    from gi.repository import GLib, Gvdb
+
+    ok, contents = GLib.file_get_contents(str(Path(db_dir) / db_name))
+    if not ok:
+        raise OSError('Cannot read dconf database: ' + db_name)
+    table = Gvdb.Table.new_from_bytes(GLib.Bytes.new(contents), True)
+    result = {}
+    for key in table.get_names():
+        value = table.get_value(key)
+        if value is not None:
+            section, _, leaf = normalize_path(key).rpartition('/')
+            if section:
+                result.setdefault(section, {})[leaf] = value.unpack()
+    return result
+
+
+def select_policy_data(data, branches, keys=None):
+    """Select declared branches/exact keys without flattening structured values."""
+    branches = tuple(normalize_path(branch) for branch in branches)
+    if not branches:
+        raise ValueError('At least one input branch is required')
+    selected = None
+    if keys is not None:
+        if not isinstance(keys, (list, tuple)) or not keys:
+            raise ValueError('keys must be a nonempty list of exact registry keys')
+        selected = [normalize_path(key).casefold() for key in keys]
+        if len(set(selected)) != len(selected):
+            raise ValueError('Duplicate selected registry keys')
+        if any(not any(within_branch(key, branch) for branch in branches) for key in selected):
+            raise ValueError('Selected keys are outside the declared registry branches')
+    if not isinstance(data, dict):
+        raise TypeError('Policy data must be a section dictionary')
+    values = {}
+    for raw_section, section_values in data.items():
+        section = normalize_path(raw_section)
+        if not isinstance(section_values, dict):
+            raise TypeError('Policy sections must contain dictionaries')
+        matches = [branch for branch in branches if within_branch(section, branch)]
+        if not matches:
+            continue
+        branch = max(matches, key=len)
+        canonical = '/'.join((branch, *section.split('/')[len(branch.split('/')):]))
+        for leaf, value in section_values.items():
+            if not isinstance(leaf, str) or not leaf or '/' in leaf or '\\' in leaf:
+                raise ValueError('Registry value names must be single path components')
+            full = normalize_path(section + '/' + leaf).casefold()
+            if full in values:
+                raise ValueError('Ambiguous policy key: ' + full)
+            values[full] = canonical, leaf, value
+    wanted = list(values) if selected is None else selected
+    if not wanted:
+        raise ValueError('No configured keys for the selected component')
+    if any(key not in values for key in wanted):
+        raise ValueError('A selected registry key is missing from the data source')
+    result = {}
+    for key in wanted:
+        section, leaf, value = values[key]
+        result.setdefault(section, {})[leaf] = copy.deepcopy(value)
+    return result
