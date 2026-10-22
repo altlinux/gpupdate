@@ -56,7 +56,11 @@ def check_module_enabled(storage, module_name):
 
     return result
 
-def check_enabled(storage, module_name, is_experimental):
+def check_enabled(storage, module_name, is_experimental, *, execution_context=None):
+    from ..execution_context import policy_context
+
+    if policy_context(execution_context).is_explicit:
+        return True
     module_enabled = check_module_enabled(storage, module_name)
     exp_enabled = check_experimental_enabled(storage)
 
@@ -96,4 +100,3 @@ class DualContextApplier(applier_frontend):
 
     def user_context_apply(self):
         pass
-
