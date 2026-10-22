@@ -1,0 +1,46 @@
+"""Trusted registrations for explicit plugin execution, not policy data."""
+
+from dataclasses import dataclass
+import re
+
+from .storage.policy_source import normalize_path
+
+
+_IDENTIFIER = re.compile(r'[A-Za-z_][A-Za-z0-9_]*\Z')
+
+
+@dataclass(frozen=True)
+class PluginRegistration:
+    """Declare an installed entrypoint and its supported inputs and contexts.
+
+    ``module`` is a basename under /usr/lib/gpoa/plugins, never a path or an
+    import expression supplied by policy. File cache creation is opt-in.
+    """
+
+    name: str
+    module: str
+    branches: tuple
+    contexts: tuple = ('machine',)
+    file_cache: bool = False
+
+    def __post_init__(self):
+        for value in (self.name, self.module):
+            if not isinstance(value, str) or not _IDENTIFIER.fullmatch(value):
+                raise ValueError('Plugin names and modules must be simple identifiers')
+        if not isinstance(self.branches, (tuple, list)) or not self.branches:
+            raise ValueError('At least one registry branch is required')
+        if (not isinstance(self.contexts, (tuple, list)) or not self.contexts or
+                any(c not in ('machine', 'user') for c in self.contexts)):
+            raise ValueError('Plugin contexts must be machine and/or user')
+        if type(self.file_cache) is not bool:
+            raise ValueError('file_cache must be a boolean')
+        object.__setattr__(self, 'branches', tuple(normalize_path(b) for b in self.branches))
+        object.__setattr__(self, 'contexts', tuple(self.contexts))
+
+
+# A sample registration illustrates entrypoints and input branches without
+# importing plugin code or automatically enabling GPO plugins.
+DEFAULT_REGISTRATIONS = (
+    PluginRegistration('example', 'example_applier',
+                       ('Software/Example/Settings',)),
+)
