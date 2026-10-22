@@ -173,14 +173,17 @@ def get_secure_dir_ownership(dirpath, username=None):
             return ownership
 
     parent = expanded
-    while parent != '/':
+    while parent not in ('', '/'):
         for path, ownership in OWNERSHIP_EXACT_PATHS.items():
             expanded_key = _expand_user_path(path, username)
             if parent == expanded_key:
                 if ownership is None:
                     return _resolve_user_group(username)
                 return ownership
-        parent = os.path.dirname(parent)
+        next_parent = os.path.dirname(parent)
+        if next_parent == parent:
+            break
+        parent = next_parent
 
     return None
 
@@ -347,36 +350,43 @@ def get_secure_dir_permission(dirpath, username=None):
             return mode
 
     parent = expanded
-    while parent != '/':
+    while parent not in ('', '/'):
         for path, mode in EXACT_PATHS.items():
             expanded_key = _expand_user_path(path, username)
             if parent == expanded_key:
                 return mode
-        parent = os.path.dirname(parent)
+        next_parent = os.path.dirname(parent)
+        if next_parent == parent:
+            break
+        parent = next_parent
 
     return None
 
 
 def _expand_user_path(path, username=None):
-    '''Expand ~ in path using the given username or root.
+    '''Expand ~ and normalize separators for local Linux path matching.
 
     Args:
         path: Path that may contain ~
         username: Optional username for expansion
 
     Returns:
-        Expanded absolute path
+        Expanded path. Relative paths stay relative; symlinks and parent
+        components are not resolved.
     '''
-    if '~' not in path:
-        return path
+    if '~' in path:
+        if username:
+            try:
+                pwent = pwd.getpwnam(username)
+                home = pwent.pw_dir
+            except KeyError:
+                home = f'/home/{username}'
+        else:
+            home = '/root'
+        path = path.replace('~', home, 1)
 
-    if username:
-        try:
-            pwent = pwd.getpwnam(username)
-            home = pwent.pw_dir
-        except KeyError:
-            home = f'/home/{username}'
-    else:
-        home = '/root'
-
-    return path.replace('~', home, 1)
+    # normpath preserves a leading //, whose dirname is itself. These are
+    # local paths, not SMB source URIs; compare all redundant slashes as /.
+    if path.startswith('/'):
+        return '/' + '/'.join(part for part in path.split('/') if part)
+    return path
