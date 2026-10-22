@@ -367,9 +367,6 @@ operation fails. Without this option the historical exit behaviour is retained.
 The shipped systemd units retain that default: their successful oneshot startup
 is needed for the matching shutdown/logoff `ExecStop` action to run.
 
-See [production regression checks](doc/production-regression-checks.md) for the
-integration scenarios to verify before deployment.
-
 ## Contributing
 
 The main communication channel for GPOA is [Samba@ALT Linux mailing lists](https://lists.altlinux.org/mailman/listinfo/samba). The mailing list is in Russian but you may also send e-mail in English or German.
