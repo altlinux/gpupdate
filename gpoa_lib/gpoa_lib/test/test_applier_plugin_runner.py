@@ -376,6 +376,78 @@ class ApplierPluginRunnerTests(unittest.TestCase):
             results = list(pool.map(lambda _: self.runner().run('example', keys=[KEY]), range(4)))
         self.assertTrue(all(results), [result.error for result in results])
 
+    def test_context_aware_factory_receives_explicit_intent_before_construction(self):
+        source = '''
+from gpoa_lib import FrontendPlugin, ApplierResult, StorageAdapter
+from gpoa_lib.frontend.applier_frontend import check_enabled
+class Probe(FrontendPlugin):
+    def __init__(self, data, username, cache, registry_path, *, execution_context=None):
+        super().__init__(data, username, cache, registry_path,
+                         execution_context=execution_context)
+        self.enabled = check_enabled(StorageAdapter.from_dict(data), 'Fixture', True,
+                                     execution_context=self.execution_context)
+    def run(self):
+        return ApplierResult.applied('example') if self.enabled else ApplierResult.skipped('example')
+def create_machine_applier(data, username=None, fs_file_cache=None, registry_path=None,
+                           *, execution_context=None):
+    return Probe(data, username, fs_file_cache, registry_path,
+                 execution_context=execution_context)
+'''
+        self.write_plugin(source)
+        registration = PluginRegistration('example', 'example_applier', (BRANCH,),
+                                          activation_contract='context')
+        runner = self.runner(registrations=[registration])
+        self.assertTrue(runner.check('example'))
+        obj = runner.create('example', keys=[KEY]).data
+        self.assertIs(obj.execution_context, runner.execution_context)
+        self.assertTrue(obj.enabled)
+        self.assertTrue(runner.run('example', keys=[KEY]))
+        # The same factory still defaults to the policy gate under ordinary GPO use.
+        factory = runner._modules['example'].create_machine_applier
+        self.assertEqual(factory({BRANCH: {'x': 1}}, None, None, BRANCH).apply().status, 'skipped')
+
+    def test_declared_context_contract_cannot_be_silently_ignored(self):
+        registration = PluginRegistration('example', 'example_applier', (BRANCH,),
+                                          activation_contract='context')
+        runner = self.runner(registrations=[registration])
+        self.assertFalse(runner.check('example'))  # Existing four-argument factory lacks context.
+        self.write_plugin(PLUGIN.replace(
+            'fs_file_cache=None, registry_path=None):',
+            'fs_file_cache=None, registry_path=None, *, execution_context=None):'))
+        runner = self.runner(registrations=[registration])
+        self.assertTrue(runner.check('example'))  # Signature alone is only preflight.
+        self.assertFalse(runner.run('example', keys=[KEY]))  # Factory did not forward it.
+
+    def test_independent_plugins_keep_legacy_factories_and_explicit_runner_context(self):
+        from gpoa_lib import ExecutionContext
+
+        runner = self.runner()
+        self.assertEqual(runner.execution_context, ExecutionContext('explicit'))
+        self.assertEqual(runner.check('example').data['activation_contract'], 'independent')
+        self.assertTrue(runner.run('example', keys=[KEY]))
+        with self.assertRaises(ValueError):
+            PluginRegistration('example', 'example_applier', (BRANCH,), activation_contract='force')
+
+    def test_independent_legacy_kwargs_do_not_receive_a_new_activation_argument(self):
+        self.write_plugin(PLUGIN + '''
+def create_machine_applier(data, username=None, fs_file_cache=None, **kwargs):
+    assert set(kwargs) == {'registry_path'}, kwargs
+    return Probe(data, username, fs_file_cache, **kwargs)
+''')
+        result = self.runner().run('example', keys=[KEY])
+        self.assertTrue(result, result.error)
+
+    def test_context_contract_can_explicitly_opt_in_via_kwargs(self):
+        self.write_plugin(PLUGIN + '''
+def create_machine_applier(data, username=None, fs_file_cache=None, **kwargs):
+    assert kwargs['execution_context'].is_explicit
+    return Probe(data, username, fs_file_cache, **kwargs)
+''')
+        registration = PluginRegistration('example', 'example_applier', (BRANCH,),
+                                          activation_contract='context')
+        result = self.runner(registrations=[registration]).run('example', keys=[KEY])
+        self.assertTrue(result, result.error)
+
 
 if __name__ == '__main__':
     unittest.main()

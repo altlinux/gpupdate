@@ -51,8 +51,10 @@ class FrontendPlugin(plugin):
                     ...
     """
 
-    def __init__(self, dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None):
-        super().__init__(dict_dconf_db if dict_dconf_db is not None else {}, username, fs_file_cache, registry_path)
+    def __init__(self, dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None,
+                 *, execution_context=None):
+        super().__init__(dict_dconf_db if dict_dconf_db is not None else {}, username,
+                         fs_file_cache, registry_path, execution_context=execution_context)
 
     @abstractmethod
     def run(self, **kwargs):
@@ -64,7 +66,6 @@ class FrontendPlugin(plugin):
             bool or None is supported for backward compatibility.
         """
         pass
-
 
 
 

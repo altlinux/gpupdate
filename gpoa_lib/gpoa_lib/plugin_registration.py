@@ -22,6 +22,7 @@ class PluginRegistration:
     branches: tuple
     contexts: tuple = ('machine',)
     file_cache: bool = False
+    activation_contract: str = 'independent'
 
     def __post_init__(self):
         for value in (self.name, self.module):
@@ -34,6 +35,8 @@ class PluginRegistration:
             raise ValueError('Plugin contexts must be machine and/or user')
         if type(self.file_cache) is not bool:
             raise ValueError('file_cache must be a boolean')
+        if self.activation_contract not in ('independent', 'context'):
+            raise ValueError('activation_contract must be independent or context')
         object.__setattr__(self, 'branches', tuple(normalize_path(b) for b in self.branches))
         object.__setattr__(self, 'contexts', tuple(self.contexts))
 

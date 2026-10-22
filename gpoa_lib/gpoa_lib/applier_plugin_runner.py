@@ -37,6 +37,7 @@ import threading
 from .applier_result import ApplierResult, STATUS_APPLIED
 from .plugin.plugin import plugin as PluginBase
 from .result import Result
+from .execution_context import ExecutionContext
 from .plugin_registration import DEFAULT_REGISTRATIONS, PluginRegistration
 from .storage.policy_source import (normalize_path as _path, within_branch as _within,
                                     read_policy_data, select_policy_data)
@@ -69,6 +70,7 @@ class ApplierPluginRunner:
         self._file_cache = None
         self._file_cache_username = None
         self._modules = {}
+        self._execution_context = ExecutionContext('explicit')
         self._registrations = {}
         for entry in DEFAULT_REGISTRATIONS if registrations is None else registrations:
             if not isinstance(entry, PluginRegistration):
@@ -77,6 +79,10 @@ class ApplierPluginRunner:
             if name in self._registrations:
                 raise ValueError('Duplicate plugin registration: ' + entry.name)
             self._registrations[name] = entry
+
+    @property
+    def execution_context(self):
+        return self._execution_context
 
     def list_plugins(self):
         """List registered names, not a claim that their packages are installed."""
@@ -148,7 +154,8 @@ class ApplierPluginRunner:
         return module
 
     @staticmethod
-    def _factory_arguments(factory, data, username, file_cache, branch, custom):
+    def _factory_arguments(factory, data, username, file_cache, branch, custom,
+                           execution_context=None, requires_context=False):
         signature = inspect.signature(factory)
         args = (data, username, file_cache)
         kwargs = {}
@@ -161,6 +168,14 @@ class ApplierPluginRunner:
             kwargs['registry_path'] = branch
         elif custom:
             raise TypeError('Plugin factory does not support registry_path')
+        context_parameter = signature.parameters.get('execution_context')
+        context_keyword = (context_parameter is not None and context_parameter.kind in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY))
+        if context_keyword or (requires_context and any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in signature.parameters.values())):
+            kwargs['execution_context'] = execution_context
+        elif requires_context:
+            raise TypeError('Plugin factory does not support the declared execution context')
         signature.bind(*args, **kwargs)
         return args, kwargs
 
@@ -189,7 +204,8 @@ class ApplierPluginRunner:
             branch = None  # Multi-branch plugins retain their own default lookup.
         else:
             branch = branches[0]
-        self._factory_arguments(factory, None, username, None, branch, registry_path is not None)
+        self._factory_arguments(factory, None, username, None, branch, registry_path is not None,
+                                self.execution_context, entry.activation_contract == 'context')
         return entry, context, username, branches, selected, factory, branch
 
     def check(self, plugin_name, registry_path=None, keys=None):
@@ -202,6 +218,8 @@ class ApplierPluginRunner:
             entry, context, _, branches, selected, _, _ = self._prepare(
                 plugin_name, registry_path, keys)
             return Result.ok_result({'name': entry.name, 'context': context,
+                                     'activation': self.execution_context.activation,
+                                     'activation_contract': entry.activation_contract,
                                      'branches': branches, 'keys': selected})
         except (Exception, SystemExit) as exc:
             return Result.fail(str(exc))
@@ -228,10 +246,14 @@ class ApplierPluginRunner:
             data = self._select_data(self._read_data(), branches, selected)
             cache = self._get_file_cache(username) if entry.file_cache else None
             args, kwargs = self._factory_arguments(
-                factory, data, username, cache, branch, registry_path is not None)
+                factory, data, username, cache, branch, registry_path is not None,
+                self.execution_context, entry.activation_contract == 'context')
             obj = factory(*args, **kwargs)
             if not isinstance(obj, PluginBase):
                 raise TypeError('Factory must return a plugin instance for ' + context + ' context')
+            if (entry.activation_contract == 'context' and
+                    obj.execution_context is not self.execution_context):
+                raise TypeError('Plugin factory did not forward execution_context before construction')
             if callable(getattr(obj, 'set_context', None)):
                 obj.set_context(context == 'machine', username)
             return Result.ok_result(obj)

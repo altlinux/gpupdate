@@ -23,6 +23,7 @@ from ..util.logging import log
 from .plugin_log import PluginLog
 from ..storage.dconf_registry import Dconf_registry
 from ..applier_result import ApplierResult, ItemStatus
+from ..execution_context import policy_context
 
 
 def _serialize_result(result):
@@ -61,13 +62,19 @@ class plugin(ABC):
     registry_path : str, optional
         Custom registry subkey prefix for this plugin.
     '''
-    def __init__(self, dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None):
+    def __init__(self, dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None,
+                 *, execution_context=None):
+        self._execution_context = policy_context(execution_context)
         self.dict_dconf_db = dict_dconf_db if dict_dconf_db is not None else {}
         self.file_cache = fs_file_cache
         self.username = username
         self._log = None
         self._registry_path = registry_path
         self.plugin_name = self.__class__.__name__
+
+    @property
+    def execution_context(self):
+        return self._execution_context
 
     @final
     def apply(self, **kwargs):
@@ -135,4 +142,3 @@ class plugin(ABC):
     @abstractmethod
     def run(self, **kwargs):
         pass
-
