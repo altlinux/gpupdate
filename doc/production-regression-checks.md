@@ -215,9 +215,69 @@ exercise distribution services, credentials and package transactions.
   Refuse an unverified legacy/cross-generation restore until a current baseline
   has been established. Keep historical backups separate from the active one.
 
-## Validation scope on the domain stand
+## Double-slash local file destinations (#260714)
 
-The follow-up candidate was tested separately from installed packages on a
+- Exercise a user Files preference with action Replace, a controlled UNC source,
+  destination `%windir%\SS.scr`, and an empty Previous history. The Windows-root
+  expansion produces `//SS.scr`; application must finish after entering the
+  Files phase, not spin while checking the parent `//`. Automated fixtures must
+  redirect file creation, staging, ownership and permissions to temporary paths.
+  Do not create `/SS.scr` on a production client as a diagnostic experiment.
+- Repeat with an unavailable source: the operation must finish with a failure,
+  not report success or replace an existing destination. A disabled preference
+  must not copy anything. Ignoring item errors must not hide a nonterminating
+  operation. The final `D169` log line alone does not prove an SMB request began.
+- Check both directory-permission and directory-ownership lookups for `/`, `//`,
+  `///`, empty and relative paths. Relative paths must not become absolute based
+  on the process working directory. All lookups must terminate.
+- Verify exact, wildcard and inherited rules with redundant local separators:
+  `//etc/sudoers`, `//etc/sudoers.d/example`, and
+  `//etc/ssl/private/subdirectory` must retain the protections of their
+  single-slash equivalents. Similarly named siblings must not inherit them.
+  This fix does not resolve symlinks or parent components during path matching.
+- Confirm that the original UNC source is still passed to the file cache.
+  Local permission matching must not rewrite SMB source paths or globally
+  change Windows-variable expansion. Neither clearing Samba caches nor disabling
+  secure permissions is required to fix the traversal algorithm.
+- On an affected client, capture the Python stack of one confirmed stuck PID
+  before stopping it. The expected loop is in `get_secure_dir_permission` or
+  `get_secure_dir_ownership`; distinguish it from filesystem/network waits.
+  A Windows-only screen-saver preference should be excluded from Linux clients,
+  not redirected to `/SS.scr` as a production workaround.
+
+## Standalone plugin API and activation
+
+- Test the installed `gpoa-lib` RPM without a source-tree `PYTHONPATH`. Importing
+  the library must not import an absent optional plugin. Check registered names,
+  exact branch/key routing and missing-entrypoint errors without a domain or
+  automatic GPO plugin enablement.
+- Exercise legacy three/four-argument factories, independent `**kwargs`
+  factories and context-aware registrations. The last must receive and forward
+  the execution context before computing enablement. Ordinary GPO discovery
+  and policy-mode module/experimental gates must retain their defaults.
+- Read selected keys from a dictionary and a private native dconf database.
+  Preserve value types and detached nested data. Empty dictionaries take
+  precedence over a database; missing keys and unreadable/corrupt databases must
+  fail without another-source fallback. Unsupported User contexts must never
+  fall back to Machine factories or grant additional privileges.
+- With a compatible example plugin package, apply only the selected implemented measure
+  to a temporary file tree, then repeat. Preserve unrelated files. Failed,
+  partial, skipped, not-implemented and unstructured outcomes must not become
+  successful API results; negative structured results must remain available.
+- Test explicit machine NTP only on a disposable client with controlled time
+  sources. Cover existing/new sources and repeated application, client start/stop,
+  server-role changes and a stopped daemon. Disabling server access must not
+  start it. A role restart must precede adding the selected runtime source.
+  No global `chronyc offline` may run on the explicit path; tool and command
+  failures must be reported. Account for the documented loss of other
+  runtime-only sources on a role restart. Policy-mode behavior is unchanged.
+- `alterator-backend-security` needs a separate routing/integration change to
+  use `ApplierPluginRunner`. Library acceptance alone does not certify its
+  `security apply` CLI or unimplemented plugin measures.
+
+## Validation scope of the 0.16.4 domain-stand checks
+
+The 0.16.4 follow-up candidate was tested separately from installed packages on a
 Samba-domain Workstation p11 with LightDM/KDE and an active domain user. The
 library suite and a broad applier matrix exercised non-empty settings and fault
 fixtures. Actual operations included privilege dropping/private D-Bus,
