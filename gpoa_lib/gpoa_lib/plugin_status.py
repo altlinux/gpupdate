@@ -22,7 +22,8 @@ Wire limits apply to compact UTF-8 JSON (ensure_ascii=False, no whitespace).
 The complete envelope counts towards size and nesting; its root is depth 0.
 Only built-in JSON value types are accepted, without coercion or copy hooks.
 Facts must be chosen safely by the checker: schema validation is not a secret
-redactor. These models do not execute checks or prove requested-key coverage.
+redactor. Models validate representation; aggregate_status enforces exact key
+coverage. Neither layer executes checks or proves actual OS compliance.
 """
 
 from dataclasses import dataclass, field
@@ -232,3 +233,152 @@ class PluginStatusResult:
         fields = _copy_json(payload)
         fields['items'] = [PluginStatusItem.from_dict(item) for item in fields['items']]
         return cls(**fields)
+
+
+_STATUS_REASONS = {
+    STATUS_COMPLIANT: '',
+    STATUS_NON_COMPLIANT: 'Selected settings do not match observed state',
+    STATUS_PARTIAL: 'Selected settings contain matching and mismatching observations',
+    STATUS_ERROR: 'Some selected settings could not be checked',
+    STATUS_NOT_IMPLEMENTED: 'Some selected settings are not supported by the checker',
+}
+
+
+def _selected_status_keys(keys):
+    if type(keys) not in (list, tuple) or not keys:
+        raise ValueError('Status selection must be a nonempty list of exact keys')
+    copier = _JSONCopy()
+    copier.spend(2 + max(0, len(keys) - 1))
+    selected = []
+    seen = set()
+    for key in keys:
+        if type(key) is not str:
+            raise ValueError('Status selection requires registry value paths')
+        copier.copy(key, depth=1)
+        key = normalize_path(key)
+        if '/' not in key or key.casefold() in seen:
+            raise ValueError('Status selection requires distinct registry value paths')
+        selected.append(key)
+        seen.add(key.casefold())
+    return selected
+
+
+def aggregate_status(name, keys, items, *, status=None, detail='', metadata=None):
+    """Aggregate observations for one exact, nonempty selected-key set.
+
+    ``name`` follows PluginStatusResult's identity validation. ``keys`` and
+    ``items`` accept built-in lists or tuples; items must be typed observations.
+    Keys are matched case-insensitively and returned in selection order with
+    its normalized spelling. Caller-owned containers and facts are detached.
+
+    The optional ``status`` is a checker claim, not an override. Missing,
+    duplicate, foreign or invalid results and contradictory claims give error.
+    Keep unambiguous selected observations, but omit foreign/ambiguous facts
+    and report-level extras from contract errors. Empty error/not_implemented
+    reports expand to per-key failures when the selection is known.
+
+    Error dominates unsupported; partial means a fully checked mixture, never
+    missing coverage. Limits apply to the complete report. If no bounded
+    per-key report can be represented, return an overall error without items.
+    This function neither reads policy/OS state nor invokes a plugin.
+    """
+    try:
+        selected = _selected_status_keys(keys)
+    except ValueError:
+        return PluginStatusResult(name, STATUS_ERROR, detail='Invalid selected status keys')
+    invalid_detail = type(detail) is not str
+    if invalid_detail:
+        detail = ''
+    observed = {}
+    duplicates = set()
+    selected_identities = {key.casefold() for key in selected}
+    foreign = False
+    invalid = type(items) not in (list, tuple)
+    if invalid:
+        items = ()
+    if len(items) >= MAX_REPORT_BYTES:
+        # Array separators alone already exceed the complete wire budget.
+        return PluginStatusResult(name, STATUS_ERROR,
+                                  detail='Status result collection exceeds the supported limits')
+    fallback = (status if not invalid and not items and type(status) is str
+                and status in (STATUS_ERROR, STATUS_NOT_IMPLEMENTED) else None)
+    for item in items:
+        if type(item) is not PluginStatusItem:
+            invalid = True
+            continue
+        identity = item.key.casefold()
+        if identity not in selected_identities:
+            foreign = True
+            continue
+        if identity in observed:
+            duplicates.add(identity)
+        else:
+            observed[identity] = item
+    ordered = []
+    copier = _JSONCopy()
+    for key in selected:
+        identity = key.casefold()
+        item = observed.get(identity)
+        if identity in duplicates:
+            ordered.append({'key': key, 'status': STATUS_ERROR,
+                            'detail': 'Duplicate status results for the selected key', 'data': {}})
+        elif item is None:
+            missing_status = fallback or STATUS_ERROR
+            missing_detail = ((detail or _STATUS_REASONS[missing_status]) if fallback else
+                              'No status result for the selected key')
+            ordered.append({'key': key, 'status': missing_status,
+                            'detail': missing_detail, 'data': {}})
+        else:
+            try:
+                validated = PluginStatusItem.from_dict(copier.copy(item._payload(), depth=2))
+            except ValueError:
+                invalid = True
+                ordered.append({'key': key, 'status': STATUS_ERROR,
+                                'detail': 'Invalid status item for the selected key', 'data': {}})
+            else:
+                ordered.append(dict(validated._payload(), key=key))
+    statuses = {item['status'] for item in ordered}
+    if invalid_detail or invalid or foreign or STATUS_ERROR in statuses:
+        overall = STATUS_ERROR
+    elif STATUS_NOT_IMPLEMENTED in statuses:
+        overall = STATUS_NOT_IMPLEMENTED
+    elif STATUS_PARTIAL in statuses or len(statuses) > 1:
+        overall = STATUS_PARTIAL
+    elif STATUS_NON_COMPLIANT in statuses:
+        overall = STATUS_NON_COMPLIANT
+    else:
+        overall = STATUS_COMPLIANT
+    missing = fallback is None and len(observed) != len(selected)
+    coverage_error = invalid_detail or invalid or foreign or bool(duplicates) or missing
+    if invalid_detail:
+        reason = 'Status report detail must be text'
+    elif invalid:
+        reason = 'Status report contains invalid items'
+    elif foreign:
+        reason = 'Status report contains results for unselected keys'
+    elif duplicates:
+        reason = 'Status report contains duplicate results for selected keys'
+    elif missing:
+        reason = 'Status report is missing results for selected keys'
+    else:
+        reason = detail or _STATUS_REASONS[overall]
+    if status is not None and (type(status) is not str or status != overall):
+        overall = STATUS_ERROR
+        if not coverage_error:
+            reason = 'Overall status contradicts the selected-key verdicts'
+        coverage_error = True
+    payload = {
+        'schema_version': SCHEMA_VERSION, 'name': name, 'status': overall,
+        'items': ordered, 'detail': reason, 'metadata': {} if metadata is None else metadata,
+    }
+    if coverage_error:
+        payload['metadata'] = {}
+    try:
+        return PluginStatusResult.from_dict(payload)
+    except ValueError:
+        payload.update(status=STATUS_ERROR, detail='Invalid or oversized status report', metadata={})
+        try:
+            return PluginStatusResult.from_dict(payload)
+        except ValueError:
+            return PluginStatusResult(name, STATUS_ERROR,
+                                      detail='Status report exceeds the supported limits')
