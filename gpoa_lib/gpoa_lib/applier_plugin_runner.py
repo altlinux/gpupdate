@@ -110,7 +110,12 @@ class ApplierPluginRunner:
         if context == 'machine':
             return context, None
         username = pwd.getpwuid(self.uid).pw_name
-        if os.getuid() not in (0, self.uid):
+        real_uid, effective_uid = os.getuid(), os.geteuid()
+        # The privilege-switch helper requires real root. Do not construct a
+        # user plugin under an unsupported or unexpectedly elevated identity.
+        if real_uid != effective_uid:
+            raise PermissionError('User execution requires matching real and effective UIDs')
+        if effective_uid not in (0, self.uid):
             raise PermissionError('Cannot execute a plugin as another user')
         return context, username
 
@@ -273,7 +278,7 @@ class ApplierPluginRunner:
             obj = created.data
             if hasattr(obj, 'force'):
                 obj.force = self.force
-            if self.uid is not None and os.getuid() != self.uid:
+            if self.uid is not None and os.geteuid() != self.uid:
                 result = obj.apply_user(pwd.getpwuid(self.uid).pw_name)
             else:
                 result = obj.apply()

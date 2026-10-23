@@ -1,4 +1,6 @@
+from contextlib import contextmanager
 import copy
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -52,6 +54,25 @@ class ApplierPluginRunnerTests(unittest.TestCase):
     def runner(self, **kwargs):
         kwargs.setdefault('data', self.data)
         return ApplierPluginRunner(**kwargs)
+
+    @contextmanager
+    def caller(self, real_uid, effective_uid):
+        # Model process credentials and a trusted root-owned installation,
+        # independently of the account running these tests.
+        original_stat = Path.stat
+
+        def installed_stat(path, *args, **kwargs):
+            info = original_stat(path, *args, **kwargs)
+            if path == self.directory or path.parent == self.directory:
+                info = os.stat_result((*info[:4], 0, *info[5:]))
+            return info
+
+        with patch('gpoa_lib.applier_plugin_runner.os.getuid', return_value=real_uid), \
+                patch('gpoa_lib.applier_plugin_runner.os.geteuid', return_value=effective_uid), \
+                patch.object(Path, 'stat', autospec=True, side_effect=installed_stat), \
+                patch.object(Path, 'lstat', autospec=True,
+                             side_effect=lambda path: installed_stat(path, follow_symlinks=False)):
+            yield
 
     def test_public_api_and_exact_measure_resolve_without_importing_plugins(self):
         self.write_plugin('raise RuntimeError("not imported during resolve")')
@@ -155,7 +176,7 @@ class ApplierPluginRunnerTests(unittest.TestCase):
         with patch('pwd.getpwuid', side_effect=KeyError(1234)):
             self.assertFalse(runner.run('example'))
         with patch('pwd.getpwuid', return_value=SimpleNamespace(pw_name='fixture')), \
-                patch('gpoa_lib.applier_plugin_runner.os.getuid', return_value=0):
+                self.caller(0, 0):
             obj = runner.create('example', keys=[KEY]).data
             with patch.object(obj, 'apply_user', return_value=ApplierResult.applied('example')) as user, \
                     patch.object(runner, 'create', return_value=Result.ok_result(obj)):
@@ -166,8 +187,27 @@ class ApplierPluginRunnerTests(unittest.TestCase):
         registration = PluginRegistration('example', 'example_applier', (BRANCH,), ('user',))
         self.write_plugin(PLUGIN.replace('def create_user_applier', 'def unsupported_user_factory'))
         with patch('pwd.getpwuid', return_value=SimpleNamespace(pw_name='fixture')), \
-                patch('gpoa_lib.applier_plugin_runner.os.getuid', return_value=0):
+                self.caller(0, 0):
             self.assertFalse(self.runner(uid=1234, registrations=[registration]).run('example'))
+
+    def test_mixed_user_execution_uids_are_rejected_before_plugin_import(self):
+        registration = PluginRegistration('example', 'example_applier', (BRANCH,), ('user',))
+        self.write_plugin('raise AssertionError("entrypoint imported")')
+        for real_uid, effective_uid in ((1234, 0), (0, 1234), (1234, 5678)):
+            with self.subTest(real_uid=real_uid, effective_uid=effective_uid), \
+                    self.caller(real_uid, effective_uid), \
+                    patch('pwd.getpwuid', return_value=SimpleNamespace(pw_name='fixture')):
+                runner = self.runner(uid=1234, registrations=[registration])
+                for operation in (runner.check, runner.create, runner.run):
+                    with self.subTest(operation=operation.__name__):
+                        result = operation('example')
+                        self.assertFalse(result)
+                        self.assertIn('matching real and effective UIDs', result.error)
+
+    def test_machine_context_retains_current_privileges_with_mixed_uids(self):
+        with self.caller(1234, 0):
+            result = self.runner().run('example')
+        self.assertTrue(result, result.error)
 
     def test_strict_results_preserve_payload(self):
         runner = self.runner()
@@ -290,7 +330,7 @@ class ApplierPluginRunnerTests(unittest.TestCase):
         registration = PluginRegistration('example', 'example_applier', (BRANCH,), ('user',))
         with patch('gpoa_lib.applier_plugin_runner.DCONF_DB_DIR', self.directory), \
                 patch('pwd.getpwuid', return_value=SimpleNamespace(pw_name='fixture')), \
-                patch('gpoa_lib.applier_plugin_runner.os.getuid', return_value=0), \
+                self.caller(0, 0), \
                 patch.object(GLib, 'file_get_contents', side_effect=OSError('fixture')) as reader:
             for db, expected in [('local', 'local'), ('policy', 'policy1234')]:
                 self.assertFalse(ApplierPluginRunner(
@@ -319,13 +359,13 @@ class ApplierPluginRunnerTests(unittest.TestCase):
         registration = PluginRegistration('example', 'example_applier', (BRANCH,), ('user',))
         runner = self.runner(uid=1234, registrations=[registration])
         with patch('pwd.getpwuid', return_value=SimpleNamespace(pw_name='fixture')), \
-                patch('gpoa_lib.applier_plugin_runner.os.getuid', return_value=1234):
+                self.caller(1234, 1234):
             obj = runner.create('example', keys=[KEY]).data
             with patch.object(runner, 'create', return_value=Result.ok_result(obj)), \
                     patch.object(obj, 'apply_user', side_effect=AssertionError('switch')):
                 self.assertTrue(runner.run('example'))
         with patch('pwd.getpwuid', return_value=SimpleNamespace(pw_name='fixture')), \
-                patch('gpoa_lib.applier_plugin_runner.os.getuid', return_value=5678):
+                self.caller(5678, 5678):
             self.assertFalse(runner.check('example'))
 
     def test_duplicate_or_malformed_policy_keys_are_rejected_before_factory(self):
@@ -362,7 +402,7 @@ class ApplierPluginRunnerTests(unittest.TestCase):
         expected = ApplierResult.applied('example', [ItemStatus(KEY, 'set', 'success')])
         expected.metadata['fixture'] = ['value', False, 0]
         with patch('pwd.getpwuid', return_value=SimpleNamespace(pw_name='fixture')), \
-                patch('gpoa_lib.applier_plugin_runner.os.getuid', return_value=0):
+                self.caller(0, 0):
             obj = runner.create('example', keys=[KEY]).data
             with patch.object(runner, 'create', return_value=Result.ok_result(obj)), \
                     patch.object(obj, 'run', return_value=expected), \

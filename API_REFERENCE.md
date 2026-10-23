@@ -722,6 +722,9 @@ PluginRegistration(name, module, branches, contexts=('machine',), file_cache=Fal
   User context requires a positive integer UID, NSS resolution, declared user
   support, and execution as root or that same user. An unsupported user request
   never falls back to the machine factory.
+  Real and effective UIDs must match; mixed identities are rejected before
+  importing the plugin or calling its factory. This restriction does not apply
+  to machine context, which retains the caller's current privileges.
 - `registrations`: trusted application configuration, not policy data. The
   default catalog registers `example` with `example_applier.py` and branch
   `Software/Example/Settings`. The example plugin is optional;
