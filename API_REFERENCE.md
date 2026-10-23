@@ -715,6 +715,7 @@ PluginRegistration(name, module, branches, contexts=('machine',), file_cache=Fal
   Each created plugin gets a detached, filtered copy, with nested values intact.
 - `db_name`: basename under `/etc/dconf/db`, with strict read errors and native
   GVariant types preserved. There is no fallback to another database or source.
+  gpupdate's dconf name escaping is decoded before branch/key selection.
   In user context, `policy` means `policy{uid}`; other names such as `local`
   are literal. Passing a UID binds execution, not ownership of caller-supplied data.
 - `uid=None`: machine context using current privileges, without elevation.

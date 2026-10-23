@@ -35,6 +35,7 @@ def read_policy_data(data=None, db_name=None, uid=None, *, db_dir=Path('/etc/dco
     gi.require_version('GLib', '2.0')
     gi.require_version('Gvdb', '1.0')
     from gi.repository import GLib, Gvdb
+    from .dconf_registry import decode_dconf_path, decode_dconf_segment
 
     ok, contents = GLib.file_get_contents(str(Path(db_dir) / db_name))
     if not ok:
@@ -46,6 +47,8 @@ def read_policy_data(data=None, db_name=None, uid=None, *, db_dir=Path('/etc/dco
         if value is not None:
             section, _, leaf = normalize_path(key).rpartition('/')
             if section:
+                section = decode_dconf_path(section)
+                leaf = decode_dconf_segment(leaf)
                 result.setdefault(section, {})[leaf] = value.unpack()
     return result
 

@@ -248,6 +248,43 @@ class ApplierPluginRunnerTests(unittest.TestCase):
             (self.directory / 'local').write_bytes(b'not gvdb')
             self.assertFalse(ApplierPluginRunner(db_name='local').run('example'))
 
+    def test_native_database_preserves_logical_numeric_and_escaped_names(self):
+        from gpoa_lib.util.ini_writer import write_ini_sections
+
+        branch = 'Software/Example'
+        data = {
+            branch + '/Rules': {'1': 'first', 'gpupdate-numseg-1': 'literal',
+                               'gpupdate-escseg-name': 'escaped'},
+            branch + '/Rules/2': {'value': 0},
+            branch + '/gpupdate-numseg-branch': {'flag': 'value'},
+        }
+        ini = self.directory / 'db.d'
+        ini.mkdir()
+        with (ini / 'policy').open('w') as stream:
+            write_ini_sections(stream, data)
+        subprocess.run(['dconf', 'compile', str(self.directory / 'local'), str(ini)],
+                       check=True, capture_output=True)
+
+        with patch('gpoa_lib.applier_plugin_runner.DCONF_DB_DIR', self.directory):
+            runner = ApplierPluginRunner(db_name='local')
+            created = runner.create('example', registry_path=branch)
+            self.assertTrue(created, created.error)
+            self.assertEqual(created.data.dict_dconf_db, data)
+
+            keys = [branch + '/Rules/1', branch + '/Rules/gpupdate-numseg-1',
+                    branch + '/Rules/gpupdate-escseg-name', branch + '/Rules/2/value']
+            selected = runner.create('example', registry_path=branch, keys=keys)
+            control = ApplierPluginRunner(data=data).create(
+                'example', registry_path=branch, keys=keys)
+            self.assertTrue(selected, selected.error)
+            self.assertTrue(control, control.error)
+            self.assertEqual(selected.data.dict_dconf_db, control.data.dict_dconf_db)
+
+            numeric_branch = runner.create('example', registry_path=branch + '/Rules/2')
+            self.assertTrue(numeric_branch, numeric_branch.error)
+            self.assertEqual(numeric_branch.data.dict_dconf_db,
+                             {branch + '/Rules/2': {'value': 0}})
+
     def test_literal_database_target_and_user_policy_database_are_explicit(self):
         from gi.repository import GLib
         registration = PluginRegistration('example', 'example_applier', (BRANCH,), ('user',))
