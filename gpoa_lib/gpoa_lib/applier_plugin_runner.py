@@ -38,7 +38,7 @@ from .applier_result import ApplierResult, STATUS_APPLIED
 from .plugin.plugin import plugin as PluginBase
 from .result import Result
 from .execution_context import ExecutionContext
-from .plugin_registration import DEFAULT_REGISTRATIONS, PluginRegistration
+from .plugin_registration import PluginRegistration
 from .storage.policy_source import (normalize_path as _path, within_branch as _within,
                                     read_policy_data, select_policy_data)
 from .util.logging import log
@@ -57,8 +57,8 @@ class ApplierPluginRunner:
     A user request for ``policy`` reads policy{uid}; other database names
     are literal, e.g. ``local`` remains local. No implicit source fallback.
 
-    Registrations are per-runner trusted configuration. Supplying them
-    replaces the default catalog, without changing other runners or GPOs.
+    Registrations are per-runner trusted configuration. The catalog is empty
+    unless supplied by the caller; it does not change other runners or GPOs.
     """
 
     def __init__(self, db_name=None, uid=None, data=None, force=False,
@@ -72,7 +72,7 @@ class ApplierPluginRunner:
         self._modules = {}
         self._execution_context = ExecutionContext('explicit')
         self._registrations = {}
-        for entry in DEFAULT_REGISTRATIONS if registrations is None else registrations:
+        for entry in () if registrations is None else registrations:
             if not isinstance(entry, PluginRegistration):
                 raise TypeError('Expected PluginRegistration')
             name = entry.name.casefold()

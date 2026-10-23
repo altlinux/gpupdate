@@ -1,7 +1,7 @@
 import dataclasses
 import unittest
 
-from gpoa_lib.plugin_registration import DEFAULT_REGISTRATIONS, PluginRegistration
+from gpoa_lib import ApplierPluginRunner, PluginRegistration
 from gpoa_lib.storage.policy_source import normalize_path, within_branch
 
 
@@ -34,9 +34,10 @@ class PluginRegistrationTests(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 normalize_path(path)
 
-    def test_example_registration_does_not_import_optional_plugin(self):
-        self.assertEqual(len(DEFAULT_REGISTRATIONS), 1)
-        example = DEFAULT_REGISTRATIONS[0]
-        self.assertEqual((example.name, example.module, example.contexts),
-                         ('example', 'example_applier', ('machine',)))
-        self.assertFalse(example.file_cache)
+    def test_default_runner_has_no_implicit_plugin_catalog(self):
+        runner = ApplierPluginRunner(data={'Software/Example': {'field': 1}})
+        self.assertEqual(runner.list_plugins(), [])
+        self.assertIsNone(runner.resolve('Software/Example/field'))
+        self.assertFalse(runner.check('example'))
+        self.assertFalse(runner.create('example'))
+        self.assertFalse(runner.run('example'))

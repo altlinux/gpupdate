@@ -709,10 +709,10 @@ PluginRegistration(name, module, branches, contexts=('machine',), file_cache=Fal
   до импорта плагина и вызова фабрики. Ограничение не относится к Machine,
   который сохраняет текущие привилегии вызывающего процесса.
 - `registrations` — доверенный каталог вызывающего приложения, не данные GPO.
-  По умолчанию зарегистрирован `example`: модуль `example_applier.py`, ветка
-  `Software/Example/Settings`. Плагин-пример необязателен, его код
-  не импортируется вместе с gpoa_lib. Переданный каталог заменяет стандартный
-  только у данного runner.
+  По умолчанию каталог пуст. Приложение явно задаёт имя каждого плагина, модуль
+  entrypoint, доступные ветки и контексты. Регистрации действуют только для этого
+  runner: библиотека не фиксирует имена плагинов и ключи политик и не обнаруживает
+  плагины через GPO-переключатели.
 - `module` — простое имя entrypoint-файла в `/usr/lib/gpoa/plugins`, а не
   произвольный путь или import-выражение. Загружается только выбранный модуль.
   Модули и Python-зависимости кэшируются в процессе: после обновления пакетов
@@ -777,10 +777,12 @@ runner не восстанавливает данные, ранее отфиль
 ### Пример
 
 ```python
-from gpoa_lib import ApplierPluginRunner
+from gpoa_lib import ApplierPluginRunner, PluginRegistration
 
-key = '/Software/Example/Settings/Setting'
-runner = ApplierPluginRunner(db_name='local')
+branch = 'Software/Example/Settings'
+registration = PluginRegistration('example', 'example_applier', (branch,))
+key = branch + '/Setting'
+runner = ApplierPluginRunner(db_name='local', registrations=[registration])
 name = runner.resolve(key)
 if name is None:
     raise ValueError('Нет зарегистрированного плагина')
@@ -792,8 +794,9 @@ if not result:
     raise RuntimeError(result.error)
 ```
 
-Выбран только параметр плагина-примера. Другие настройки могут возвращать
-`not_implemented`: новый runner не реализует отсутствующие обработчики.
+Имена приведены для примера: используйте реальный entrypoint установленного
+плагина и его контракт входных данных. Передаётся только выбранный параметр.
+Runner не реализует отсутствующие обработчики: они могут вернуть `not_implemented`.
 Backend должен проверить маршрутизацию всех выбранных мер **до** записи и
 компиляции фрагментов, затем передавать каждому плагину точные ключи этих мер.
 

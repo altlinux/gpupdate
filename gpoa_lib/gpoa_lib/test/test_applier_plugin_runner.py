@@ -14,6 +14,7 @@ from gpoa_lib.applier_result import ApplierResult, ItemStatus
 
 BRANCH = 'Software/Example/Settings'
 KEY = BRANCH + '/Setting'
+REGISTRATIONS = (PluginRegistration('example', 'example_applier', (BRANCH,)),)
 PLUGIN = '''
 from gpoa_lib import FrontendPlugin, ApplierResult
 calls = []
@@ -53,6 +54,7 @@ class ApplierPluginRunnerTests(unittest.TestCase):
 
     def runner(self, **kwargs):
         kwargs.setdefault('data', self.data)
+        kwargs.setdefault('registrations', REGISTRATIONS)
         return ApplierPluginRunner(**kwargs)
 
     @contextmanager
@@ -88,7 +90,7 @@ class ApplierPluginRunnerTests(unittest.TestCase):
     def test_check_does_not_construct_or_read_database(self):
         self.write_plugin(PLUGIN.replace(
             "calls.append(('create', registry_path))", "raise AssertionError('constructor')"))
-        runner = ApplierPluginRunner(db_name='missing')
+        runner = self.runner(db_name='missing', data=None)
         with patch.object(runner, '_read_data', side_effect=AssertionError('read')):
             result = runner.check('example', keys=['/' + KEY])
         self.assertTrue(result, result.error)
@@ -122,7 +124,7 @@ class ApplierPluginRunnerTests(unittest.TestCase):
 
     def test_custom_full_registry_path_not_appended_with_plugin_name(self):
         custom = 'Software/Example/Settings'
-        result = ApplierPluginRunner(data={custom: {'flag': False}}).create(
+        result = self.runner(data={custom: {'flag': False}}).create(
             'example', registry_path=custom, keys=[custom + '/flag'])
         self.assertTrue(result, result.error)
         self.assertEqual(result.data._registry_path, custom)
@@ -239,11 +241,15 @@ class ApplierPluginRunnerTests(unittest.TestCase):
             self.assertFalse(runner.run('example'))
 
     def test_explicit_catalog_is_extensible_and_rejects_ambiguous_routes(self):
-        registrations = [PluginRegistration('custom', 'example_applier', ('Software/Custom',))]
+        self.write_plugin(name='custom_entrypoint')
+        registrations = [PluginRegistration('custom', 'custom_entrypoint', ('Software/Custom',))]
         runner = ApplierPluginRunner(data={'Software/Custom': {'x': 1}}, registrations=registrations)
         self.assertEqual(runner.resolve('/Software/Custom/x'), 'custom')
         self.assertEqual(runner.list_plugins(), ['custom'])
         self.assertTrue(runner.run('custom'))
+        self.assertFalse(runner.check('example'))
+        self.assertFalse(self.runner().check('custom'))
+        self.assertEqual(ApplierPluginRunner().list_plugins(), [])
         with self.assertRaises(ValueError):
             PluginRegistration('bad', '../outside', (BRANCH,))
         with self.assertRaises(ValueError):
@@ -253,11 +259,11 @@ class ApplierPluginRunnerTests(unittest.TestCase):
             ]).resolve(KEY)
 
     def test_read_failure_no_source_and_bad_shape_never_apply(self):
-        for runner in (ApplierPluginRunner(), ApplierPluginRunner(data={BRANCH: 'not a mapping'}),
-                       ApplierPluginRunner(db_name='../not-a-db')):
+        for runner in (self.runner(data=None), self.runner(data={BRANCH: 'not a mapping'}),
+                       self.runner(db_name='../not-a-db', data=None)):
             with self.subTest(runner=runner):
                 self.assertFalse(runner.run('example'))
-        runner = ApplierPluginRunner(db_name='local')
+        runner = self.runner(db_name='local', data=None)
         with patch.object(runner, '_read_data', side_effect=OSError('database unavailable')):
             result = runner.run('example')
         self.assertFalse(result)
@@ -275,18 +281,18 @@ class ApplierPluginRunnerTests(unittest.TestCase):
         subprocess.run(['dconf', 'compile', str(self.directory / 'local'), str(ini)],
                        check=True, capture_output=True)
         with patch('gpoa_lib.applier_plugin_runner.DCONF_DB_DIR', self.directory):
-            obj = ApplierPluginRunner(db_name='local').create('example').data
+            obj = self.runner(db_name='local', data=None).create('example').data
             self.assertEqual(obj.dict_dconf_db, {BRANCH: {
                 'Setting': 'secure', 'enabled': True,
                 'count': 0, 'items': ['first', 'второй'], 'object': {'key': 'value'}}})
-            selected = ApplierPluginRunner(db_name='local').create('example', keys=['/' + KEY])
+            selected = self.runner(db_name='local', data=None).create('example', keys=['/' + KEY])
             self.assertEqual(selected.data.dict_dconf_db, {BRANCH: {
                 'Setting': 'secure'}})
-            self.assertFalse(ApplierPluginRunner(db_name='missing').run('example'))
+            self.assertFalse(self.runner(db_name='missing', data=None).run('example'))
             with patch.object(GLib, 'file_get_contents', return_value=(False, b'')):
-                self.assertFalse(ApplierPluginRunner(db_name='local').run('example'))
+                self.assertFalse(self.runner(db_name='local', data=None).run('example'))
             (self.directory / 'local').write_bytes(b'not gvdb')
-            self.assertFalse(ApplierPluginRunner(db_name='local').run('example'))
+            self.assertFalse(self.runner(db_name='local', data=None).run('example'))
 
     def test_native_database_preserves_logical_numeric_and_escaped_names(self):
         from gpoa_lib.util.ini_writer import write_ini_sections
@@ -306,7 +312,7 @@ class ApplierPluginRunnerTests(unittest.TestCase):
                        check=True, capture_output=True)
 
         with patch('gpoa_lib.applier_plugin_runner.DCONF_DB_DIR', self.directory):
-            runner = ApplierPluginRunner(db_name='local')
+            runner = self.runner(db_name='local', data=None)
             created = runner.create('example', registry_path=branch)
             self.assertTrue(created, created.error)
             self.assertEqual(created.data.dict_dconf_db, data)
@@ -314,7 +320,7 @@ class ApplierPluginRunnerTests(unittest.TestCase):
             keys = [branch + '/Rules/1', branch + '/Rules/gpupdate-numseg-1',
                     branch + '/Rules/gpupdate-escseg-name', branch + '/Rules/2/value']
             selected = runner.create('example', registry_path=branch, keys=keys)
-            control = ApplierPluginRunner(data=data).create(
+            control = self.runner(data=data).create(
                 'example', registry_path=branch, keys=keys)
             self.assertTrue(selected, selected.error)
             self.assertTrue(control, control.error)
@@ -372,9 +378,9 @@ class ApplierPluginRunnerTests(unittest.TestCase):
         self.assertFalse(self.runner().run('example', keys=[KEY, KEY.lower()]))
         for leaf in ('', '../outside', 'nested/key', 'bad\x00key'):
             with self.subTest(leaf=leaf):
-                self.assertFalse(ApplierPluginRunner(data={BRANCH: {leaf: 1}}).run('example'))
+                self.assertFalse(self.runner(data={BRANCH: {leaf: 1}}).run('example'))
         duplicate = {BRANCH: {'field': 1}, BRANCH.lower(): {'FIELD': 2}}
-        self.assertFalse(ApplierPluginRunner(data=duplicate).run('example'))
+        self.assertFalse(self.runner(data=duplicate).run('example'))
 
     def test_unicode_case_insensitive_branch_matching_does_not_truncate_suffix(self):
         registration = PluginRegistration('custom', 'example_applier', ('Software/STRASSE',))

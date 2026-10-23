@@ -725,11 +725,11 @@ PluginRegistration(name, module, branches, contexts=('machine',), file_cache=Fal
   Real and effective UIDs must match; mixed identities are rejected before
   importing the plugin or calling its factory. This restriction does not apply
   to machine context, which retains the caller's current privileges.
-- `registrations`: trusted application configuration, not policy data. The
-  default catalog registers `example` with `example_applier.py` and branch
-  `Software/Example/Settings`. The example plugin is optional;
-  merely importing gpoa_lib does not import it. A supplied catalog replaces
-  the default for this runner only.
+- `registrations`: trusted application configuration, not policy data.
+  The catalog is empty by default. The caller supplies each plugin's name,
+  entrypoint module, readable branches and supported contexts explicitly.
+  Registrations affect this runner only; the library does not hard-code plugin
+  names or policy keys and does not discover plugins through GPO switches.
 - `module`: a simple entrypoint basename in `/usr/lib/gpoa/plugins`, not an
   arbitrary filesystem path or import expression. Only the selected trusted
   entrypoint is loaded. Modules and their Python dependencies are cached in
@@ -793,10 +793,12 @@ different applier after execution; a failed call may already have changed state.
 ### Example
 
 ```python
-from gpoa_lib import ApplierPluginRunner
+from gpoa_lib import ApplierPluginRunner, PluginRegistration
 
-key = '/Software/Example/Settings/Setting'
-runner = ApplierPluginRunner(db_name='local')
+branch = 'Software/Example/Settings'
+registration = PluginRegistration('example', 'example_applier', (branch,))
+key = branch + '/Setting'
+runner = ApplierPluginRunner(db_name='local', registrations=[registration])
 name = runner.resolve(key)
 if name is None:
     raise ValueError('No registered plugin for this key')
@@ -808,8 +810,9 @@ if not result:
     raise RuntimeError(result.error)
 ```
 
-Only the example setting is selected. Additional plugin settings may
-return `not_implemented`; adding this runner does not implement those handlers.
+These names are illustrative; use the installed plugin's actual entrypoint and
+input contract. Only the selected setting is passed. The runner does not
+implement missing plugin handlers, which may return `not_implemented`.
 Backend integrations should resolve and preflight **all** selected measures
 before writing/compiling fragments, then pass each plugin its exact measure keys.
 

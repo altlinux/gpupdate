@@ -39,11 +39,3 @@ class PluginRegistration:
             raise ValueError('activation_contract must be independent or context')
         object.__setattr__(self, 'branches', tuple(normalize_path(b) for b in self.branches))
         object.__setattr__(self, 'contexts', tuple(self.contexts))
-
-
-# A sample registration illustrates entrypoints and input branches without
-# importing plugin code or automatically enabling GPO plugins.
-DEFAULT_REGISTRATIONS = (
-    PluginRegistration('example', 'example_applier',
-                       ('Software/Example/Settings',)),
-)

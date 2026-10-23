@@ -34,7 +34,8 @@ For example, the `gpoa-plugin-udev` package installs `udev_applier.py`.
 
 `ApplierPluginRunner` is an additional administrative API; it does not change
 normal GPO plugin discovery or its enablement switches. The trusted caller
-registers an entrypoint, readable branches and supported contexts:
+registers an entrypoint, readable branches and supported contexts. The catalog
+is empty until supplied by the caller; the names below are illustrative:
 
 ```python
 from gpoa_lib import ApplierPluginRunner, PluginRegistration
