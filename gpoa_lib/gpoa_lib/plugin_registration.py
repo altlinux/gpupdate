@@ -23,6 +23,7 @@ class PluginRegistration:
     contexts: tuple = ('machine',)
     file_cache: bool = False
     activation_contract: str = 'independent'
+    status_factory: str = None
 
     def __post_init__(self):
         for value in (self.name, self.module):
@@ -37,5 +38,8 @@ class PluginRegistration:
             raise ValueError('file_cache must be a boolean')
         if self.activation_contract not in ('independent', 'context'):
             raise ValueError('activation_contract must be independent or context')
+        if self.status_factory is not None and (type(self.status_factory) is not str or
+                                                not _IDENTIFIER.fullmatch(self.status_factory)):
+            raise ValueError('status_factory must be a simple factory name or None')
         object.__setattr__(self, 'branches', tuple(normalize_path(b) for b in self.branches))
         object.__setattr__(self, 'contexts', tuple(self.contexts))

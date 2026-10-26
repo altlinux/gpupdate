@@ -6,6 +6,18 @@ from gpoa_lib.storage.policy_source import normalize_path, within_branch
 
 
 class PluginRegistrationTests(unittest.TestCase):
+    def test_status_capability_is_optional_and_names_a_trusted_factory(self):
+        legacy = PluginRegistration('example', 'example_plugin', ('Software/Example',),
+                                    ('machine',), True, 'context')
+        self.assertIsNone(legacy.status_factory)
+        self.assertTrue(legacy.file_cache)
+        registration = PluginRegistration('example', 'example_plugin', ('Software/Example',),
+                                          status_factory='create_status_checker')
+        self.assertEqual(registration.status_factory, 'create_status_checker')
+        for value in ('', '../checker', 'module.checker', '/tmp/checker', True, 1, lambda: None):
+            with self.subTest(value=type(value).__name__), self.assertRaises(ValueError):
+                PluginRegistration('example', 'example_plugin', ('Software/Example',), status_factory=value)
+
     def test_registration_is_detached_immutable_configuration(self):
         branches = [r'\Software\Example\Settings']
         contexts = ['machine', 'user']
