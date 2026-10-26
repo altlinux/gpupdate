@@ -243,6 +243,24 @@ class ApplierPluginRunner:
             self._file_cache_username = username
         return self._file_cache
 
+    def status(self, plugin_name, registry_path=None, keys=None, *, timeout=5.0):
+        """Return fresh, bounded compliance observations, never application.
+
+        Only an explicitly registered status factory is eligible. Do not route
+        through check/create/run: they import cached application modules and
+        may construct stateful appliers or file caches under the caller's UID.
+        ``force`` does not affect observations; errors are compliance reports.
+        """
+        from .plugin_status import PluginStatusResult, STATUS_ERROR
+        from .status_execution import execute_status
+
+        entry = self._registrations.get(plugin_name.casefold()) if type(plugin_name) is str else None
+        if entry is None:
+            return PluginStatusResult('unknown', STATUS_ERROR, detail='Unknown plugin registration')
+        return execute_status(entry, data=self._data, db_name=self.db_name, uid=self.uid,
+                              registry_path=registry_path, keys=keys, timeout=timeout,
+                              plugin_dir=PLUGIN_DIR, db_dir=DCONF_DB_DIR)
+
     def create(self, plugin_name, registry_path=None, keys=None):
         """Create one plugin with detached, filtered data; return Result."""
         try:
