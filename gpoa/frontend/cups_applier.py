@@ -73,6 +73,31 @@ def connect_printer(connection, prn):
         , device=printer_uri
     )
 
+def apply_printer(connection, prn):
+    printer_name = _get_printer_name(prn)
+    if prn.disabled:
+        return ItemStatus(key=printer_name, action='skip', result=RESULT_SKIPPED)
+    action_name = 'set'
+    try:
+        action = getattr(prn, 'action', 'U')
+        actions = {'C': 'create', 'R': 'replace', 'U': 'update', 'D': 'delete'}
+        if action not in actions:
+            raise ValueError('Invalid printer preference action: {}'.format(action))
+        action_name = actions[action]
+        if not printer_name:
+            raise ValueError('Printer preference has no queue name')
+        exists = printer_name in connection.getPrinters()
+        if (action == 'C' and exists) or (action == 'D' and not exists):
+            return ItemStatus(key=printer_name, action='skip', result=RESULT_SKIPPED)
+        if action == 'D' or (action == 'R' and exists):
+            connection.deletePrinter(printer_name)
+        if action != 'D':
+            connect_printer(connection, prn)
+        return ItemStatus(key=printer_name, action=action_name, result=RESULT_SUCCESS)
+    except Exception as exc:
+        log('W20', {'printer': printer_name, 'exc': exc})
+        return ItemStatus(key=printer_name, action=action_name, result=RESULT_FAILED, detail=str(exc))
+
 class cups_applier(applier_frontend):
     __module_name = 'CUPSApplier'
     __module_experimental = False
@@ -100,17 +125,7 @@ class cups_applier(applier_frontend):
         self.printers = storage_get_printers(self.storage)
 
         for prn in self.printers:
-            printer_name = _get_printer_name(prn)
-            if prn.disabled:
-                items.append(ItemStatus(key=printer_name, action='skip', result=RESULT_SKIPPED))
-                continue
-            try:
-                connect_printer(self.cups_connection, prn)
-                items.append(ItemStatus(key=printer_name, action='create', result=RESULT_SUCCESS))
-            except Exception as exc:
-                logdata = {'printer': printer_name, 'exc': exc}
-                log('W20', logdata)
-                items.append(ItemStatus(key=printer_name, action='create', result=RESULT_FAILED, detail=str(exc)))
+            items.append(apply_printer(self.cups_connection, prn))
         return items
 
     def apply(self):
@@ -157,17 +172,7 @@ class cups_applier_user(DualContextApplier):
         self.printers = storage_get_printers(self.storage, self.username)
 
         for prn in self.printers:
-            printer_name = _get_printer_name(prn)
-            if prn.disabled:
-                items.append(ItemStatus(key=printer_name, action='skip', result=RESULT_SKIPPED))
-                continue
-            try:
-                connect_printer(self.cups_connection, prn)
-                items.append(ItemStatus(key=printer_name, action='create', result=RESULT_SUCCESS))
-            except Exception as exc:
-                logdata = {'printer': printer_name, 'exc': exc}
-                log('W20', logdata)
-                items.append(ItemStatus(key=printer_name, action='create', result=RESULT_FAILED, detail=str(exc)))
+            items.append(apply_printer(self.cups_connection, prn))
         return items
 
     def apply(self, **kwargs):

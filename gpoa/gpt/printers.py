@@ -40,6 +40,7 @@ def read_printers(printers_file):
         prn_obj.set_localname(props.get('localName'))
         prn_obj.set_comment(props.get('comment'))
         prn_obj.set_path(props.get('path'))
+        prn_obj.set_action(props.get('action', 'U'))
         prn_obj.set_disabled(prn.get('disabled') == '1')
 
         # Parse and add filters
@@ -67,6 +68,7 @@ def json2printer(json_str):
     prn.set_comment(json_obj['comment'])
     prn.set_path(json_obj['path'])
     prn.set_ip(json_obj['ip'])
+    prn.set_action(json_obj.get('action', 'U'))
 
     return prn
 
@@ -87,6 +89,7 @@ class printer(DynamicAttributes):
         self.path = None
         self.ip_address = None
         self.disabled = False
+        self.action = 'U'
 
     def set_location(self, location):
         '''
@@ -110,6 +113,9 @@ class printer(DynamicAttributes):
     def set_disabled(self, disabled):
         self.disabled = disabled
 
+    def set_action(self, action):
+        self.action = action
+
     def to_json(self):
         '''
         Return string-serialized JSON representation of the object.
@@ -123,6 +129,7 @@ class printer(DynamicAttributes):
         printer['comment'] = self.comment
         printer['path'] = self.path
         printer['ip'] = self.ip_address
+        printer['action'] = self.action
 
         # Nesting JSON object into JSON object makes it easier to add
         # metadata if needed.
@@ -137,4 +144,3 @@ class printer(DynamicAttributes):
         '''
         config = ''
         return config
-
