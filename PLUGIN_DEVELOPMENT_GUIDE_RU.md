@@ -101,6 +101,34 @@ def create_machine_applier(data, username=None, fs_file_cache=None, registry_pat
 Explicit не даёт привилегий и не заменяет валидацию, зависимости, поддержку
 контекста и авторизацию вызывающего приложения.
 
+### Необязательная read-only проверка соответствия
+
+Соответствие отделено от применения: `check()` проверяет доступность применения,
+не состояние ОС. Старые run-only плагины остаются допустимыми и по умолчанию
+возвращают `not_implemented`. Реализуйте `_status()` с `PluginStatusResult`, не
+`ApplierResult` или bool; не переопределяйте final-style wrapper `status()`.
+Используйте свежие наблюдения, не `enabled`, `force` или историю применения как
+доказательство. Учтите каждый выбранный ключ через `aggregate_status`: `partial`
+означает полностью проверенную смесь, не неполное покрытие.
+
+Opt-in задаётся явно: `PluginRegistration(..., status_factory='create_status_checker')`.
+Отдельный протокол фабрики:
+`create_status_checker(data, *, username=None, registry_path=None, execution_context=None)`.
+Верните `plugin`/`FrontendPlugin`, передайте тот же контекст базовому конструктору,
+не прикрепляйте файловый кэш. Импорт, фабрика, конструктор и hook должны быть
+read-only: без компиляции storage, записи управляемых файлов и запуска bus/service.
+Не используйте stateful-фабрику применения только потому, что обработчик не вызывается.
+При отсутствии capability SDK не вызывает legacy-фабрику.
+
+Для identity-before-import, свежего исполнения, общих лимитов и проверки покрытия
+используйте `ApplierPluginRunner.status()`: метод уже существующего объекта
+не предоставляет такой lifecycle. Факты должны быть ограниченными, JSON-only
+и безопасными по конфиденциальности. Доверенный код и изоляция процесса —
+**не OS-sandbox**. См. [API_REFERENCE_RU.md](API_REFERENCE_RU.md#проверка-соответствия-без-применения)
+и [пример потребителя](EXAMPLES.md#read-only-compliance-with-the-reference-checker).
+Reference проверяет только метаданные файлов; production-мерам нужны собственные
+явные контракты наблюдения и checker, а не подразумеваемая поддержка.
+
 ## Создание простого плагина
 
 ### Пример: Базовый плагин с логированием

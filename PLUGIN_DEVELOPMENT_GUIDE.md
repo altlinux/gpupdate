@@ -99,6 +99,34 @@ by trusted registration code, not proof that arbitrary plugin code is independen
 Explicit activation grants no privileges and does not replace value validation,
 dependencies, context support or external authorization.
 
+### Optional read-only compliance
+
+Compliance is separate from application: `check()` validates application
+availability, not OS state. Existing run-only plugins remain valid and default
+to `not_implemented`. Implement `_status()` returning `PluginStatusResult`, not
+an `ApplierResult` or boolean; do not override the final-style `status()` wrapper.
+Use fresh observations, never `enabled`, `force` or previous apply history as
+evidence. Account for every selected key with `aggregate_status`; `partial`
+means a fully checked mixture, not missing coverage.
+
+Opt in explicitly with `PluginRegistration(..., status_factory='create_status_checker')`.
+The separate factory protocol is
+`create_status_checker(data, *, username=None, registry_path=None, execution_context=None)`.
+Return `plugin`/`FrontendPlugin`, forward the exact context to the base constructor
+and attach no file cache. Imports, factory, constructor and hook must all be
+read-only, without storage compilation, managed writes or bus/service startup.
+Do not reuse a stateful application factory merely because its handler is not called.
+The SDK calls no legacy factory when the capability is absent.
+
+Use `ApplierPluginRunner.status()` for identity-before-import, fresh execution,
+whole-call limits and coverage validation; calling an existing object's method
+does not provide that lifecycle. Facts must be bounded, JSON-only and chosen
+without secrets. Trusted code and process isolation are **not an OS sandbox**.
+See [API_REFERENCE.md](API_REFERENCE.md#read-only-compliance-status) and the
+[reference consumer](EXAMPLES.md#read-only-compliance-with-the-reference-checker).
+The reference checks file metadata only; production measures need their own
+explicit observation contract and checker, not an implicit claim of support.
+
 ## Creating a Simple Plugin
 
 ### Example: Basic Plugin with Logging

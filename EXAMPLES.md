@@ -179,6 +179,80 @@ if plugin:
 plugin.apply()
 ```
 
+## Read-only compliance with the reference checker
+
+This example observes **filesystem metadata only**, not contents, ACLs, daemon
+runtime or boot state. It is not a production security plugin and is not
+registered automatically. No policy application or dconf write is needed.
+
+As a separate administrative/package-install step, install a new trusted regular
+file `/usr/lib/gpoa/plugins/file_metadata_status.py` (root-owned, mode `0644`, in
+a trusted non-group/world-writable directory). Do not overwrite an existing
+entrypoint. Its entire content is:
+
+```python
+from gpoa_lib.status_example import create_status_checker
+```
+
+The consumer below runs with its current Machine privileges; it does not require
+root. Fixture preparation, intentional drift and cleanup are **outside** each
+status call. Use only the disposable fixture, not a managed production path.
+
+```python
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from gpoa_lib import ApplierPluginRunner, PluginRegistration, PluginStatusResult
+
+branch = 'Software/Example/FileMetadata'
+key = branch + '/RequiredFiles'
+registration = PluginRegistration(
+    'file_metadata', 'file_metadata_status', (branch,),
+    contexts=('machine', 'user'), status_factory='create_status_checker',
+)
+
+with TemporaryDirectory(prefix='gpoa-status-example-') as directory:
+    # Fixture setup, not checker work.
+    path = Path(directory) / 'fixture'
+    path.write_text('disposable fixture; contents are not checked')
+    path.chmod(0o600)
+    runner = ApplierPluginRunner(
+        data={branch: {'RequiredFiles': [
+            {'path': str(path), 'mode': 0o600, 'uid': os.getuid(), 'gid': os.getgid()},
+        ]}},
+        registrations=[registration],
+    )
+
+    # The read-only lifecycle: no check(), create(), apply() or run().
+    report = runner.status('file_metadata', keys=[key], timeout=5.0)
+    assert isinstance(report, PluginStatusResult)
+    assert report.is_compliant, report.detail
+    print(json.dumps(report.to_dict(), ensure_ascii=False, allow_nan=False))
+
+    path.chmod(0o640)  # Deliberate fixture drift, outside status.
+    drift = runner.status('file_metadata', keys=[key])
+    assert drift.status == 'non_compliant' and not drift
+    assert path.stat().st_mode & 0o777 == 0o640  # Status did not repair it.
+# TemporaryDirectory cleanup is separate from the checker lifecycle.
+```
+
+Each selected value is a nonempty list of `{path, mode, optional uid/gid}` rules:
+absolute paths and integer modes (`0o600`, not `'0600'`). Missing/nonregular files
+and final symlinks are noncompliant; access failures are errors, not absence.
+The checker reports complete counts and at most eight samples per key with
+`details_truncated`; a sample is not a claim that only eight objects were checked.
+
+For User checking, construct the runner with `uid=target_uid` and prepare a
+fixture/source accessible to that user **before** status. The caller must be root
+or that same user; an arbitrary caller cannot impersonate another UID. Do not
+change production ownership to make a check pass. Identity is established before
+imports/factory/observations. Without opt-in, `not_implemented` is not a pass.
+See [API_REFERENCE.md](API_REFERENCE.md#read-only-compliance-status) for coverage,
+limits, cancellation and the trusted-code (not OS-sandbox) boundary. Review report
+confidentiality before logging it; paths and checker facts can be sensitive.
+
 ## StorageWriter Examples
 
 ### Write to local database

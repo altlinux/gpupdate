@@ -10,23 +10,24 @@ development instructions see `PLUGIN_DEVELOPMENT_GUIDE.md`.
 
 1. [Result](#result)
 2. [ApplierResult / ItemStatus](#applierresult--itemstatus)
-3. [StorageAdapter](#storageadapter)
-4. [StorageWriter](#storagewriter)
-5. [ApplierRunner](#applierrunner)
-6. [ApplierPluginRunner / PluginRegistration](#applierpluginrunner--pluginregistration)
-7. [plugin (abstract base)](#plugin)
-8. [FrontendPlugin](#frontendplugin)
-9. [applier_frontend](#applier_frontend)
-10. [DualContextApplier](#dualcontextapplier)
-11. [plugin_manager](#plugin_manager)
-12. [Dconf_registry](#dconf_registry)
-13. [GppStateManager](#gppstatemanager)
-14. [DynamicAttributes / RegistryKeyMetadata](#dynamicattributes--registrykeymetadata)
-15. [Data Types](#data-types)
-16. [Filters (FilterChecker)](#filters)
-17. [TimedExecution](#timedexecution)
-18. [Utility Functions](#utility-functions)
-19. [Path Functions](#path-functions)
+3. [PluginStatusItem / PluginStatusResult / aggregate_status](#pluginstatusitem--pluginstatusresult--aggregate_status)
+4. [StorageAdapter](#storageadapter)
+5. [StorageWriter](#storagewriter)
+6. [ApplierRunner](#applierrunner)
+7. [ApplierPluginRunner / PluginRegistration](#applierpluginrunner--pluginregistration)
+8. [plugin (abstract base)](#plugin)
+9. [FrontendPlugin](#frontendplugin)
+10. [applier_frontend](#applier_frontend)
+11. [DualContextApplier](#dualcontextapplier)
+12. [plugin_manager](#plugin_manager)
+13. [Dconf_registry](#dconf_registry)
+14. [GppStateManager](#gppstatemanager)
+15. [DynamicAttributes / RegistryKeyMetadata](#dynamicattributes--registrykeymetadata)
+16. [Data Types](#data-types)
+17. [Filters (FilterChecker)](#filters)
+18. [TimedExecution](#timedexecution)
+19. [Utility Functions](#utility-functions)
+20. [Path Functions](#path-functions)
 
 ---
 
@@ -37,6 +38,9 @@ from gpoa_lib import (
     Result,
     ApplierResult,
     ItemStatus,
+    PluginStatusItem,
+    PluginStatusResult,
+    aggregate_status,
     StorageAdapter,
     StorageWriter,
     ApplierRunner,
@@ -186,6 +190,62 @@ if result and result.data:
         if item.result == 'failed':
             print(f'  FAIL: {item.key} — {item.detail}')
 ```
+
+---
+
+## PluginStatusItem / PluginStatusResult / aggregate_status
+
+`gpoa_lib.plugin_status`, also exported from `gpoa_lib`.
+Compliance observations are separate from `ApplierResult`: successful application
+does not prove compliance, and checking compliance does not apply a policy.
+
+```text
+PluginStatusItem(key, status, detail='', data={})
+PluginStatusResult(name, status, items=(), detail='', metadata={}, schema_version=1)
+aggregate_status(name, keys, items, *, status=None, detail='', metadata=None)
+```
+
+The dictionary defaults above describe fresh containers, not shared objects.
+`key` is a full logical registry **value** path. `data` contains checker-selected
+facts; `metadata` describes the observation. Non-`compliant` verdicts require a
+nonempty text `detail`. The only verdicts are:
+
+| Verdict | Meaning |
+|---------|---------|
+| `compliant` | Every selected setting was checked and matches. |
+| `non_compliant` | Checked settings do not match. |
+| `partial` | A fully checked mixture of matching and mismatching objects/settings. **Not** missing coverage. |
+| `error` | An observation, input, lifecycle or report-contract failure prevents verification. |
+| `not_implemented` | The checker/capability does not support the selection; not success. |
+
+`bool(report)` and `report.is_compliant` are true only for a valid, nonempty
+`compliant` report containing only compliant items. They are not transport-success
+flags. Models validate representation, not observations or requested-key coverage.
+
+`aggregate_status` enforces a nonempty exact `keys` list/tuple and one typed item
+per selected key, matched case-insensitively and returned in selection order.
+Missing, duplicate, foreign or invalid items and a contradictory optional `status`
+claim produce `error`; foreign/ambiguous facts and report-level extras are dropped.
+Error dominates unsupported, which dominates checked mixtures. An empty overall
+`error`/`not_implemented` expands to per-key verdicts when the selection is known.
+An unrepresentably large report can fall back to an overall error without items.
+The function does not read policy/OS state or call a plugin.
+
+Both models have `to_dict()` and `from_dict(payload)`. Serialized reports contain
+exactly `schema_version`, `name`, `status`, `items`, `detail`, `metadata`; items
+contain exactly `key`, `status`, `detail`, `data`. Unknown/missing fields, invalid
+types or schema versions raise `ValueError`. Schema version is integer `1`.
+Report items are stored as a tuple; inputs and serialized outputs are recursively
+detached. Nested facts remain mutable and are revalidated on serialization.
+Only exact built-in JSON types are accepted: string-keyed dicts, lists, strings,
+integers, finite floats, booleans and `None`; no coercion, copy hooks or cycles.
+The complete compact UTF-8 report is limited to 1 MiB and depth 32 (root depth 0).
+Validation is **not secret redaction**: checkers must avoid secrets in facts,
+paths, reasons and metadata, and consumers must handle reports accordingly.
+
+See [runner.status](#read-only-compliance-status) for bounded execution and
+[EXAMPLES.md](EXAMPLES.md#read-only-compliance-with-the-reference-checker) for a
+separate, non-production fixture.
 
 ---
 
@@ -708,7 +768,7 @@ are unchanged. Callers must explicitly use this new API to dispatch plugins.
 ApplierPluginRunner(db_name=None, uid=None, data=None, force=False,
                     registrations=None)
 PluginRegistration(name, module, branches, contexts=('machine',), file_cache=False,
-                   activation_contract='independent')
+                   activation_contract='independent', status_factory=None)
 ```
 
 - `data`: section dictionary; takes precedence over `db_name`, even when empty.
@@ -732,10 +792,11 @@ PluginRegistration(name, module, branches, contexts=('machine',), file_cache=Fal
   names or policy keys and does not discover plugins through GPO switches.
 - `module`: a simple entrypoint basename in `/usr/lib/gpoa/plugins`, not an
   arbitrary filesystem path or import expression. Only the selected trusted
-  entrypoint is loaded. Modules and their Python dependencies are cached in
-  the process; restart a long-running caller after updating plugin packages.
+  entrypoint is loaded. Application methods cache modules and their Python
+  dependencies in the process; restart a long-running application caller after
+  updating plugin packages. `status()` instead uses a fresh interpreter each time.
 - `branches`: allowed registry subtrees. `contexts` declares `machine` and/or
-  `user`. `file_cache=True` explicitly requests a cache at creation time;
+  `user`. `file_cache=True` explicitly requests a cache for application creation;
   by default factories receive `None`.
 - `activation_contract='independent'`: the registered plugin is declared not to
   need GPO enablement adaptation. Legacy factories keep their
@@ -745,6 +806,9 @@ PluginRegistration(name, module, branches, contexts=('machine',), file_cache=Fal
   value to the base constructor before any activation decisions. `check()`
   validates the signature; `create()` verifies forwarding before application.
   A signature alone is not proof that a factory constructs a usable plugin.
+- `status_factory=None`: no read-only status capability by default. Opt in with
+  a simple trusted factory name such as `'create_status_checker'`, not a callable,
+  path or import expression. This does not change legacy application factories.
 
 `ApplierPluginRunner.execution_context` always describes explicit caller intent.
 Factories accepting `execution_context` receive it; older independent factories
@@ -761,6 +825,7 @@ may opt in through `**kwargs`. Normal GPO plugin-manager calls still default to 
 | `check(name, registry_path=None, keys=None)` | `Result` with routing, context and factory-signature validation. Does not read policy data, construct a plugin, or call its handler. Importing trusted code is still executable activity. |
 | `create(name, registry_path=None, keys=None)` | `Result` containing one `plugin`/`FrontendPlugin`; constructors are executed, so this is not a dry-run. |
 | `run(name, registry_path=None, keys=None)` | `Result` containing the structured execution outcome. |
+| `status(plugin_name, registry_path=None, keys=None, *, timeout=5.0)` | Direct `PluginStatusResult` with fresh compliance observations; no application preflight. |
 
 Registry paths accept a leading slash, backslashes and case-insensitive
 matching, with component boundaries. Values themselves are not normalized.
@@ -776,6 +841,63 @@ Legacy three-argument factories remain supported at their registered branches.
 Machine/user factories are selected by context, with `create_plugin` as the
 common factory only when the context-specific function is absent. A factory
 returning `None` fails; the runner does not try another execution context.
+
+### Read-only compliance status
+
+Call `runner.status(...)` directly, **not** `check()`/`create()` first: those are
+application APIs and may import/construct stateful appliers. Status never routes
+through them, application factories, `apply()`, `run()`, or application history.
+`force` has no effect. Without `status_factory`, a valid request returns
+`not_implemented` before reading/serializing the source, importing the selected
+module, running a constructor or creating a cache. No legacy-factory fallback exists.
+
+The opted-in entrypoint implements:
+
+```python
+def create_status_checker(data, *, username=None, registry_path=None,
+                          execution_context=None):
+    ...  # Return plugin/FrontendPlugin with the exact supplied execution_context.
+```
+
+The factory must forward that same context to the base constructor and leave
+`file_cache=None`, even if the registration requests an application cache.
+Imports, factory, constructor and `_status()` must be read-only: no managed-file
+writes, storage compilation, cache, new session bus or dconf service. This is a
+contract for **trusted executable code**, not an OS sandbox or a write filter.
+It does not make arbitrary legacy constructors safe. The reference checker in
+`gpoa_lib.status_example` is opt-in only and observes filesystem metadata, not
+file contents, ACLs, daemon runtime or reboot state. It does not implement every
+security measure or add status support to existing production plugins.
+
+Each call uses a fresh Python interpreter (`-I -B`). For User requests, identity
+setup is inside the worker before SDK/checker imports, source reads and factory
+execution. Root sets the target UID, primary GID and supplementary groups; a
+same-user caller retains its groups. Both use the NSS username and HOME. Machine
+retains the caller's current identity without elevation. Status does not use
+`with_privileges()` or start a D-Bus session.
+
+The default **total** deadline is 5 seconds; `timeout` must be a positive finite
+number. It covers source/identity/import/construction/checking/report collection,
+not a separate timeout for every phase. Cleanup has a further 0.25-second budget.
+Only the owned worker/process group is stopped; the worker is reaped on success,
+failure and cancellation. Framed IPC does not wait for pipe EOF held by descendants.
+Process control is not a guarantee against uninterruptible kernel I/O or code
+that deliberately escapes the process group.
+
+Request, selection-control and report JSON frames are limited independently to
+1 MiB, depth 32 and numeric literals of 4300 characters (plus an optional sign).
+Policy data must use the exact JSON types described above; unsupported/nonfinite
+values are errors, never stringified. Worker stdout/stderr share a 64 KiB budget;
+their contents are discarded, not returned as diagnostics. SDK-generated errors
+omit arbitrary exception text. Checker-supplied facts still require confidentiality
+review; schema validation does not sanitize them.
+
+Selection uses the same explicit source, native dconf types and exact key rules,
+with no fallback on read failure or empty caller data. Every selected key must be
+accounted for; report name comes from the trusted registration. Failures after
+selection retain per-key errors; early source/identity failures may have no items.
+`KeyboardInterrupt` propagates after cleanup instead of becoming a verdict.
+See the status-model section for aggregation and boolean semantics.
 
 ### Outcomes and trust
 
@@ -823,7 +945,7 @@ before writing/compiling fragments, then pass each plugin its exact measure keys
 `gpoa_lib.plugin.plugin.plugin`
 
 Abstract base class for all plugins (built-in and external).  Provides
-`apply()`, `apply_user()`, `get_dict_registry()`, and structured logging.
+`apply()`, `apply_user()`, optional `status()`, `get_dict_registry()`, and structured logging.
 
 ### Constructor
 
@@ -854,6 +976,20 @@ Apply the plugin with user privileges using `with_privileges()`.
 | `username` | `str` | User to run as. |
 
 **Returns:** result of `run()` on success, `False` on failure.
+
+#### `status()` *(final-style wrapper)* / `_status()` *(optional hook)*
+
+Override `_status()`, not `status()`, to return `PluginStatusResult` from current
+observations. The default is `not_implemented`; `run()` remains abstract, so old
+run-only subclasses remain valid. The wrapper detaches and validates the result,
+turns exceptions/`SystemExit` and wrong return types into safe `error` reports,
+and preserves `KeyboardInterrupt`. Application return values and `check()` are
+not compliance verdicts.
+
+A direct call on an existing object does **not** isolate its prior imports or
+constructor, establish user identity, enforce whole-call deadlines or verify
+selected-key coverage. Use `ApplierPluginRunner.status()` for that lifecycle.
+Even a subclass overriding the wrapper cannot bypass SDK report validation.
 
 #### `get_dict_registry(prefix='')` *(final)*
 

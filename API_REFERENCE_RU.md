@@ -10,23 +10,24 @@
 
 1. [Result](#result)
 2. [ApplierResult / ItemStatus](#applierresult--itemstatus)
-3. [StorageAdapter](#storageadapter)
-4. [StorageWriter](#storagewriter)
-5. [ApplierRunner](#applierrunner)
-6. [ApplierPluginRunner / PluginRegistration](#applierpluginrunner--pluginregistration)
-7. [plugin (абстрактный базовый класс)](#plugin)
-8. [FrontendPlugin](#frontendplugin)
-9. [applier_frontend](#applier_frontend)
-10. [DualContextApplier](#dualcontextapplier)
-11. [plugin_manager](#plugin_manager)
-12. [Dconf_registry](#dconf_registry)
-13. [GppStateManager](#gppstatemanager)
-14. [DynamicAttributes / RegistryKeyMetadata](#dynamicattributes--registrykeymetadata)
-15. [Типы данных](#типы-данных)
-16. [Фильтры (FilterChecker)](#фильтры)
-17. [TimedExecution](#timedexecution)
-18. [Вспомогательные функции](#вспомогательные-функции)
-19. [Функции путей](#функции-путей)
+3. [PluginStatusItem / PluginStatusResult / aggregate_status](#pluginstatusitem--pluginstatusresult--aggregate_status)
+4. [StorageAdapter](#storageadapter)
+5. [StorageWriter](#storagewriter)
+6. [ApplierRunner](#applierrunner)
+7. [ApplierPluginRunner / PluginRegistration](#applierpluginrunner--pluginregistration)
+8. [plugin (абстрактный базовый класс)](#plugin)
+9. [FrontendPlugin](#frontendplugin)
+10. [applier_frontend](#applier_frontend)
+11. [DualContextApplier](#dualcontextapplier)
+12. [plugin_manager](#plugin_manager)
+13. [Dconf_registry](#dconf_registry)
+14. [GppStateManager](#gppstatemanager)
+15. [DynamicAttributes / RegistryKeyMetadata](#dynamicattributes--registrykeymetadata)
+16. [Типы данных](#типы-данных)
+17. [Фильтры (FilterChecker)](#фильтры)
+18. [TimedExecution](#timedexecution)
+19. [Вспомогательные функции](#вспомогательные-функции)
+20. [Функции путей](#функции-путей)
 
 ---
 
@@ -37,6 +38,9 @@ from gpoa_lib import (
     Result,
     ApplierResult,
     ItemStatus,
+    PluginStatusItem,
+    PluginStatusResult,
+    aggregate_status,
     StorageAdapter,
     StorageWriter,
     ApplierRunner,
@@ -170,6 +174,64 @@ if result and result.data:
         if item.result == 'failed':
             print(f'  ОШИБКА: {item.key} — {item.detail}')
 ```
+
+---
+
+## PluginStatusItem / PluginStatusResult / aggregate_status
+
+`gpoa_lib.plugin_status`; также экспортируются из `gpoa_lib`.
+Наблюдения о соответствии отделены от `ApplierResult`: успешное применение не
+доказывает соответствие, а проверка соответствия не применяет политику.
+
+```text
+PluginStatusItem(key, status, detail='', data={})
+PluginStatusResult(name, status, items=(), detail='', metadata={}, schema_version=1)
+aggregate_status(name, keys, items, *, status=None, detail='', metadata=None)
+```
+
+Словари по умолчанию выше обозначают новые, а не общие контейнеры.
+`key` — полный логический путь **значения** реестра. `data` содержит выбранные
+checker факты, `metadata` описывает наблюдение. Для любого вердикта, кроме
+`compliant`, обязателен непустой текст `detail`. Допустимы только:
+
+| Вердикт | Значение |
+|---------|----------|
+| `compliant` | Все выбранные параметры проверены и соответствуют ожиданиям. |
+| `non_compliant` | Проверенные параметры не соответствуют ожиданиям. |
+| `partial` | Полностью проверенная смесь соответствующих и несоответствующих объектов/параметров. **Не** неполное покрытие. |
+| `error` | Ошибка наблюдения, входных данных, жизненного цикла или контракта отчёта не позволяет подтвердить соответствие. |
+| `not_implemented` | Checker/capability не поддерживает выборку; это не успех. |
+
+`bool(report)` и `report.is_compliant` истинны только для корректного непустого
+отчёта `compliant`, содержащего только compliant items. Это не флаги успеха
+транспорта. Модели проверяют представление, но не наблюдения и покрытие выборки.
+
+`aggregate_status` требует непустой точный list/tuple `keys` и один типизированный
+item на каждый ключ. Сопоставление без учёта регистра, результат — в порядке
+выборки. Отсутствующие, повторные, посторонние и некорректные items, а также
+противоречащий им необязательный `status` дают `error`; посторонние/неоднозначные
+факты и дополнительные данные уровня отчёта отбрасываются. Error приоритетнее
+unsupported, тот — проверенных смесей. Пустой общий `error`/`not_implemented`
+разворачивается в поключевые вердикты при известной выборке. Если ограниченный
+отчёт невозможно представить, возвращается общая ошибка без items.
+Функция не читает политики/ОС и не вызывает плагин.
+
+Обе модели имеют `to_dict()` и `from_dict(payload)`. Сериализованный отчёт
+содержит ровно `schema_version`, `name`, `status`, `items`, `detail`, `metadata`;
+item — ровно `key`, `status`, `detail`, `data`. Лишние/отсутствующие поля,
+некорректные типы и версии схемы вызывают `ValueError`. Версия схемы — целое `1`.
+Items хранятся как tuple; входные данные и сериализованный результат рекурсивно
+отделены копированием. Вложенные факты остаются изменяемыми и повторно
+проверяются при сериализации. Допустимы только точные встроенные JSON-типы:
+dict со строковыми ключами, list, str, int, конечные float, bool и `None`;
+без преобразований, copy hooks и циклов. Полный compact UTF-8 отчёт ограничен
+1 МиБ и глубиной 32 (глубина корня 0). Валидация **не удаляет секреты**:
+checker обязан безопасно выбирать факты, пути, причины и metadata, а потребитель
+должен учитывать конфиденциальность отчётов.
+
+Ограниченное исполнение описано в [runner.status](#проверка-соответствия-без-применения),
+отдельный непродуктивный fixture — в
+[EXAMPLES.md](EXAMPLES.md#read-only-compliance-with-the-reference-checker).
 
 ---
 
@@ -690,7 +752,7 @@ print(name)  # 'control'
 ApplierPluginRunner(db_name=None, uid=None, data=None, force=False,
                     registrations=None)
 PluginRegistration(name, module, branches, contexts=('machine',), file_cache=False,
-                   activation_contract='independent')
+                   activation_contract='independent', status_factory=None)
 ```
 
 - `data` — словарь секций, приоритетнее `db_name`, даже если пустой. Создаваемый
@@ -715,10 +777,11 @@ PluginRegistration(name, module, branches, contexts=('machine',), file_cache=Fal
   плагины через GPO-переключатели.
 - `module` — простое имя entrypoint-файла в `/usr/lib/gpoa/plugins`, а не
   произвольный путь или import-выражение. Загружается только выбранный модуль.
-  Модули и Python-зависимости кэшируются в процессе: после обновления пакетов
-  плагинов перезапустите длительно работающее вызывающее приложение.
+  Методы применения кэшируют модули и Python-зависимости в процессе: после
+  обновления пакетов плагинов перезапустите длительно работающее приложение
+  применения. `status()` каждый раз использует новый интерпретатор.
 - `branches` — разрешённые поддеревья реестра; `contexts` — `machine` и/или
-  `user`. При `file_cache=True` кэш создаётся во время создания плагина;
+  `user`. При `file_cache=True` кэш создаётся при создании плагина для применения;
   по умолчанию фабрике передаётся `None`.
 - `activation_contract='independent'` означает, что зарегистрированный плагин
   не требует адаптации GPO-переключателей. Старые фабрики с
@@ -728,6 +791,10 @@ PluginRegistration(name, module, branches, contexts=('machine',), file_cache=Fal
   **тот же** неизменяемый объект базовому конструктору до вычисления включённости.
   `check()` проверяет сигнатуру, `create()` — передачу контекста до применения.
   Одна сигнатура ещё не доказывает работоспособность создаваемого объекта.
+- `status_factory=None` — по умолчанию read-only status capability отсутствует.
+  Для opt-in задайте простое имя доверенной фабрики, например
+  `'create_status_checker'`, не callable, путь или import-выражение.
+  Старые фабрики применения при этом не меняются.
 
 `ApplierPluginRunner.execution_context` всегда описывает explicit-намерение
 вызывающего кода. Поддерживающая `execution_context` фабрика получает его;
@@ -745,6 +812,7 @@ PluginRegistration(name, module, branches, contexts=('machine',), file_cache=Fal
 | `check(name, registry_path=None, keys=None)` | `Result`: маршрутизация, контекст, наличие и сигнатура фабрики. Не читает политики, не создаёт объект и не вызывает обработчик, но импортирует доверенный код. |
 | `create(name, registry_path=None, keys=None)` | `Result` с одним `plugin`/`FrontendPlugin`; конструктор выполняется, это не dry-run. |
 | `run(name, registry_path=None, keys=None)` | `Result` со структурированным результатом исполнения. |
+| `status(plugin_name, registry_path=None, keys=None, *, timeout=5.0)` | Непосредственно `PluginStatusResult` со свежими наблюдениями, без preflight применения. |
 
 Пути принимают начальный `/`, обратные слеши и сопоставление без учёта регистра;
 учитываются границы компонентов. Сами значения не нормализуются.
@@ -760,6 +828,64 @@ runner не восстанавливает данные, ранее отфиль
 Выбирается фабрика Machine/User; общая `create_plugin` используется только при
 отсутствии соответствующей функции. Возврат `None` — отказ, не повод менять
 контекст исполнения.
+
+### Проверка соответствия без применения
+
+Вызывайте `runner.status(...)` напрямую, **без** предварительного `check()`/`create()`:
+это API применения, способные импортировать/создавать stateful appliers. Status
+не использует их, фабрики применения, `apply()`, `run()` и историю применения.
+`force` не влияет на наблюдения. Без `status_factory` корректный запрос возвращает
+`not_implemented` до чтения/сериализации источника, импорта выбранного модуля,
+конструктора и создания кэша. Fallback на legacy-фабрику отсутствует.
+
+Opt-in entrypoint реализует:
+
+```python
+def create_status_checker(data, *, username=None, registry_path=None,
+                          execution_context=None):
+    ...  # Вернуть plugin/FrontendPlugin с тем же переданным execution_context.
+```
+
+Фабрика обязана передать тот же контекст базовому конструктору и оставить
+`file_cache=None`, даже если регистрация запрашивает кэш для применения.
+Импорты, фабрика, конструктор и `_status()` должны быть read-only: без записи
+управляемых файлов, компиляции storage, кэша, нового session bus или dconf service.
+Это контракт **доверенного исполняемого кода**, не OS-sandbox и не фильтр записей.
+Он не делает произвольные старые конструкторы безопасными. Reference checker
+`gpoa_lib.status_example` подключается только явно и наблюдает метаданные файлов,
+не содержимое, ACL, runtime служб или состояние после перезагрузки. Он не
+реализует все меры безопасности и не добавляет status существующим production-плагинам.
+
+Каждый вызов использует новый Python-интерпретатор (`-I -B`). Для User настройка
+идентичности выполняется внутри worker до импорта SDK/checker, чтения источника
+и вызова фабрики. Root устанавливает целевой UID, основной GID и дополнительные
+группы; same-user сохраняет свои группы. Оба используют имя и HOME из NSS.
+Machine сохраняет текущую идентичность вызывающего без повышения привилегий.
+Status не использует `with_privileges()` и не запускает D-Bus session.
+
+Общий deadline по умолчанию — **5 секунд**; `timeout` должен быть положительным
+конечным числом. Он охватывает источник/identity/import/конструктор/проверку/сбор
+отчёта, а не выдаётся заново каждой фазе. Дополнительный бюджет cleanup — 0,25 секунды.
+Останавливается только собственный worker/process group; worker собирается
+при успехе, ошибке и отмене. Framed IPC не ждёт EOF pipe, удерживаемого потомками.
+Управление процессами не гарантирует прерывание kernel I/O и не удерживает код,
+который намеренно вышел из process group.
+
+JSON-кадры request, selection-control и report независимо ограничены 1 МиБ,
+глубиной 32 и числовыми литералами в 4300 символов (плюс необязательный знак).
+Данные политик должны использовать точные JSON-типы, описанные выше;
+неподдерживаемые/неконечные значения дают ошибку, а не преобразуются в строки.
+Stdout/stderr worker имеют общий бюджет 64 КиБ; их содержимое отбрасывается,
+а не возвращается в диагностике. Ошибки SDK не содержат произвольный текст
+исключений. Факты checker по-прежнему требуют проверки конфиденциальности:
+валидация схемы не очищает их от секретов.
+
+Выборка использует тот же явный источник, native-типы dconf и точные ключи,
+без fallback при ошибке чтения или пустых данных вызывающего. Каждый выбранный
+ключ должен быть учтён; имя отчёта берётся из доверенной регистрации. Ошибки после
+выборки сохраняют поключевые errors; ранние ошибки источника/identity могут не
+иметь items. `KeyboardInterrupt` передаётся после cleanup, не становится вердиктом.
+Правила агрегации и bool приведены в разделе моделей status.
 
 ### Статусы и доверие
 
@@ -807,7 +933,7 @@ Backend должен проверить маршрутизацию всех вы
 `gpoa_lib.plugin.plugin.plugin`
 
 Абстрактный базовый класс для всех плагинов (встроенных и внешних).
-Предоставляет `apply()`, `apply_user()`, `get_dict_registry()` и
+Предоставляет `apply()`, `apply_user()`, необязательный `status()`, `get_dict_registry()` и
 структурированное журналирование.
 
 ### Конструктор
@@ -839,6 +965,21 @@ plugin(dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None
 | `username` | `str` | Пользователь, от имени которого выполняется запуск. |
 
 **Возвращает:** результат `run()` при успехе, `False` при неудаче.
+
+#### `status()` *(final-style wrapper)* / `_status()` *(необязательный hook)*
+
+Переопределяйте `_status()`, не `status()`, и возвращайте `PluginStatusResult`
+по текущим наблюдениям. По умолчанию возвращается `not_implemented`; `run()`
+остаётся абстрактным, старые run-only подклассы остаются допустимыми. Wrapper
+отделяет и проверяет отчёт, превращает исключения/`SystemExit` и неверные типы
+ответов в безопасные `error`, сохраняя `KeyboardInterrupt`. Результаты применения
+и `check()` — не вердикты соответствия.
+
+Прямой вызов на существующем объекте **не** изолирует предшествующие импорты и
+конструктор, не устанавливает User identity, не ограничивает полный lifecycle
+deadline и не проверяет покрытие выборки. Для этого используйте
+`ApplierPluginRunner.status()`. Даже переопределение wrapper в подклассе не
+обходит проверку отчёта SDK.
 
 #### `get_dict_registry(prefix='')` *(final)*
 

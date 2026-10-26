@@ -24,6 +24,15 @@ from gpoa_lib.plugin_status import PluginStatusItem, PluginStatusResult
 
 
 class PluginStatusModelsTests(unittest.TestCase):
+    def test_consumer_can_import_and_aggregate_status_from_the_package(self):
+        from gpoa_lib import PluginStatusItem, PluginStatusResult, aggregate_status
+
+        key = 'Software/Example/Flag'
+        report = aggregate_status('example', [key], [PluginStatusItem(key, 'compliant')])
+        self.assertIsInstance(report, PluginStatusResult)
+        self.assertTrue(report.is_compliant)
+        self.assertEqual(PluginStatusResult.from_dict(report.to_dict()), report)
+
     def item(self, **kwargs):
         fields = {'key': 'Software/Example/Flag', 'status': 'compliant'}
         fields.update(kwargs)
