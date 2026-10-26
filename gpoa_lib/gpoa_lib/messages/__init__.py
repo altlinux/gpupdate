@@ -528,6 +528,7 @@ _WARNING_MESSAGES = {
     57: 'Applier completed with errors',
     58: 'Skipped invalid dconf section',
     59: 'Skipped invalid dconf key',
+    60: 'Unsupported preference family skipped',
 }
 
 _FATAL_MESSAGES = {

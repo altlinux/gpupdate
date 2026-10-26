@@ -50,8 +50,7 @@ def read_services(service_file):
     return services
 
 def merge_services(storage, service_objects, policy_name, policy_guid=None):
-    for srv in service_objects:
-        pass
+    raise NotImplementedError('Service preference application is not implemented')
 
 class service(DynamicAttributes):
     def __init__(self, name):

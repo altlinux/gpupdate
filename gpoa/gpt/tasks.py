@@ -20,6 +20,4 @@ def read_tasks(filename):
     pass
 
 def merge_tasks(storage, task_objects, policy_name, policy_guid=None):
-    for task in task_objects:
-        pass
-
+    raise NotImplementedError('Scheduled task preference application is not implemented')

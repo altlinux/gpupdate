@@ -1324,6 +1324,9 @@ msgstr "Не удалось получить SID групп для фильтр�
 msgid "dconf database not found"
 msgstr "База данных dconf не найдена"
 
+msgid "Unsupported preference family skipped"
+msgstr "Неподдерживаемое семейство предпочтений пропущено"
+
 # Warning_end
 
 # Info_status

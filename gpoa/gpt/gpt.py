@@ -168,6 +168,26 @@ class gpt:
         '''
         self.name = name
 
+    def _merge_preferences(self, scope, strict):
+        for preference_name, preference_path in self.settings[scope].items():
+            if not preference_path:
+                continue
+            try:
+                preference_type = get_preftype(preference_path)
+                log('D28' if scope == 'machine' else 'D29', {'pref': preference_type.value})
+                preference_parser = get_parser(preference_type)
+                preference_merger = get_merger(preference_type)
+                preference_objects = preference_parser(preference_path)
+                preference_merger(self.storage, preference_objects, self.name, self.guid)
+            except NotImplementedError as exc:
+                log('W60', {'gpt': self.name, 'scope': scope,
+                            'preference': preference_name, 'reason': str(exc)})
+            except Exception as exc:
+                if strict:
+                    raise
+                log('E28' if scope == 'machine' else 'E29',
+                    {'gpt': self.name, 'preference': preference_name, 'msg': str(exc)})
+
     def merge_machine(self, strict=False):
         '''
         Merge machine settings to storage.
@@ -179,15 +199,7 @@ class gpt:
                 log('D34', mlogdata)
                 util.preg.merge_polfile(self.settings['machine']['regpol'], policy_name=self.name, gpo_info=self.gpo_info)
             # Merge machine preferences to registry if possible
-            for preference_name, preference_path in self.settings['machine'].items():
-                if preference_path:
-                    preference_type = get_preftype(preference_path)
-                    logdata = {'pref': preference_type.value}
-                    log('D28', logdata)
-                    preference_parser = get_parser(preference_type)
-                    preference_merger = get_merger(preference_type)
-                    preference_objects = preference_parser(preference_path)
-                    preference_merger(self.storage, preference_objects, self.name, self.guid)
+            self._merge_preferences('machine', strict)
         except Exception as exc:
             logdata = {}
             logdata['gpt'] = self.name
@@ -210,15 +222,7 @@ class gpt:
                                         username=self.username,
                                         gpo_info=self.gpo_info)
             # Merge user preferences to registry if possible
-            for preference_name, preference_path in self.settings['user'].items():
-                if preference_path:
-                    preference_type = get_preftype(preference_path)
-                    logdata = {'pref': preference_type.value}
-                    log('D29', logdata)
-                    preference_parser = get_parser(preference_type)
-                    preference_merger = get_merger(preference_type)
-                    preference_objects = preference_parser(preference_path)
-                    preference_merger(self.storage, preference_objects, self.name, self.guid)
+            self._merge_preferences('user', strict)
         except Exception as exc:
             logdata = {}
             logdata['gpt'] = self.name
