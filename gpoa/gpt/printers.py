@@ -32,10 +32,10 @@ def read_printers(printers_file):
 
     for prn in get_xml_root(printers_file):
         prn_obj = printer(prn.tag, prn.get('name'), prn.get('status'))
-        if 'PortPrinter' == prn.tag:
-            prn_obj.set_ip(prn.get('ipAddress'))
-
         props = prn.find('Properties')
+        if 'PortPrinter' == prn.tag:
+            prn_obj.set_ip(props.get('ipAddress', prn.get('ipAddress')))
+            prn_obj.set_port(props.get('portNumber'))
         prn_obj.set_location(props.get('location'))
         prn_obj.set_localname(props.get('localName'))
         prn_obj.set_comment(props.get('comment'))
@@ -69,6 +69,7 @@ def json2printer(json_str):
     prn.set_path(json_obj['path'])
     prn.set_ip(json_obj['ip'])
     prn.set_action(json_obj.get('action', 'U'))
+    prn.set_port(json_obj.get('port'))
 
     return prn
 
@@ -88,6 +89,7 @@ class printer(DynamicAttributes):
         self.comment = None
         self.path = None
         self.ip_address = None
+        self.port_number = None
         self.disabled = False
         self.action = 'U'
 
@@ -110,6 +112,9 @@ class printer(DynamicAttributes):
     def set_ip(self, ipaddr):
         self.ip_address = ipaddr
 
+    def set_port(self, port):
+        self.port_number = port
+
     def set_disabled(self, disabled):
         self.disabled = disabled
 
@@ -130,6 +135,7 @@ class printer(DynamicAttributes):
         printer['path'] = self.path
         printer['ip'] = self.ip_address
         printer['action'] = self.action
+        printer['port'] = self.port_number
 
         # Nesting JSON object into JSON object makes it easier to add
         # metadata if needed.

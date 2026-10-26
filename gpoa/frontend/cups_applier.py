@@ -16,6 +16,8 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import re
+
 import cups
 from util.logging import log
 from util.rpm import is_rpm_installed
@@ -46,9 +48,22 @@ def _build_printer_uri(prn):
         path = (prn.path or '').replace('\\', '/')
         return 'smb:' + path
     elif prn.printer_type == 'PortPrinter':
-        return 'socket://' + (prn.ip_address or '')
+        address = prn.ip_address or ''
+        if not address:
+            raise ValueError('Port printer preference has no address')
+        port = getattr(prn, 'port_number', None)
+        if ':' in address and not address.startswith('['):
+            address = '[' + address + ']'
+        if port is not None:
+            port = int(port)
+            if not 1 <= port <= 65535:
+                raise ValueError('Invalid port printer port number')
+            address += ':' + str(port)
+        return 'socket://' + address
     else:
         path = (prn.path or '').replace('\\', '/')
+        if re.match(r'^[A-Za-z][A-Za-z0-9+.-]*:', path):
+            return path
         return 'ipp:' + path
 
 def _get_printer_name(prn):
