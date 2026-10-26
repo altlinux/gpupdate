@@ -36,7 +36,7 @@ def read_services(service_file):
         props = srv.find('Properties')
         startup_type = props.get('startupType')
         srv_obj.set_servicename(props.get('serviceName'))
-        srv_obj.set_serviceaction(props.get('serviceAction'))
+        srv_obj.set_servact(props.get('serviceAction'))
         timeout = props.get('timeout')
         srv_obj.set_disabled(srv.get('disabled') == '1')
 
@@ -82,4 +82,3 @@ class service(DynamicAttributes):
 
     def set_disabled(self, disabled):
         self.disabled = disabled
-
