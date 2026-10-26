@@ -88,6 +88,9 @@ class WindowsVarExpander:
         info   = get_kerberos_domain_info()
         pdc    = info.get('pdc_dns_name', '')
         domain = pdc.split('.', 1)[-1] if '.' in pdc else ''
+        machine_name = get_machine_name()
+        if machine_name.endswith('$'):
+            machine_name = machine_name[:-1]
 
         raw: dict[str, str] = {
             'HOME':              homedir,
@@ -107,7 +110,7 @@ class WindowsVarExpander:
             'PUBLIC':            '/usr/share',
             'TEMP':              tmp,
             'TMP':               tmp,
-            'COMPUTERNAME':      get_machine_name(),
+            'COMPUTERNAME':      machine_name,
             'DOMAINNAME':        domain,
             'CURRENTPROCESSID':  str(os.getpid()),
         }
