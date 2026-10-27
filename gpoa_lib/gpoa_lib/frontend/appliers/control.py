@@ -1,7 +1,7 @@
 #
 # GPOA - GPO Applier for Linux
 #
-# Copyright (C) 2019-2020 BaseALT Ltd.
+# Copyright (C) 2019-2026 BaseALT Ltd.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -17,7 +17,13 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import subprocess
+import tempfile
 from ...util.logging import log
+
+
+CONTROL_TIMEOUT = 30
+MAX_CONTROL_OUTPUT = 64 * 1024
+MAX_CONTROL_ERROR = 4096
 
 def control_subst(preg_name):
     '''
@@ -41,6 +47,7 @@ class control:
             raise Exception('Unknown type of value for control')
         self.control_name = control_subst(name)
         self.control_value = value
+        self.error = None
         self.possible_values = self._query_control_values()
         if self.possible_values == None:
             raise Exception('Unable to query possible values')
@@ -50,32 +57,61 @@ class control:
         Query possible values from control in order to perform check of
         parameter passed to constructor.
         '''
-        values = []
+        output, stderr = self._run_control('list')
+        if stderr:
+            raise ValueError('Unable to query control {}: {}'.format(self.control_name, stderr))
+        if len(output) > MAX_CONTROL_OUTPUT:
+            raise ValueError('Control {} state list exceeds the output limit'.format(self.control_name))
+        values = output.decode('utf-8', errors='replace').splitlines()
+        if not values or not values[0].split():
+            raise ValueError('Control {} did not report any available states'.format(self.control_name))
+        return values[0].split()
 
-        popen_call = ['/usr/sbin/control', self.control_name, 'list']
-        with subprocess.Popen(popen_call, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
-            values = proc.stdout.readline().decode('utf-8').split()
-            valErr = proc.stderr.readline().decode('utf-8')
-            if valErr:
-                raise ValueError(valErr)
-            proc.wait(timeout=30)
-        return values
+    def _run_control(self, action):
+        command = ['/usr/sbin/control', self.control_name, action]
+        timed_out = False
+        # File-backed capture avoids pipe deadlocks and unbounded memory use.
+        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+            with subprocess.Popen(command, stdout=stdout, stderr=stderr) as proc:
+                try:
+                    proc.wait(timeout=CONTROL_TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                    timed_out = True
+            stdout.seek(0)
+            output = stdout.read(MAX_CONTROL_OUTPUT + 1)
+            stderr.seek(0)
+            raw_error = stderr.read(MAX_CONTROL_ERROR + 1)
+        error = raw_error[:MAX_CONTROL_ERROR].decode('utf-8', errors='replace').strip()
+        if len(raw_error) > MAX_CONTROL_ERROR:
+            error += ' [truncated]'
+        if timed_out:
+            detail = 'control {} {} timed out after {} seconds'.format(
+                self.control_name, action, CONTROL_TIMEOUT)
+        elif proc.returncode != 0:
+            detail = 'control {} {} failed (exit code {})'.format(self.control_name, action, proc.returncode)
+        else:
+            return output, error
+        if error:
+            detail += ': ' + error
+        raise RuntimeError(detail)
 
     def _map_control_status(self, int_status):
         '''
         Get control's string value by numeric index
         '''
-        try:
-            str_status = self.possible_values[int_status]
-        except IndexError as exc:
+        if not 0 <= int_status < len(self.possible_values):
+            self.error = 'State index {} is out of range for control {} (available states: {})'.format(
+                int_status, self.control_name, ', '.join(self.possible_values))
             logdata = {}
             logdata['control'] = self.control_name
             logdata['value from'] = self.possible_values
             logdata['by index'] = int_status
-            log('E41', )
-            str_status = None
+            log('E41', logdata)
+            return None
 
-        return str_status
+        return self.possible_values[int_status]
 
     def get_control_name(self):
         return self.control_name
@@ -94,6 +130,7 @@ class control:
         return line
 
     def set_control_status(self):
+        self.error = None
         if type(self.control_value) == int:
             status = self._map_control_status(self.control_value)
             if status == None:
@@ -104,6 +141,8 @@ class control:
                 return False
         elif type(self.control_value) == str:
             if self.control_value not in self.possible_values:
+                self.error = 'Unsupported state {!r} for control {} (available states: {})'.format(
+                    self.control_value, self.control_name, ', '.join(self.possible_values))
                 logdata = {}
                 logdata['control'] = self.control_name
                 logdata['impossible values'] = self.control_value
@@ -116,11 +155,10 @@ class control:
         log('D68', logdata)
 
         try:
-            popen_call = ['/usr/sbin/control', self.control_name, status]
-            with subprocess.Popen(popen_call, stdout=subprocess.PIPE) as proc:
-                proc.wait(timeout=30)
-            return proc.returncode == 0
+            self._run_control(status)
+            return True
         except Exception as exc:
+            self.error = str(exc) or type(exc).__name__
             logdata = {}
             logdata['control'] = self.control_name
             logdata['status'] = status

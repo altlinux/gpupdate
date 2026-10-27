@@ -1,7 +1,7 @@
 #
 # GPOA - GPO Applier for Linux
 #
-# Copyright (C) 2019-2025 BaseALT Ltd.
+# Copyright (C) 2019-2026 BaseALT Ltd.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -20,7 +20,10 @@ from ..util.logging import log
 
 from .applier_frontend import applier_frontend, check_enabled
 from .appliers.control import control
-from ..applier_result import ApplierResult, ItemStatus, STATUS_APPLIED, STATUS_PARTIAL, RESULT_SUCCESS, RESULT_FAILED
+from ..applier_result import (
+    ApplierResult, ItemStatus, STATUS_APPLIED, STATUS_PARTIAL, STATUS_FAILED,
+    RESULT_SUCCESS, RESULT_FAILED,
+)
 
 
 class control_applier(applier_frontend):
@@ -68,7 +71,8 @@ class control_applier(applier_frontend):
             if success:
                 items.append(ItemStatus(key=name, action='set', result=RESULT_SUCCESS))
             else:
-                items.append(ItemStatus(key=name, action='set', result=RESULT_FAILED))
+                items.append(ItemStatus(key=name, action='set', result=RESULT_FAILED,
+                                        detail=cont.error or 'Unable to set control ' + name))
         return items
 
     def apply(self):
@@ -77,8 +81,9 @@ class control_applier(applier_frontend):
             log('D67')
             items = self.run()
             failed = sum(1 for i in items if i.result == RESULT_FAILED)
-            status = STATUS_PARTIAL if failed else STATUS_APPLIED
+            status = STATUS_FAILED if failed and failed == len(items) else (
+                STATUS_PARTIAL if failed else STATUS_APPLIED)
             return ApplierResult(name='control', status=status, items=items)
         else:
             log('E40')
-            return ApplierResult.skipped('control')
+            return ApplierResult.skipped('control', 'ControlApplier is disabled by policy')

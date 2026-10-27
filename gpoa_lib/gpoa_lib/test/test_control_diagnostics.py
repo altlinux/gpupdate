@@ -1,0 +1,182 @@
+#
+# GPOA - GPO Applier for Linux
+#
+# Copyright (C) 2026 BaseALT Ltd.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <http://www.gnu.org/licenses/>.
+
+"""Exercise control diagnostics through the public API and a disposable tool."""
+
+from pathlib import Path
+import errno
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+from gpoa_lib import ApplierRunner
+
+
+BRANCH = 'Software/BaseALT/Policies/Control'
+POPEN = subprocess.Popen
+TOOL = '''
+import os, sys, time
+if sys.argv[1] == 'missing':
+    print('control: No such facility: missing', file=sys.stderr)
+    raise SystemExit(1)
+if sys.argv[1] == 'query-failure' and sys.argv[2] == 'list':
+    raise SystemExit(9)
+if sys.argv[1] == 'query-timeout' or (sys.argv[1] == 'set-timeout' and sys.argv[2] != 'list'):
+    print('Timed-out fixture diagnostic', file=sys.stderr, flush=True)
+    time.sleep(30)
+if sys.argv[2] == 'list':
+    print('disabled enabled')
+elif sys.argv[1] == 'denied':
+    print('Permission denied by fixture', file=sys.stderr)
+    raise SystemExit(13)
+elif sys.argv[1] == 'silent-failure':
+    raise SystemExit(7)
+elif sys.argv[1] == 'large-error':
+    os.write(2, b'fixture-error:' + b'x' * 100000)
+    raise SystemExit(2)
+'''
+
+
+class ControlDiagnosticsTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.directory = Path(self.temp.name)
+        self.tool = self.directory / 'control.py'
+        header = Path(__file__).read_text().split('"""', 1)[0]
+        self.tool.write_text(header + TOOL)
+        self.children = []
+        self.addCleanup(self.cleanup_children)
+        external = patch('gpoa_lib.frontend.appliers.control.subprocess.Popen',
+                         side_effect=self.start_tool)
+        external.start()
+        self.addCleanup(external.stop)
+
+    def start_tool(self, args, **kwargs):
+        self.assertEqual(args[0], '/usr/sbin/control')
+        if args[1] == 'unavailable':
+            raise FileNotFoundError(errno.ENOENT, 'No such file or directory', args[0])
+        if args[1] == 'exec-denied' and args[2] != 'list':
+            raise PermissionError(errno.EACCES, 'Permission denied', args[0])
+        child = POPEN([sys.executable, '-B', str(self.tool), *args[1:]], **kwargs)
+        self.children.append(child)
+        return child
+
+    def cleanup_children(self):
+        for child in self.children:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=3)
+
+    def run_control(self, settings, **kwargs):
+        return ApplierRunner(data={BRANCH: settings}, **kwargs).run('control')
+
+    def test_invalid_named_state_has_an_actionable_reason(self):
+        result = self.run_control({'fixture': 'invalid-state'})
+        self.assertEqual(result.data.failed_count, 1)
+        item = result.data.items[0]
+        self.assertEqual((item.key, item.action, item.result), ('fixture', 'set', 'failed'))
+        self.assertIn('invalid-state', item.detail)
+        self.assertIn('disabled', item.detail)
+        self.assertIn('enabled', item.detail)
+
+    def test_invalid_numeric_state_does_not_apply_another_state(self):
+        for value in (-1, 2, 50):
+            with self.subTest(value=value):
+                result = self.run_control({'fixture': str(value)})
+                self.assertEqual(result.data.failed_count, 1)
+                item = result.data.items[0]
+                self.assertIn(str(value), item.detail)
+                self.assertIn('disabled', item.detail)
+                self.assertIn('enabled', item.detail)
+
+    def test_command_failure_retains_exit_code_and_stderr(self):
+        result = self.run_control({'denied': '1'})
+        self.assertEqual(result.data.failed_count, 1)
+        detail = result.data.items[0].detail
+        self.assertIn('denied', detail)
+        self.assertIn('exit code 13', detail)
+        self.assertIn('Permission denied by fixture', detail)
+
+    def test_missing_facility_is_a_failed_application_with_its_reason(self):
+        result = self.run_control({'missing': '1'})
+        self.assertEqual(result.data.status, 'failed')
+        self.assertEqual(result.data.failed_count, 1)
+        item = result.data.items[0]
+        self.assertEqual(item.key, 'missing')
+        self.assertIn('No such facility: missing', item.detail)
+        self.assertIn('exit code 1', item.detail)
+
+    def test_success_and_partial_application_keep_every_item(self):
+        success = self.run_control({'fixture': '1'})
+        self.assertEqual(success.data.status, 'applied')
+        self.assertEqual((success.data.applied_count, success.data.failed_count), (1, 0))
+        mixed = self.run_control({'missing': '1', 'fixture': 'enabled'})
+        self.assertEqual(mixed.data.status, 'partial')
+        self.assertEqual((mixed.data.applied_count, mixed.data.failed_count), (1, 1))
+        self.assertEqual({item.key for item in mixed.data.items}, {'missing', 'fixture'})
+
+    def test_failed_queries_and_silent_setters_keep_their_exit_codes(self):
+        for name, code in (('query-failure', 9), ('silent-failure', 7)):
+            with self.subTest(name=name):
+                result = self.run_control({name: '1'})
+                self.assertEqual(result.data.status, 'failed')
+                self.assertIn('exit code ' + str(code), result.data.items[0].detail)
+
+    def test_missing_tool_and_execution_denial_reach_the_consumer(self):
+        for name, reason in (('unavailable', 'No such file or directory'), ('exec-denied', 'Permission denied')):
+            with self.subTest(name=name):
+                result = self.run_control({name: '1'})
+                self.assertEqual(result.data.failed_count, 1)
+                self.assertIn(reason, result.data.items[0].detail)
+
+    def test_large_stderr_is_bounded_without_a_pipe_deadlock(self):
+        started = time.monotonic()
+        result = self.run_control({'large-error': '1'})
+        detail = result.data.items[0].detail
+        self.assertIn('fixture-error:', detail)
+        self.assertIn('exit code 2', detail)
+        self.assertIn('[truncated]', detail)
+        self.assertLess(len(detail), 4300)
+        self.assertLess(time.monotonic() - started, 3)
+
+    def test_query_and_set_timeouts_keep_a_reason_and_reap_the_tool(self):
+        for name in ('query-timeout', 'set-timeout'):
+            with self.subTest(name=name), patch(
+                    'gpoa_lib.frontend.appliers.control.CONTROL_TIMEOUT', 0.1):
+                started = time.monotonic()
+                result = self.run_control({name: '1'})
+                self.assertEqual(result.data.failed_count, 1)
+                detail = result.data.items[0].detail
+                self.assertIn('timed out', detail)
+                self.assertIn('Timed-out fixture diagnostic', detail)
+                self.assertLess(time.monotonic() - started, 2)
+                self.assertTrue(all(child.poll() is not None for child in self.children))
+
+    def test_disabled_applier_explains_why_no_control_was_applied(self):
+        result = ApplierRunner(data={
+            BRANCH: {'fixture': '1'},
+            'Software/BaseALT/Policies/GPUpdate': {'ControlApplier': 0},
+        }).run('control')
+        self.assertEqual(result.data.status, 'skipped')
+        self.assertIn('ControlApplier', result.data.error)
+        self.assertIn('disabled', result.data.error)
+        self.assertEqual(self.children, [])
