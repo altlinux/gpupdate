@@ -186,6 +186,13 @@ print(ApplierRunner.list_appliers())
 print(ApplierRunner.resolve('Software/BaseALT/Policies/Control/sshd'))
 ```
 
+`run()` succeeds only for confirmed complete application. On partial, failed,
+skipped or unsupported application, `result` is false and `result.error` describes
+the failure. The complete `ApplierResult` remains in `result.data`, including
+per-item reasons in `items[*].detail`. This replaces the former policy-mode
+invocation-success flag; `None` is no longer a successful application report.
+`run_auto()` returns a routing name only; use `run()` to inspect the result.
+
 ### StorageAdapter
 
 Low-level access to policy data from dconf or dict:

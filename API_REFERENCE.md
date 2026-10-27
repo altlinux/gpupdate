@@ -101,7 +101,7 @@ Create a failed result.
 | Attribute | Type  | Description |
 |-----------|-------|-------------|
 | `ok`      | `bool` | `True` on success, `False` on failure. |
-| `data`    | any    | Payload (only meaningful when `ok=True`). |
+| `data`    | any    | Payload; application failures also retain their `ApplierResult` here. |
 | `error`   | `str`  | Error string (only meaningful when `ok=False`). |
 
 ### Usage
@@ -182,7 +182,9 @@ from gpoa_lib import ApplierRunner
 
 runner = ApplierRunner(data=my_dict)
 result = runner.run('control')
-if result and result.data:
+if not result:
+    print('Error:', result.error)
+if result.data is not None:
     status = result.data  # ApplierResult
     print(f'{status.name}: {status.status}')
     print(f'  applied: {status.applied_count}')
@@ -661,19 +663,36 @@ if result:
 
 #### `run(applier_name, prefix=None, keys=None)`
 
-Create an applier and call its `apply()` method.  When the applier returns an
-`ApplierResult`, it is available as ``result.data``.  When the applier returns
-`None` (backward compatibility), ``result.data`` is `None`.  Exceptions are
-caught and returned as a failed `Result`.
+Create an applier and call its `apply()` method. In both activation modes,
+`result.ok` and `bool(result)` are true only for an `ApplierResult` with status
+`applied`, no report-level error, and only successful items. Partial, failed,
+skipped, unsupported and unstructured outcomes are not success. Creation and
+application errors are returned as a failed `Result`; cancellation still propagates.
+
+`result.data` retains the complete `ApplierResult` on failure as well as success.
+Read `result.error` for the summary and `result.data.items[*].detail` for every
+item-level reason. For control policies, missing facilities, invalid states,
+command failures and timeouts retain diagnostics; command failures include the
+exit code and up to 4096 bytes of stderr, marked when truncated.
+
+**Compatibility change:** policy-mode `run()` no longer reports invocation
+success for an incomplete application or a `None` return. Consumers must inspect
+`result.data` even when `result` is false to display partial progress and all
+failures. Direct applier calls and policy activation switches are unchanged.
+`run_auto()` still returns a routing name, not an application-success verdict;
+use `run()` when the result is required.
 
 ```python
 runner = ApplierRunner(data=my_dict)
 result = runner.run('control')
 if not result:
     print('Error:', result.error)
-elif result.data:
+if result.data is not None:
     status = result.data  # ApplierResult
     print(f'{status.name}: {status.status}, applied={status.applied_count}')
+    for item in status.items:
+        if item.result != 'success':
+            print(item.key, item.result, item.detail)
 
 runner.run('gsettings', prefix='Software/MyOrg')
 ```

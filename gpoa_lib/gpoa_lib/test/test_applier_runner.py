@@ -20,6 +20,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from gpoa_lib.applier_runner import ApplierRunner, _get_applier_map, _join_prefix
+from gpoa_lib.applier_result import ApplierResult
 from gpoa_lib.result import Result
 
 
@@ -158,6 +159,7 @@ class ApplierRunnerRunTestCase(unittest.TestCase):
     @patch.object(ApplierRunner, 'create')
     def test_run_ok(self, mock_create):
         mock_applier = MagicMock()
+        mock_applier.apply.return_value = ApplierResult.applied('control')
         mock_create.return_value = Result.ok_result(mock_applier)
         runner = ApplierRunner(data={})
         result = runner.run('control')

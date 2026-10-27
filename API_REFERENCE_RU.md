@@ -101,7 +101,7 @@ Result(ok, data=None, error=None)
 | Атрибут | Тип    | Описание |
 |---------|--------|----------|
 | `ok`    | `bool` | `True` при успехе, `False` при неудаче. |
-| `data`  | any    | Данные (имеют смысл только при `ok=True`). |
+| `data`  | any    | Данные; при ошибке применения здесь также сохраняется `ApplierResult`. |
 | `error` | `str`  | Строка ошибки (имеет смысл только при `ok=False`). |
 
 ### Использование
@@ -166,7 +166,9 @@ from gpoa_lib import ApplierRunner
 
 runner = ApplierRunner(data=my_dict)
 result = runner.run('control')
-if result and result.data:
+if not result:
+    print('Ошибка:', result.error)
+if result.data is not None:
     status = result.data  # ApplierResult
     print(f'{status.name}: {status.status}')
     print(f'  применено: {status.applied_count}')
@@ -650,14 +652,37 @@ if result:
 
 #### `run(applier_name, prefix=None, keys=None)`
 
-Создать применитель и вызвать его метод `apply()`.  Исключения перехватываются
-и возвращаются как неудачный `Result`.
+Создать применитель и вызвать его метод `apply()`. В обоих режимах активации
+`result.ok` и `bool(result)` истинны только для `ApplierResult` со статусом
+`applied`, без общей ошибки и только с успешными элементами. Частичное применение,
+ошибка, пропуск, неподдерживаемый обработчик и неструктурированный ответ не являются
+успехом. Ошибки создания и применения возвращаются как неудачный `Result`;
+отмена выполнения продолжает распространяться вызывающему коду.
+
+Полный `ApplierResult` остаётся в `result.data` как при успехе, так и при отказе.
+Краткая причина находится в `result.error`, причины отдельных отказов — в
+`result.data.items[*].detail`. Для control сохраняются причины отсутствия facility,
+неверного состояния, ошибки команды и timeout. Ошибка команды включает код
+завершения и до 4096 байт stderr с отметкой об усечении.
+
+**Изменение совместимости:** в policy-режиме `run()` больше не считает успешным
+вызов с неполным применением или ответом `None`. Для отображения частичного
+прогресса и всех отказов нужно читать `result.data` даже при ложном `result`.
+Прямые вызовы применителей и переключатели политик не изменены. `run_auto()`
+по-прежнему возвращает имя маршрута, а не признак успешного применения;
+для получения результата используйте `run()`.
 
 ```python
 runner = ApplierRunner(data=my_dict)
 result = runner.run('control')
 if not result:
     print('Ошибка:', result.error)
+
+if result.data is not None:
+    print(result.data.status, result.data.applied_count)
+    for item in result.data.items:
+        if item.result != 'success':
+            print(item.key, item.result, item.detail)
 
 runner.run('gsettings', prefix='Software/MyOrg')
 ```

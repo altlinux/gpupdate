@@ -271,36 +271,43 @@ class ApplierRunner:
         return Result.ok_result(applier)
 
     def run(self, applier_name, prefix=None, keys=None):
-        '''Create and run an applier. Returns Result.
+        '''Return success only for confirmed complete structured application.
 
-        When the applier returns an ApplierResult, it is available as
-        ``result.data``. Otherwise ``result.data`` is ``None``.
+        ``result.data`` retains the full ApplierResult even on failure. Partial,
+        skipped, failed, unsupported and unstructured outcomes are not success.
         '''
         if self.execution_context.is_explicit:
             return self._run_explicit(applier_name, prefix, keys)
-        create_result = self.create(applier_name, prefix, keys)
-        if not create_result:
-            return create_result
-        applier = create_result.data
         try:
+            create_result = self.create(applier_name, prefix, keys)
+            if not create_result:
+                raise RuntimeError(create_result.error)
+            applier = create_result.data
             if hasattr(applier, 'force'):
                 applier.force = self.force
             apply_result = applier.apply()
-            if isinstance(apply_result, ApplierResult):
-                logdata = {
-                    'name': apply_result.name,
-                    'status': apply_result.status,
-                    'succeeded': apply_result.applied_count,
-                    'failed': apply_result.failed_count,
-                    'skipped': apply_result.skipped_count,
-                }
-                log('I37', logdata)
-                return Result(ok=True, data=apply_result)
-            return Result.ok_result()
-        except Exception as exc:
-            logdata = {'applier_name': applier_name, 'msg': str(exc)}
+            if not isinstance(apply_result, ApplierResult):
+                raise TypeError('Applier must return ApplierResult, got ' + type(apply_result).__name__)
+            ok = (apply_result.status == 'applied' and not apply_result.error and
+                  all(item.result == 'success' for item in apply_result.items))
+            error = None if ok else (apply_result.error or next(
+                (item.detail for item in apply_result.items if item.result != 'success' and item.detail),
+                'Applier did not confirm complete application: ' + str(apply_result.status)))
+            logdata = {
+                'name': apply_result.name,
+                'status': apply_result.status,
+                'succeeded': apply_result.applied_count,
+                'failed': apply_result.failed_count,
+                'skipped': apply_result.skipped_count,
+                'error': error,
+            }
+            log('I37', logdata)
+            return Result(ok=ok, data=apply_result, error=error)
+        except (Exception, SystemExit) as exc:
+            error = str(exc) or type(exc).__name__
+            logdata = {'applier_name': applier_name, 'msg': error}
             log('E24', logdata)
-            return Result.fail(str(exc))
+            return Result(False, data=ApplierResult.failed(applier_name, error), error=error)
 
     def _run_explicit(self, name, prefix, keys):
         try:

@@ -118,6 +118,8 @@ class ControlDiagnosticsTests(unittest.TestCase):
 
     def test_missing_facility_is_a_failed_application_with_its_reason(self):
         result = self.run_control({'missing': '1'})
+        self.assertFalse(result)
+        self.assertIn('No such facility: missing', result.error)
         self.assertEqual(result.data.status, 'failed')
         self.assertEqual(result.data.failed_count, 1)
         item = result.data.items[0]
@@ -127,9 +129,12 @@ class ControlDiagnosticsTests(unittest.TestCase):
 
     def test_success_and_partial_application_keep_every_item(self):
         success = self.run_control({'fixture': '1'})
+        self.assertTrue(success, success.error)
         self.assertEqual(success.data.status, 'applied')
         self.assertEqual((success.data.applied_count, success.data.failed_count), (1, 0))
         mixed = self.run_control({'missing': '1', 'fixture': 'enabled'})
+        self.assertFalse(mixed)
+        self.assertIn('No such facility: missing', mixed.error)
         self.assertEqual(mixed.data.status, 'partial')
         self.assertEqual((mixed.data.applied_count, mixed.data.failed_count), (1, 1))
         self.assertEqual({item.key for item in mixed.data.items}, {'missing', 'fixture'})
@@ -176,7 +181,17 @@ class ControlDiagnosticsTests(unittest.TestCase):
             BRANCH: {'fixture': '1'},
             'Software/BaseALT/Policies/GPUpdate': {'ControlApplier': 0},
         }).run('control')
+        self.assertFalse(result)
+        self.assertIn('disabled', result.error)
         self.assertEqual(result.data.status, 'skipped')
         self.assertIn('ControlApplier', result.data.error)
         self.assertIn('disabled', result.data.error)
+        self.assertEqual(self.children, [])
+
+    def test_invalid_source_returns_a_structured_failure_instead_of_raising(self):
+        result = ApplierRunner(data=1).run('control')
+        self.assertFalse(result)
+        self.assertTrue(result.error)
+        self.assertEqual(result.data.status, 'failed')
+        self.assertEqual(result.data.error, result.error)
         self.assertEqual(self.children, [])

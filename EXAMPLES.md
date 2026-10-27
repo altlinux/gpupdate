@@ -559,7 +559,9 @@ runner = ApplierRunner(data={
     'Software/BaseALT/Policies/Control': {'sshd-gssapi-auth': '1'},
 })
 result = runner.run('control')
-if result and isinstance(result.data, ApplierResult):
+if not result:
+    print('Error:', result.error)
+if isinstance(result.data, ApplierResult):
     status = result.data
     print(f'{status.name}: {status.status}')
     print(f'  applied: {status.applied_count}')
@@ -567,10 +569,6 @@ if result and isinstance(result.data, ApplierResult):
     print(f'  skipped: {status.skipped_count}')
     for item in status.items:
         print(f'  [{item.result}] {item.key}: {item.action} — {item.detail}')
-elif result:
-    print('Applier ran (no status)')
-else:
-    print('Error:', result.error)
 ```
 
 ### Collect status from plugin_manager
@@ -588,7 +586,7 @@ for result in pm.results:
 
 ```python
 result = runner.run('control')
-if result and result.data:
+if result.data is not None:
     import json
     print(json.dumps(result.data.to_dict(), indent=2))
 ```

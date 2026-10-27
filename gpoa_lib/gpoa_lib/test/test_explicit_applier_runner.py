@@ -75,28 +75,31 @@ class ExplicitApplierRunnerTests(unittest.TestCase):
         storage.assert_not_called()
         self.assertFalse(self.runner().run('ntp', prefix='Software/Custom'))
 
-    def test_explicit_results_are_strict_but_legacy_results_are_unchanged(self):
+    def test_both_activation_modes_require_confirmed_structured_application(self):
         obj = Mock()
-        runner = self.runner()
-        for status in ('applied', 'partial', 'failed', 'skipped', 'not_implemented'):
-            expected = ApplierResult('ntp', status)
-            obj.apply.return_value = expected
-            with self.subTest(status=status), patch.object(
-                    runner, 'create', return_value=Result.ok_result(obj)):
-                result = runner.run('ntp')
-            self.assertEqual(bool(result), status == 'applied')
-            self.assertIs(result.data, expected)
-        for value in (None, False, True, 'ok'):
-            obj.apply.return_value = value
+        for activation in ('policy', 'explicit'):
+            runner = self.runner(activation=activation)
+            for status in ('applied', 'partial', 'failed', 'skipped', 'not_implemented'):
+                expected = ApplierResult('ntp', status)
+                obj.apply.return_value = expected
+                with self.subTest(activation=activation, status=status), patch.object(
+                        runner, 'create', return_value=Result.ok_result(obj)):
+                    result = runner.run('ntp')
+                    self.assertEqual(bool(result), status == 'applied')
+                    self.assertIs(result.data, expected)
+                    if status != 'applied':
+                        self.assertTrue(result.error)
+            for value in (None, False, True, 'ok'):
+                obj.apply.return_value = value
+                with self.subTest(activation=activation, value=value), patch.object(
+                        runner, 'create', return_value=Result.ok_result(obj)):
+                    result = runner.run('ntp')
+                    self.assertFalse(result)
+                    self.assertEqual(result.data.status, 'failed')
+                    self.assertIn('ApplierResult', result.error)
+            obj.apply.return_value = ApplierResult.applied('ntp', [ItemStatus('x', 'set', 'skipped')])
             with patch.object(runner, 'create', return_value=Result.ok_result(obj)):
                 self.assertFalse(runner.run('ntp'))
-        obj.apply.return_value = ApplierResult.applied('ntp', [ItemStatus('x', 'set', 'skipped')])
-        with patch.object(runner, 'create', return_value=Result.ok_result(obj)):
-            self.assertFalse(runner.run('ntp'))
-        obj.apply.return_value = ApplierResult.failed('ntp', 'legacy fixture')
-        legacy = ApplierRunner(data=self.data)
-        with patch.object(legacy, 'create', return_value=Result.ok_result(obj)):
-            self.assertTrue(legacy.run('ntp'))
 
     def test_constructor_and_command_failures_return_structured_failure(self):
         runner = self.runner()
