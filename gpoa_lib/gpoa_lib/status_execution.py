@@ -218,8 +218,11 @@ def _exchange(request, deadline, branches, selected):
                 # until the group is stopped in finally, even after success.
                 exited = os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
                 if exited is not None:
-                    # A final read drains bytes written immediately before exit.
+                    # Descendants can keep pipes readable after worker exit.
+                    # Final reads share the original deadline and output budget.
                     while True:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError('Status deadline exceeded')
                         try:
                             chunk = os.read(rfd, 65536)
                         except BlockingIOError:
@@ -229,6 +232,8 @@ def _exchange(request, deadline, branches, selected):
                         frames.feed(chunk)
                     for stream in (child.stdout, child.stderr):
                         while True:
+                            if time.monotonic() >= deadline:
+                                raise TimeoutError('Status deadline exceeded')
                             try:
                                 chunk = os.read(stream.fileno(), 65536)
                             except BlockingIOError:
@@ -236,8 +241,8 @@ def _exchange(request, deadline, branches, selected):
                             if not chunk:
                                 break
                             output_bytes += len(chunk)
-                        if output_bytes > MAX_OUTPUT_BYTES:
-                            raise ValueError('Status worker output limit exceeded')
+                            if output_bytes > MAX_OUTPUT_BYTES:
+                                raise ValueError('Status worker output limit exceeded')
                     if exited.si_code != os.CLD_EXITED or exited.si_status != 0 or len(frames.values) != 2:
                         raise ValueError('Status worker exited without a complete report')
                     control, raw = frames.values
@@ -245,6 +250,8 @@ def _exchange(request, deadline, branches, selected):
                     result = PluginStatusResult.from_dict(raw)
                     if result.name != request['entry']['name']:
                         raise ValueError('Status report identity changed')
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError('Status deadline exceeded')
                     if verified:
                         return aggregate_status(result.name, verified, result.items, status=result.status,
                                                 detail=result.detail, metadata=result.metadata)
