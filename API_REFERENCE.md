@@ -674,6 +674,8 @@ Read `result.error` for the summary and `result.data.items[*].detail` for every
 item-level reason. For control policies, missing facilities, invalid states,
 command failures and timeouts retain diagnostics; command failures include the
 exit code and up to 4096 bytes of stderr, marked when truncated.
+On timeout, the owned control command process group is stopped. This does not
+roll back completed changes or stop independently managed services.
 
 **Compatibility change:** policy-mode `run()` no longer reports invocation
 success for an incomplete application or a `None` return. Consumers must inspect

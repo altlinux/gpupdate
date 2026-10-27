@@ -23,7 +23,7 @@ from gpoa_lib.frontend.appliers.control import control_subst, control
 
 
 def _mock_popen(stdout_data=b'default unknown\n', stderr_data=b''):
-    def start(args, *, stdout, stderr):
+    def start(args, *, stdout, stderr, **kwargs):
         stdout.write(stdout_data)
         stderr.write(stderr_data)
         proc = MagicMock()

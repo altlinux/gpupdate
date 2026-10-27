@@ -20,6 +20,9 @@
 
 from pathlib import Path
 import errno
+import os
+import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -41,6 +44,13 @@ if sys.argv[1] == 'query-failure' and sys.argv[2] == 'list':
     raise SystemExit(9)
 if sys.argv[1] == 'query-timeout' or (sys.argv[1] == 'set-timeout' and sys.argv[2] != 'list'):
     print('Timed-out fixture diagnostic', file=sys.stderr, flush=True)
+    time.sleep(30)
+if sys.argv[1] == 'descendant-timeout' and sys.argv[2] != 'list':
+    child = os.fork()
+    if child == 0:
+        time.sleep(30)
+        os._exit(0)
+    print('child=' + str(child), file=sys.stderr, flush=True)
     time.sleep(30)
 if sys.argv[2] == 'list':
     print('disabled enabled')
@@ -195,3 +205,32 @@ class ControlDiagnosticsTests(unittest.TestCase):
         self.assertEqual(result.data.status, 'failed')
         self.assertEqual(result.data.error, result.error)
         self.assertEqual(self.children, [])
+
+    def test_timeout_stops_the_control_facility_descendant_too(self):
+        sentinel = POPEN([sys.executable, '-B', '-c', 'import time; time.sleep(30)'],
+                         start_new_session=True)
+        self.children.append(sentinel)
+        with patch('gpoa_lib.frontend.appliers.control.CONTROL_TIMEOUT', 0.5):
+            result = self.run_control({'descendant-timeout': '1'})
+        self.assertFalse(result)
+        self.assertIsNone(sentinel.poll(), 'An unrelated process was stopped')
+        self.assertIn('timed out', result.error)
+        match = re.search(r'child=(\d+)', result.error)
+        self.assertIsNotNone(match, result.error)
+        child = int(match[1])
+
+        def alive():
+            try:
+                state = Path('/proc', str(child), 'stat').read_text().rsplit(') ', 1)[1].split()[0]
+                return state not in ('Z', 'X')
+            except FileNotFoundError:
+                return False
+
+        try:
+            deadline = time.monotonic() + 0.5
+            while alive() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertFalse(alive(), 'A control facility still runs after its command timed out')
+        finally:
+            if alive():
+                os.kill(child, signal.SIGKILL)

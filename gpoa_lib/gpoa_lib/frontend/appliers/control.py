@@ -16,6 +16,8 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import os
+import signal
 import subprocess
 import tempfile
 from ...util.logging import log
@@ -72,11 +74,16 @@ class control:
         timed_out = False
         # File-backed capture avoids pipe deadlocks and unbounded memory use.
         with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-            with subprocess.Popen(command, stdout=stdout, stderr=stderr) as proc:
+            with subprocess.Popen(command, stdout=stdout, stderr=stderr, start_new_session=True) as proc:
                 try:
                     proc.wait(timeout=CONTROL_TIMEOUT)
                 except subprocess.TimeoutExpired:
-                    proc.kill()
+                    # A control shell may be waiting for a facility script.
+                    # Kill the owned group before reaping its leader.
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
                     proc.wait()
                     timed_out = True
             stdout.seek(0)
