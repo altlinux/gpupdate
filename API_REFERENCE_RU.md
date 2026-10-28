@@ -1554,7 +1554,7 @@ print(f'{t.name}: {t.elapsed:.3f}s')
 | `get_homedir(username)` | `(str) -> str` | Получить путь к домашнему каталогу пользователя. |
 | `get_user_info(username)` | `(str) -> pwd.struct_passwd` | Получить запись passwd (кэшируется). |
 | `homedir_exists(username)` | `(str) -> bool` | Проверить существование домашнего каталога. |
-| `mk_homedir_path(username, path)` | `(str, str) -> None` | Создать подкаталог в домашнем каталоге пользователя. |
+| `mk_homedir_path(username, path)` | `(str, str) -> None` | Создать полный относительный путь внутри существующего домашнего каталога. Новые каталоги получают UID/GID пользователя; владельцы и права существующих не меняются. Абсолютные пути, `..` и символические ссылки внутри домашнего каталога отклоняются. |
 | `string_to_literal_eval(string_)` | `(str) -> any` | Безопасно вычислить строковый литерал. |
 | `get_uid_by_username(username)` | `(str) -> int` | Разрешить имя пользователя в UID. |
 | `runcmd(command_name)` | `(list) -> (int, str)` | Выполнить команду, вернуть (код возврата, stdout). |

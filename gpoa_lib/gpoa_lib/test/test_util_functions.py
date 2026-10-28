@@ -16,7 +16,14 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import os
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
+
+from gpoa_lib.util.util import get_user_info, mk_homedir_path
 
 from gpoa_lib.storage.dconf_registry import (
     filter_dict_keys,
@@ -120,3 +127,56 @@ class GetKeysDconfLocksTestCase(unittest.TestCase):
         data = {'Software/Test/key': 'value'}
         result = get_keys_dconf_locks(data)
         self.assertEqual(result, [])
+
+
+class HomeDirectoryPathTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix='gpoa-home-test-')
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name)
+        account = SimpleNamespace(pw_dir=str(self.home), pw_uid=os.getuid(), pw_gid=os.getgid())
+        get_user_info.cache_clear()
+        self.addCleanup(get_user_info.cache_clear)
+        lookup = patch('gpoa_lib.util.util.pwd.getpwnam', return_value=account)
+        lookup.start()
+        self.addCleanup(lookup.stop)
+
+    def test_creates_the_complete_subdirectory_and_preserves_existing_paths(self):
+        existing = self.home / '.config'
+        existing.mkdir(mode=0o700)
+        before = existing.stat()
+        self.assertIsNone(mk_homedir_path('fixture-user', '.config/application/nested'))
+        self.assertTrue((existing / 'application/nested').is_dir())
+        mk_homedir_path('fixture-user', '.config/application/nested')
+        after = existing.stat()
+        self.assertEqual((after.st_ino, after.st_uid, after.st_gid, after.st_mode),
+                         (before.st_ino, before.st_uid, before.st_gid, before.st_mode))
+
+    def test_rejects_absolute_paths_and_parent_traversal_before_creating_anything(self):
+        for path in ('/outside', '../outside', 'new/../../outside', 'new/../inside', 'new/\0bad'):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                mk_homedir_path('fixture-user', path)
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_does_not_follow_symlinks_or_replace_files(self):
+        outside = self.home / 'outside'
+        outside.mkdir()
+        (self.home / 'link').symlink_to(outside, target_is_directory=True)
+        (self.home / 'file').write_text('preserved')
+        for path in ('link/nested', 'link', 'file/nested'):
+            with self.subTest(path=path), self.assertRaises(OSError):
+                mk_homedir_path('fixture-user', path)
+        self.assertEqual(list(outside.iterdir()), [])
+        self.assertEqual((self.home / 'file').read_text(), 'preserved')
+
+    def test_empty_and_dot_paths_do_not_modify_the_home(self):
+        before = self.home.stat()
+        for path in ('', '.', './', '//'):
+            if path.startswith('/'):
+                with self.assertRaises(ValueError):
+                    mk_homedir_path('fixture-user', path)
+            else:
+                mk_homedir_path('fixture-user', path)
+        after = self.home.stat()
+        self.assertEqual((after.st_ino, after.st_uid, after.st_gid, after.st_mode),
+                         (before.st_ino, before.st_uid, before.st_gid, before.st_mode))

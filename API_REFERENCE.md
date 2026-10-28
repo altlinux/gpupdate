@@ -1559,7 +1559,7 @@ print(f'{t.name}: {t.elapsed:.3f}s')
 | `get_homedir(username)` | `(str) -> str` | Get user's home directory path. |
 | `get_user_info(username)` | `(str) -> pwd.struct_passwd` | Get passwd entry (cached). |
 | `homedir_exists(username)` | `(str) -> bool` | Check home directory exists. |
-| `mk_homedir_path(username, path)` | `(str, str) -> None` | Create subdirectory in user's home. |
+| `mk_homedir_path(username, path)` | `(str, str) -> None` | Create the complete relative path below an existing user's home. New directories get the user's UID/GID; existing ownership and permissions are preserved. Absolute paths, `..`, and symlinks below the home are rejected. |
 | `string_to_literal_eval(string_)` | `(str) -> any` | Safely evaluate a string literal. |
 | `get_uid_by_username(username)` | `(str) -> int` | Resolve username to UID. |
 | `runcmd(command_name)` | `(list) -> (int, str)` | Run a command, return (rc, stdout). |

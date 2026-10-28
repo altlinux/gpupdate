@@ -1,7 +1,7 @@
 #
 # GPOA - GPO Applier for Linux
 #
-# Copyright (C) 2019-2020 BaseALT Ltd.
+# Copyright (C) 2019-2026 BaseALT Ltd.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -115,19 +115,38 @@ def homedir_exists(username):
 
 def mk_homedir_path(username, homedir_path):
     '''
-    Create subdirectory in user's $HOME.
-    '''
-    homedir = get_homedir(username)
-    user_info = get_user_info(username)
-    uid = user_info.pw_uid
-    gid = user_info.pw_gid
+    Create a relative subdirectory below an existing user's $HOME.
 
-    elements = homedir_path.split('/')
-    longer_path = homedir
-    for elem in elements:
-        os.makedirs(longer_path, exist_ok=True)
-        os.chown(homedir, uid=uid, gid=gid)
-        longer_path = os.path.join(longer_path, elem)
+    Only newly created directories receive the user's ownership. Absolute
+    paths, parent traversal and symlink components are not followed.
+    '''
+    parts = homedir_path.split('/')
+    if homedir_path.startswith('/') or '..' in parts or '\0' in homedir_path:
+        raise ValueError('Home subdirectory must be a relative path without parent traversal')
+    user_info = get_user_info(username)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    directory_fd = os.open(user_info.pw_dir, flags)
+    try:
+        for part in parts:
+            if part in ('', '.'):
+                continue
+            created = False
+            try:
+                os.mkdir(part, dir_fd=directory_fd)
+                created = True
+            except FileExistsError:
+                pass
+            child_fd = os.open(part, flags, dir_fd=directory_fd)
+            try:
+                if created:
+                    os.fchown(child_fd, user_info.pw_uid, user_info.pw_gid)
+            except BaseException:
+                os.close(child_fd)
+                raise
+            os.close(directory_fd)
+            directory_fd = child_fd
+    finally:
+        os.close(directory_fd)
 
 def runcmd(command_name):
     '''
