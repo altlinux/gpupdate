@@ -30,10 +30,13 @@ class SetupUpdateTests(unittest.TestCase):
                     patch.object(module, 'get_default_policy_name', return_value='default'), \
                     patch.object(module.os.path, 'isdir', return_value=True), \
                     patch.object(module, 'validate_policy_name', return_value=True), \
-                    patch.object(module, 'rollback_on_error', return_value=False):
-                module.act_update(None, None)
+                    patch.object(module, 'run_checked', side_effect=RuntimeError('stop')), \
+                    patch.object(module, 'disable_gp'):
+                with self.assertRaisesRegex(RuntimeError, 'stop'):
+                    module.act_update(None, None)
                 config.set_backend.assert_not_called()
                 config.set_local_policy_template.assert_not_called()
-                module.act_update('custom', 'local')
+                with self.assertRaisesRegex(RuntimeError, 'stop'):
+                    module.act_update('custom', 'local')
                 config.set_backend.assert_called_once_with('local')
                 config.set_local_policy_template.assert_called_once_with('custom')
