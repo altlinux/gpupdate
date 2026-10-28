@@ -1516,14 +1516,12 @@ Each returns `bool` (`True` = filter passes).
 |--------|-------------|
 | `reset_cache()` | Clear all internal caches (call between GPO processing sessions). |
 
-#### Module-level Function
+#### Domain Names
 
-```python
-set_domain_resolver(resolver_func)
-```
-
-Override the domain resolution function.  Useful in tests or non-standard
-environments.
+`check_domain()` obtains domain information from the current Kerberos context
+(or the target user's context for a User filter). An expected name containing
+a dot is matched against the FQDN; other names are matched against NetBIOS.
+There is no public resolver-injection hook.
 
 ---
 
