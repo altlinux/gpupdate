@@ -558,6 +558,11 @@ writer.clear().write({'Section': {'key': 'val'}}).compile()
 #### `compile()`
 
 Compile the database from its INI sources by running `dconf compile`.
+Returns `None` on success. Raises `subprocess.CalledProcessError` for a nonzero
+exit (including empty stderr), `subprocess.TimeoutExpired` after 30 seconds,
+or `OSError` if the compiler cannot be started. Existing direct callers of
+`Dconf_registry.dconf_update()` keep log-only error handling unless they pass
+`strict=True`.
 
 ---
 

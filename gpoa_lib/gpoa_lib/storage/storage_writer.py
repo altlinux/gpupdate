@@ -211,5 +211,7 @@ class StorageWriter:
         Compile the database from its INI sources.
 
         Calls ``dconf compile`` for this database.
+        Raises subprocess errors on a nonzero exit or timeout, and OSError
+        when the compiler cannot be started.
         '''
-        Dconf_registry.dconf_update(uid=self.uid, db_name=self.db_name)
+        Dconf_registry.dconf_update(uid=self.uid, db_name=self.db_name, strict=True)

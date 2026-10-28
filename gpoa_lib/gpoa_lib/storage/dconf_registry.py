@@ -1,7 +1,7 @@
 #
 # GPOA - GPO Applier for Linux
 #
-# Copyright (C) 2019-2025 BaseALT Ltd.
+# Copyright (C) 2019-2026 BaseALT Ltd.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -236,7 +236,7 @@ class Dconf_registry():
         return result
 
     @staticmethod
-    def dconf_update(uid=None, db_name=None):
+    def dconf_update(uid=None, db_name=None, strict=False):
         logdata = {}
         if db_name:
             path_dconf_config = f'/etc/dconf/db/{db_name}.d/'
@@ -245,19 +245,24 @@ class Dconf_registry():
             path_dconf_config = get_dconf_config_path(uid)
             db_file = path_dconf_config.removesuffix(DCONF_DB_DIR_SUFFIX)
         try:
-            with subprocess.Popen(['dconf', 'compile', db_file, path_dconf_config],
-                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
-                output, error = process.communicate(timeout=30)
-
-            if error:
-                logdata['error'] = error
-                log('E71', logdata)
-            else:
-                logdata['output'] = output
-                log('I16', logdata)
+            process = subprocess.run(['dconf', 'compile', db_file, path_dconf_config],
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     text=True, timeout=30)
         except Exception as exc:
             logdata['exc'] = exc
             log('E72', logdata)
+            if strict:
+                raise
+            return
+
+        if process.stderr or process.returncode:
+            logdata['error'] = process.stderr or f'dconf compile exited with status {process.returncode}'
+            log('E71', logdata)
+        else:
+            logdata['output'] = process.stdout
+            log('I16', logdata)
+        if strict:
+            process.check_returncode()
 
     @classmethod
     def check_profile_template(cls):

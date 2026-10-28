@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import subprocess
 import unittest
 from unittest.mock import MagicMock, mock_open, patch
 
@@ -129,17 +130,27 @@ class StorageWriterDeleteTestCase(unittest.TestCase):
 
 class StorageWriterCompileTestCase(unittest.TestCase):
 
+    @patch('gpoa_lib.storage.dconf_registry.subprocess.run')
+    def test_compile_propagates_process_start_and_timeout_errors(self, run):
+        for error in (PermissionError('compiler denied'),
+                      subprocess.TimeoutExpired(['dconf', 'compile'], 30)):
+            with self.subTest(error=type(error).__name__):
+                run.side_effect = error
+                with self.assertRaises(type(error)) as caught:
+                    StorageWriter('mydb').compile()
+                self.assertIs(caught.exception, error)
+
     @patch('gpoa_lib.storage.storage_writer.Dconf_registry')
     def test_compile_calls_dconf_update(self, mock_dconf):
         writer = StorageWriter('mydb', uid=1000)
         writer.compile()
-        mock_dconf.dconf_update.assert_called_once_with(uid=1000, db_name='mydb1000')
+        mock_dconf.dconf_update.assert_called_once_with(uid=1000, db_name='mydb1000', strict=True)
 
     @patch('gpoa_lib.storage.storage_writer.Dconf_registry')
     def test_compile_no_uid(self, mock_dconf):
         writer = StorageWriter('mydb')
         writer.compile()
-        mock_dconf.dconf_update.assert_called_once_with(uid=None, db_name='mydb')
+        mock_dconf.dconf_update.assert_called_once_with(uid=None, db_name='mydb', strict=True)
 
 
 class StorageWriterClearTestCase(unittest.TestCase):

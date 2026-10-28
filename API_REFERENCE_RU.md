@@ -545,6 +545,12 @@ writer.clear().write({'Section': {'key': 'val'}}).compile()
 
 #### `compile()`
 
+При успехе возвращает `None`. При ненулевом коде завершения (даже без stderr)
+выбрасывает `subprocess.CalledProcessError`, после 30 секунд —
+`subprocess.TimeoutExpired`, при невозможности запуска компилятора — `OSError`.
+Прямые вызовы `Dconf_registry.dconf_update()` сохраняют обработку ошибок только
+через журнал, если не передать `strict=True`.
+
 Скомпилировать базу данных из INI-источников, выполнив `dconf compile`.
 
 ---

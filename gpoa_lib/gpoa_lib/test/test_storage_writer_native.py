@@ -64,6 +64,58 @@ class StorageWriterNativeTests(unittest.TestCase):
             assert StorageAdapter.from_dconf_db('writer_native').get_dict() == {branch: {'fresh': 'new'}}
         ''')
 
+    def test_compile_reports_invalid_source_without_replacing_the_database(self):
+        self.run_program('''
+            from pathlib import Path
+            import subprocess
+            from gpoa_lib import Dconf_registry
+            branch = 'Software/Example/Writer'
+            writer = StorageWriter('writer_native')
+            writer.write({branch: {'name': 'valid'}}).compile()
+            Path('/etc/dconf/db/writer_native.d/invalid').write_text('[invalid]\\nvalue=NOT_A_GVARIANT\\n')
+            try:
+                writer.compile()
+            except subprocess.CalledProcessError as exc:
+                assert exc.returncode != 0 and exc.stderr
+            else:
+                raise AssertionError('compile did not report the rejected source')
+            assert StorageAdapter.from_dconf_db('writer_native').get_dict() == {branch: {'name': 'valid'}}
+            assert Dconf_registry.dconf_update(db_name='writer_native') is None
+        ''')
+
+    def test_compile_reports_a_nonzero_exit_without_stderr(self):
+        self.run_program('''
+            import os
+            from pathlib import Path
+            import subprocess
+            directory = Path('/tmp/compiler')
+            directory.mkdir()
+            compiler = directory / 'dconf'
+            compiler.write_text('#!/bin/sh\\nexit 3\\n')
+            compiler.chmod(0o700)
+            os.environ['PATH'] = str(directory)
+            try:
+                StorageWriter('writer_native').compile()
+            except subprocess.CalledProcessError as exc:
+                assert exc.returncode == 3 and exc.stderr == ''
+            else:
+                raise AssertionError('silent compiler failure was not reported')
+        ''')
+
+    def test_compile_reports_an_unavailable_compiler(self):
+        self.run_program('''
+            import os
+            from gpoa_lib import Dconf_registry
+            os.environ['PATH'] = '/tmp/nonexistent-compiler'
+            try:
+                StorageWriter('writer_native').compile()
+            except FileNotFoundError:
+                pass
+            else:
+                raise AssertionError('missing compiler was not reported')
+            assert Dconf_registry.dconf_update(db_name='writer_native') is None
+        ''')
+
     def test_merge_preserves_integer_values_after_reopening_writer(self):
         self.run_program('''
             branch = 'Software/Example/Writer'
