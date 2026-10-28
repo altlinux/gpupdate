@@ -116,6 +116,21 @@ class FrontendPluginApplyTestCase(unittest.TestCase):
         self.assertEqual(result.status, 'applied')
         self.assertEqual(result.items[0].detail, 'done')
 
+    @patch('gpoa_lib.util.system.with_privileges')
+    def test_apply_user_keeps_legacy_false_on_failure_and_can_retry(self, with_privileges):
+        class RecoveringPlugin(FrontendPlugin):
+            def run(self, fail=False):
+                if fail:
+                    raise RuntimeError('deliberate-fixture-cause')
+                return ApplierResult.applied('recovered')
+
+        with_privileges.side_effect = lambda _username, func: json.loads(json.dumps(func()))
+        obj = RecoveringPlugin()
+        self.assertIs(obj.apply_user('testuser', fail=True), False)
+        self.assertEqual(obj.apply_user('testuser').status, 'applied')
+        with_privileges.side_effect = PermissionError('cannot drop privileges')
+        self.assertIs(obj.apply_user('testuser'), False)
+
 
 class FrontendPluginRegistryTestCase(unittest.TestCase):
 

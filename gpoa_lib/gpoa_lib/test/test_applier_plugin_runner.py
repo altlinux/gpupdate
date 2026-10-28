@@ -18,6 +18,7 @@
 
 from contextlib import contextmanager
 import copy
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -209,6 +210,22 @@ class ApplierPluginRunnerTests(unittest.TestCase):
         with patch('pwd.getpwuid', return_value=SimpleNamespace(pw_name='fixture')), \
                 self.caller(0, 0):
             self.assertFalse(self.runner(uid=1234, registrations=[registration]).run('example'))
+
+    @patch('gpoa_lib.util.system.with_privileges')
+    def test_user_application_preserves_the_underlying_exception_reason(self, privileges):
+        privileges.side_effect = lambda _username, func: json.loads(json.dumps(func()))
+        registration = PluginRegistration('example', 'example_applier', (BRANCH,), ('user',))
+        for failure, expected in (("RuntimeError('deliberate-fixture-cause')", 'deliberate-fixture-cause'),
+                                  ("PermissionError(13, 'Permission denied')", 'Permission denied'),
+                                  ('RuntimeError()', 'RuntimeError')):
+            with self.subTest(failure=failure):
+                self.write_plugin(PLUGIN.replace("return ApplierResult.applied('example')", 'raise ' + failure))
+                with patch('pwd.getpwuid', return_value=SimpleNamespace(pw_name='fixture')), self.caller(0, 0):
+                    result = self.runner(uid=1234, registrations=[registration]).run('example')
+                self.assertFalse(result)
+                self.assertEqual(result.data.status, 'failed')
+                self.assertIn(expected, result.error)
+                self.assertIn(expected, result.data.error)
 
     def test_mixed_user_execution_uids_are_rejected_before_plugin_import(self):
         registration = PluginRegistration('example', 'example_applier', (BRANCH,), ('user',))

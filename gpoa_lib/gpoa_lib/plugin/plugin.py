@@ -1,7 +1,7 @@
 #
 # GPOA - GPO Applier for Linux
 #
-# Copyright (C) 2019-2025 BaseALT Ltd.
+# Copyright (C) 2019-2026 BaseALT Ltd.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -72,6 +72,9 @@ class plugin(ABC):
         self._log = None
         self._registry_path = registry_path
         self.plugin_name = self.__class__.__name__
+        # Keep the legacy False return while retaining this call's diagnostic
+        # for ApplierPluginRunner, which requires a structured failure reason.
+        self._apply_user_error = None
 
     @property
     def execution_context(self):
@@ -108,6 +111,7 @@ class plugin(ABC):
     def apply_user(self, username, **kwargs):
         """Apply the plugin with user privileges"""
         from ..util.system import with_privileges
+        self._apply_user_error = None
 
         def run_with_user():
             try:
@@ -120,7 +124,7 @@ class plugin(ABC):
                 }
             except Exception as exc:
                 log('W46', {'plugin': self.plugin_name, 'username': username, 'exc': str(exc)})
-                return {"success": False, "error": str(exc)}
+                return {"success": False, "error": str(exc) or type(exc).__name__}
 
         try:
             execution_result = with_privileges(username, run_with_user)
@@ -131,10 +135,13 @@ class plugin(ABC):
                     execution_result.get("result_type"),
                 )
             else:
+                self._apply_user_error = (execution_result.get('error') or 'unknown'
+                                          if execution_result else 'empty result')
                 log('W46', {'plugin': self.plugin_name, 'username': username,
-                            'error': execution_result.get('error', 'unknown') if execution_result else 'empty result'})
+                            'error': self._apply_user_error})
                 return False
         except Exception as exc:
+            self._apply_user_error = str(exc) or type(exc).__name__
             log('W46', {'plugin': self.plugin_name, 'username': username, 'exc': str(exc)})
             return False
 

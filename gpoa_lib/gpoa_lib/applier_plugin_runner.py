@@ -298,6 +298,8 @@ class ApplierPluginRunner:
                 obj.force = self.force
             if self.uid is not None and os.geteuid() != self.uid:
                 result = obj.apply_user(pwd.getpwuid(self.uid).pw_name)
+                if result is False and getattr(obj, '_apply_user_error', None):
+                    raise RuntimeError(obj._apply_user_error)
             else:
                 result = obj.apply()
             if not isinstance(result, ApplierResult):
