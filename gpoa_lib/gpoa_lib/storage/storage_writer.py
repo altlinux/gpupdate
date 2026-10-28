@@ -106,6 +106,7 @@ class StorageWriter:
         logdata = {'path': ini_path, 'db_name': self.db_name}
         log('D209', logdata)
         create_dconf_file_locks(ini_path, data)
+        return self
 
     def write_keys(self, keys_dict):
         '''
@@ -129,7 +130,7 @@ class StorageWriter:
             else:
                 section = grouped.setdefault(norm, {})
                 section['_value'] = value
-        self.write(grouped)
+        return self.write(grouped)
 
     def delete_keys(self, keys):
         '''
@@ -144,7 +145,7 @@ class StorageWriter:
         '''
         ini_path = self._get_ini_path()
         if not os.path.exists(ini_path):
-            return
+            return self
 
         normalized = set()
         for k in keys:
@@ -183,6 +184,7 @@ class StorageWriter:
 
         logdata = {'path': ini_path, 'deleted': len(normalized)}
         log('D209', logdata)
+        return self
 
     def clear(self):
         '''

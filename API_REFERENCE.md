@@ -485,6 +485,8 @@ StorageWriter(db_name, uid=None)
 
 Each `write()` or `write_keys()` call **merges** new data with the existing INI
 file. Duplicate sections are never created. Use `clear()` to start fresh.
+`write()`, `write_keys()`, `delete_keys()` and `clear()` return the writer for
+method chaining, including when there are no keys to delete.
 
 ### Methods
 

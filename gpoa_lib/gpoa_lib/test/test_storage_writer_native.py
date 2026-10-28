@@ -51,6 +51,19 @@ class StorageWriterNativeTests(unittest.TestCase):
                                   timeout=30, env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1'))
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
+    def test_writer_mutations_support_fluent_chains(self):
+        self.run_program('''
+            branch = 'Software/Example/Writer'
+            writer = StorageWriter('writer_native')
+            assert writer.delete_keys([branch + '/missing']) is writer
+            assert writer.clear().write({branch: {'count': 2}}) is writer
+            assert writer.write_keys({branch + '/name': 'value'}) is writer
+            writer.delete_keys([branch + '/count']).compile()
+            assert StorageAdapter.from_dconf_db('writer_native').get_dict() == {branch: {'name': 'value'}}
+            writer.clear().write({branch: {'fresh': 'new'}}).compile()
+            assert StorageAdapter.from_dconf_db('writer_native').get_dict() == {branch: {'fresh': 'new'}}
+        ''')
+
     def test_merge_preserves_integer_values_after_reopening_writer(self):
         self.run_program('''
             branch = 'Software/Example/Writer'
