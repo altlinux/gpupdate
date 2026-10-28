@@ -74,6 +74,7 @@ def backend_factory(dc, username, is_machine, no_domain = False):
         except Exception as exc:
             logdata = {'error': str(exc)}
             log('E79', logdata)
+            raise
 
     if config.get_backend() == 'local' or no_domain:
         log('I14')
