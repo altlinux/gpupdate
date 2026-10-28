@@ -1,0 +1,72 @@
+import importlib.machinery
+import importlib.util
+from pathlib import Path
+from types import SimpleNamespace
+import subprocess
+import unittest
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_script(name):
+    loader = importlib.machinery.SourceFileLoader(name + '_under_test', str(ROOT / name))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+class ExitPropagationTests(unittest.TestCase):
+    def test_freeipa_backend_initialization_failure_propagates(self):
+        import backend
+        config = Mock()
+        config.get_backend.return_value = 'freeipa'
+        credentials = Mock()
+        credentials.get_domain.return_value = 'ipa.alt'
+        with patch.object(backend, 'GPConfig', return_value=config), \
+                patch.object(backend, 'get_policy_uid'), \
+                patch.object(backend, 'log'), \
+                patch('util.ipacreds.ipacreds', return_value=credentials), \
+                patch('backend.freeipa_backend.freeipa_backend',
+                      side_effect=RuntimeError('kinit failed')):
+            with self.assertRaisesRegex(RuntimeError, 'kinit failed'):
+                backend.backend_factory(None, 'host', True)
+
+    def test_gpoa_controller_returns_backend_failure(self):
+        module = load_script('gpoa')
+        controller = module.gpoa_controller.__new__(module.gpoa_controller)
+        controller.username, controller.is_machine, controller.noupdate = 'host', True, False
+        controller._gpoa_controller__args = SimpleNamespace(dc=None, nodomain=False)
+        with patch.object(module, 'get_policy_uid', return_value=None), \
+                patch.object(module, 'is_root', return_value=True), \
+                patch.object(module, 'backend_factory', side_effect=RuntimeError('kinit failed')), \
+                patch.object(module, 'log'):
+            with self.assertRaisesRegex(RuntimeError, 'kinit failed'):
+                controller.start_backend()
+
+    def test_gpupdate_maps_direct_exit_and_oddjob_reply(self):
+        cli = load_script('gpupdate')
+        args = SimpleNamespace(user=None, system=True, loglevel=5, force=False)
+        with patch.object(cli, 'is_root', return_value=True), patch.object(cli, 'log'):
+            for child_status, expected in ((1, 4), (0, 0)):
+                with self.subTest(system=True, child_status=child_status), \
+                        patch.object(cli.subprocess, 'run', return_value=
+                                     subprocess.CompletedProcess(['gpoa'], child_status)) as run:
+                    runners = cli.runner_factory(args, 'COMPUTER')
+                    self.assertEqual(cli.run_appliers(runners), expected)
+                    run.assert_called_once()
+            args.system = False
+            # This checks the CLI's handling of a D-Bus reply. The installed
+            # oddjob-gpupdate helper currently returns 0 even if gpoa fails.
+            for reply_status, expected in ((1, 4), (0, 0)):
+                with self.subTest(system=False, reply_status=reply_status), \
+                        patch.object(cli, 'is_oddjobd_gpupdate_accessible', return_value=True), \
+                        patch.object(cli, 'dbus_runner', return_value=Mock(
+                            run=Mock(return_value=reply_status))) as oddjob:
+                    runners = cli.runner_factory(args, 'COMPUTER')
+                    self.assertEqual(cli.run_appliers(runners), expected)
+                    oddjob.assert_called_once_with(force=False)
+
+
+if __name__ == '__main__':
+    unittest.main()
