@@ -481,7 +481,7 @@ StorageWriter(db_name, uid=None)
 | Parameter | Type   | Description |
 |----------|--------|-------------|
 | `db_name` | `str`  | Database name under `/etc/dconf/db/`. For example `'local'` writes to `/etc/dconf/db/local.d/local.ini`. |
-| `uid`     | `int`  | Optional user UID for per-user databases. |
+| `uid`     | `int`  | Optional user UID, appended to `db_name` for all writer operations. Read custom user databases by their resulting literal name, e.g. `StorageAdapter.from_dconf_db('local1007')`. |
 
 Each `write()` or `write_keys()` call **merges** new data with the existing INI
 file. Duplicate sections are never created. Use `clear()` to start fresh.

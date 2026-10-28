@@ -93,3 +93,24 @@ class StorageWriterNativeTests(unittest.TestCase):
             writer.compile()
             assert StorageAdapter.from_dconf_db('writer_native').get_dict() == {branch: {'value': expected}}
         '''.replace('__VALUE__', repr(value)))
+
+    def test_uid_keeps_all_operations_in_the_selected_database(self):
+        self.run_program('''
+            from pathlib import Path
+            branch = 'Software/Example/Writer'
+            for uid, value in ((None, 'machine'), (1007, 'first'), (1008, 'second')):
+                writer = StorageWriter('writer_native', uid=uid)
+                writer.write({branch: {'name': value, 'count': 2}})
+                writer.compile()
+            assert StorageAdapter.from_dconf_db('writer_native1007').get_key_value(branch + '/name') == 'first'
+            first = StorageWriter('writer_native', uid=1007)
+            first.write_keys({branch + '/extra': 'value'})
+            first.delete_keys([branch + '/count'])
+            first.compile()
+            assert StorageAdapter.from_dconf_db('writer_native1007').get_dict() == {branch: {'name': 'first', 'extra': 'value'}}
+            first.clear()
+            assert not Path('/etc/dconf/db/writer_native1007.d/writer_native1007.ini').exists()
+            assert Path('/etc/dconf/db/writer_native.d/writer_native.ini').is_file()
+            assert StorageAdapter.from_dconf_db('writer_native').get_key_value(branch + '/name') == 'machine'
+            assert StorageAdapter.from_dconf_db('writer_native1008').get_key_value(branch + '/name') == 'second'
+        ''')

@@ -133,7 +133,7 @@ class StorageWriterCompileTestCase(unittest.TestCase):
     def test_compile_calls_dconf_update(self, mock_dconf):
         writer = StorageWriter('mydb', uid=1000)
         writer.compile()
-        mock_dconf.dconf_update.assert_called_once_with(uid=1000, db_name='mydb')
+        mock_dconf.dconf_update.assert_called_once_with(uid=1000, db_name='mydb1000')
 
     @patch('gpoa_lib.storage.storage_writer.Dconf_registry')
     def test_compile_no_uid(self, mock_dconf):

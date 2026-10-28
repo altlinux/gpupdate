@@ -57,7 +57,7 @@ class StorageWriter:
     '''
 
     def __init__(self, db_name, uid=None):
-        self.db_name = db_name
+        self.db_name = db_name + str(uid) if uid else db_name
         self.uid = uid
 
     def _get_ini_path(self):
