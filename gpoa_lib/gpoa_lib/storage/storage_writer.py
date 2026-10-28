@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import json
 import os
 
 from .dconf_registry import Dconf_registry, create_dconf_file_locks
@@ -74,7 +75,7 @@ class StorageWriter:
         if os.path.exists(ini_path):
             with open(ini_path, 'r') as f:
                 content = f.read()
-            config = GpoaConfigObj(content.split('\n'))
+            config = GpoaConfigObj(content.split('\n'), unrepr=True)
         else:
             config = GpoaConfigObj([])
 
@@ -99,7 +100,7 @@ class StorageWriter:
                         if isinstance(value, int):
                             f.write(f'{key} = {value}\n')
                         else:
-                            f.write(f'{key} = "{value}"\n')
+                            f.write(f'{key} = {json.dumps(str(value), ensure_ascii=False)}\n')
                 f.write('\n')
 
         logdata = {'path': ini_path, 'db_name': self.db_name}
@@ -152,7 +153,7 @@ class StorageWriter:
         with open(ini_path, 'r') as f:
             content = f.read()
 
-        config = GpoaConfigObj(content.split('\n'))
+        config = GpoaConfigObj(content.split('\n'), unrepr=True)
 
         for section_key in list(config.keys()):
             section_norm = section_key.replace('\\', '/').lstrip('/')
@@ -177,7 +178,7 @@ class StorageWriter:
                         if isinstance(value, int):
                             f.write(f'{key} = {value}\n')
                         else:
-                            f.write(f'{key} = "{value}"\n')
+                            f.write(f'{key} = {json.dumps(str(value), ensure_ascii=False)}\n')
                 f.write('\n')
 
         logdata = {'path': ini_path, 'deleted': len(normalized)}

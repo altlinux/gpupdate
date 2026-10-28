@@ -1,0 +1,95 @@
+#
+# GPOA - GPO Applier for Linux
+#
+# Copyright (C) 2026 BaseALT Ltd.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <http://www.gnu.org/licenses/>.
+
+"""StorageWriter round trips through real dconf in a private mount namespace."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+
+import gpoa_lib
+
+
+@unittest.skipUnless(shutil.which('bwrap') and shutil.which('dconf'),
+                     'bubblewrap and dconf are required for native storage tests')
+class StorageWriterNativeTests(unittest.TestCase):
+    def run_program(self, program):
+        sdk_parent = str(Path(gpoa_lib.__file__).resolve().parent.parent)
+        bootstrap = ('import sys\nsys.path.insert(0, {!r})\n'.format(sdk_parent)
+                     + 'from gpoa_lib import StorageWriter, StorageAdapter\n'
+                     + textwrap.dedent(program))
+        with tempfile.TemporaryDirectory(prefix='gpoa-writer-test-') as directory:
+            database = Path(directory) / 'db'
+            database.mkdir()
+            # dconf compile can use the inherited read-only /proc. Remounting
+            # proc is forbidden when this test nests inside another sandbox.
+            command = ['bwrap', '--unshare-all', '--die-with-parent',
+                       '--ro-bind', '/', '/', '--bind', str(database), '/etc/dconf/db',
+                       '--dev', '/dev', '--tmpfs', '/tmp',
+                       '--tmpfs', '/run', '--chdir', '/',
+                       sys.executable, '-I', '-B', '-c', bootstrap]
+            done = subprocess.run(command, capture_output=True, text=True,
+                                  timeout=30, env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1'))
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_merge_preserves_integer_values_after_reopening_writer(self):
+        self.run_program('''
+            branch = 'Software/Example/Writer'
+            writer = StorageWriter('writer_native')
+            writer.write({branch: {'count': 2, 'numeric_string': '2'}})
+            writer.compile()
+            StorageWriter('writer_native').write_keys({branch + '/other': 'value'})
+            StorageWriter('writer_native').compile()
+            adapter = StorageAdapter.from_dconf_db('writer_native')
+            actual = adapter.get_key_value(branch + '/count')
+            assert type(actual) is int and actual == 2, (type(actual).__name__, actual)
+            assert adapter.get_key_value(branch + '/numeric_string') == '2'
+        ''')
+
+    def test_delete_preserves_retained_value_types(self):
+        self.run_program('''
+            branch = 'Software/Example/Writer'
+            writer = StorageWriter('writer_native')
+            writer.write({branch: {'zero': 0, 'negative': -2, 'string': '007', 'remove': 'value'}})
+            writer.compile()
+            writer = StorageWriter('writer_native')
+            writer.delete_keys([branch + '/remove'])
+            writer.compile()
+            adapter = StorageAdapter.from_dconf_db('writer_native')
+            assert adapter.get_dict() == {branch: {'zero': 0, 'negative': -2, 'string': '007'}}
+        ''')
+
+    def test_updates_preserve_quoted_and_escaped_strings(self):
+        value = 'single\' and "double" C:\\folder\\file\nline two, #; кириллица'
+        self.run_program('''
+            branch = 'Software/Example/Writer'
+            expected = __VALUE__
+            writer = StorageWriter('writer_native')
+            writer.write({branch: {'value': expected}})
+            writer.compile()
+            assert StorageAdapter.from_dconf_db('writer_native').get_key_value(branch + '/value') == expected
+            writer = StorageWriter('writer_native')
+            writer.write_keys({branch + '/other': 'value'})
+            writer.delete_keys([branch + '/other'])
+            writer.compile()
+            assert StorageAdapter.from_dconf_db('writer_native').get_dict() == {branch: {'value': expected}}
+        '''.replace('__VALUE__', repr(value)))
