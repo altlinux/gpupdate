@@ -1,7 +1,7 @@
 #
 # GPOA - GPO Applier for Linux
 #
-# Copyright (C) 2019-2024 BaseALT Ltd. <org@basealt.ru>
+# Copyright (C) 2019-2026 BaseALT Ltd. <org@basealt.ru>
 # Copyright (C) 2019-2021 Igor Chudov <nir@nir.org.ru>
 #
 # This program is free software: you can redistribute it and/or modify
@@ -134,25 +134,16 @@ class UNCPath:
             raise NotUNCPathError(path)
 
     def get_uri(self):
-        path = self.path
         if self.type == 'unc':
-            path = self.path.replace('\\\\', '/')
-            path = path.replace('//', 'smb://')
-        else:
-            pass
-
-        return path
+            return 'smb://' + self.path[2:].replace('\\', '/')
+        return self.path
 
     def get_unc(self):
-        path = self.path
         if self.type == 'uri':
-            path = self.path.replace('//', '\\\\')
-            path = path.replace('smb:\\\\', '\\\\')
-            path = path.replace('/', '\\')
+            path = self.path[len('smb://'):]
         else:
-            pass
-
-        return path
+            path = self.path[2:]
+        return '\\\\' + path.replace('/', '\\')
 
     def get_domain(self):
         schema_struct = urlparse(self.get_uri())
@@ -195,4 +186,3 @@ def alterator_net_iptables_path():
 
 def pkcon_runner_path():
     return '/usr/libexec/gpupdate/pkcon_runner'
-
