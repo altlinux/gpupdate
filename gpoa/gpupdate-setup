@@ -24,6 +24,7 @@ import argparse
 import pwd
 import re
 import subprocess
+import tempfile
 
 _gpoa_dir = os.path.dirname(os.path.abspath(__file__))
 _gpoa_lib_dir = os.path.join(os.path.dirname(_gpoa_dir), 'gpoa_lib')
@@ -33,8 +34,7 @@ if _gpoa_dir not in sys.path:
     sys.path.insert(0, _gpoa_dir)
 
 from util.util import (
-      runcmd
-    , get_backends
+      get_backends
     , get_default_policy_name
     , get_policy_entries
     , get_policy_variants
@@ -43,6 +43,7 @@ from util.config import GPConfig
 from util.paths import get_custom_policy_dir
 from frontend.appliers.ini_file import Ini_file
 from gpt.inifiles import inifile
+from util.ipa import ipaopts
 
 
 class Runner:
@@ -178,14 +179,51 @@ def get_active_backend():
     config = GPConfig()
     return config.get_backend()
 
-def rollback_on_error(command_name):
-    '''
-    Disable group policy services in case command returns error code
-    '''
-    if 0 != runcmd(command_name)[0]:
-        disable_gp()
-        return False
-    return True
+def runcmd(command_name):
+    """Keep stderr as well as stdout for setup error reporting."""
+    result = subprocess.run(command_name, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, check=False)
+    return result.returncode, result.stdout
+
+
+def run_checked(command_name):
+    code, output = runcmd(command_name)
+    if code:
+        raise RuntimeError('Command {} failed ({}): {}'.format(
+            ' '.join(command_name), code, output.strip()))
+
+
+def require_unit_enabled(unit_name, unit_global=False):
+    if not is_unit_enabled(unit_name, unit_global=unit_global):
+        raise RuntimeError('Unit {} is not enabled{}'.format(
+            unit_name, ' globally' if unit_global else ''))
+
+
+def verify_freeipa_cifs():
+    """Prove that the machine CIFS principal can obtain a ticket in isolation."""
+    keytab = '/etc/samba/samba.keytab'
+    if not os.path.isfile(keytab):
+        raise RuntimeError('FreeIPA CIFS keytab is missing: {}'.format(keytab))
+    opts = ipaopts()
+    principal = 'cifs/{}@{}'.format(opts.get_machine_name(), opts.get_realm())
+    with tempfile.TemporaryDirectory(prefix='gpupdate-setup-krb5-') as directory:
+        cache = os.path.join(directory, 'krb5cc')
+        env = os.environ.copy()
+        env['KRB5CCNAME'] = 'FILE:{}'.format(cache)
+        command = ['kinit', '-k', '-t', keytab, principal]
+        try:
+            result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, check=False, timeout=15)
+        except subprocess.TimeoutExpired as exc:
+            output = exc.output or b''
+            if isinstance(output, bytes):
+                output = output.decode(errors='replace')
+            raise RuntimeError('FreeIPA CIFS kinit timed out after 15 seconds for {}: {}'.format(
+                principal, output.strip())) from exc
+        if result.returncode:
+            raise RuntimeError('FreeIPA CIFS kinit failed for {} ({}): {}'.format(
+                principal, result.returncode, result.stdout.strip()))
 
 def stop_policy_timers():
     """Stop future triggers without stopping policy or script services."""
@@ -238,26 +276,34 @@ def disable_gp():
     config = GPConfig()
     timer_errors = stop_policy_timers()
 
-    auth_result = 'local'
+    errors = list(timer_errors)
+    commands = []
     try:
-        auth_result = runcmd(cmd_control_system_auth)[1][0]
+        code, auth_result = runcmd(cmd_control_system_auth)
+        if code:
+            raise RuntimeError('Cannot determine authentication scheme: {}'.format(
+                auth_result.strip()))
+        commands.append(cmd_set_local_policy if auth_result.strip() == 'local'
+                        else cmd_set_global_policy)
     except Exception as exc:
-        print(str(exc))
+        errors.append(str(exc))
 
-    if auth_result != 'local':
-        runcmd(cmd_set_global_policy)
-    else:
-        runcmd(cmd_set_local_policy)
-    runcmd(cmd_disable_gpupdate_service)
-    runcmd(cmd_disable_gpupdate_user_service)
-    runcmd(cmd_disable_gpupdate_timer)
-    runcmd(cmd_disable_gpupdate_user_timer)
-    runcmd(cmd_disable_gpupdate_scripts_service)
-    runcmd(cmd_disable_gpupdate_scripts_user_service)
-    config.set_local_policy_template()
-    config.set_backend()
-    if timer_errors:
-        raise RuntimeError('; '.join(timer_errors))
+    commands.extend([cmd_disable_gpupdate_service, cmd_disable_gpupdate_user_service,
+                     cmd_disable_gpupdate_timer, cmd_disable_gpupdate_user_timer,
+                     cmd_disable_gpupdate_scripts_service,
+                     cmd_disable_gpupdate_scripts_user_service])
+    for command in commands:
+        try:
+            run_checked(command)
+        except Exception as exc:
+            errors.append(str(exc))
+    try:
+        config.set_local_policy_template()
+        config.set_backend()
+    except Exception as exc:
+        errors.append(str(exc))
+    if errors:
+        raise RuntimeError('; '.join(errors))
 
 def enable_gp(policy_name, backend_type, bootstrap=True):
     '''
@@ -266,6 +312,18 @@ def enable_gp(policy_name, backend_type, bootstrap=True):
     :param bootstrap: Run gpoa --nodomain to bootstrap local policy.
                       Should be True for 'enable', False for 'update'.
     '''
+    try:
+        _enable_gp(policy_name, backend_type, bootstrap)
+    except Exception as exc:
+        try:
+            disable_gp()
+        except Exception as rollback_exc:
+            raise RuntimeError('{}; disabling policies also failed: {}'.format(
+                exc, rollback_exc)) from exc
+        raise
+
+
+def _enable_gp(policy_name, backend_type, bootstrap):
     cmd_set_gpupdate_policy = ['/usr/sbin/control', 'system-policy', 'gpupdate']
     cmd_gpoa_nodomain = ['/usr/sbin/gpoa', '--nodomain', '--loglevel', '5']
     cmd_enable_gpupdate_service = ['/bin/systemctl', 'enable', 'gpupdate.service']
@@ -297,51 +355,37 @@ def enable_gp(policy_name, backend_type, bootstrap=True):
         backend_type = config.get_backend()
 
     # Enable oddjobd_gpupdate in PAM config
-    if not rollback_on_error(cmd_set_gpupdate_policy):
-        return
+    run_checked(cmd_set_gpupdate_policy)
     # Bootstrap the Group Policy engine (only on first enable)
     if bootstrap:
-        if not rollback_on_error(cmd_gpoa_nodomain):
-            return
+        run_checked(cmd_gpoa_nodomain)
     # Enable gpupdate.service
-    if not rollback_on_error(cmd_enable_gpupdate_service):
-        return
-    if not is_unit_enabled('gpupdate.service'):
-        disable_gp()
-        return
+    run_checked(cmd_enable_gpupdate_service)
+    require_unit_enabled('gpupdate.service')
     # Enable gpupdate-setup.service for all users
-    if not rollback_on_error(cmd_enable_gpupdate_user_service):
-        return
+    run_checked(cmd_enable_gpupdate_user_service)
     # Enable gpupdate-scripts-run.service
-    if not rollback_on_error(cmd_enable_gpupdate_scripts_service):
-        return
-    if not is_unit_enabled('gpupdate-scripts-run.service'):
-        disable_gp()
-        return
+    run_checked(cmd_enable_gpupdate_scripts_service)
+    require_unit_enabled('gpupdate-scripts-run.service')
     # Enable gpupdate-scripts-run-user.service for all users
-    if not rollback_on_error(cmd_enable_gpupdate_user_scripts_service):
-        return
-    if not is_unit_enabled('gpupdate-scripts-run-user.service', unit_global=True):
-        disable_gp()
-        return
+    run_checked(cmd_enable_gpupdate_user_scripts_service)
+    require_unit_enabled('gpupdate-scripts-run-user.service', unit_global=True)
 
     # Enable gpupdate.timer
-    if not rollback_on_error(cmd_enable_gpupdate_timer):
-        return
-    if not is_unit_enabled('gpupdate.timer'):
-        disable_gp()
-        return
+    run_checked(cmd_enable_gpupdate_timer)
+    require_unit_enabled('gpupdate.timer')
 
     if backend_type == 'freeipa':
-        result = runcmd(cmd_ipa_client_samba)
-        if result[0] != 0:
-            if "already configured" in str(result[1]) or "already exists" in str(result[1]):
-                print("FreeIPA is already configured")
-            else:
-                print(str(result))
-                return
+        code, output = runcmd(cmd_ipa_client_samba)
+        if code:
+            if "already configured" not in output.lower() or "already exists" in output.lower():
+                raise RuntimeError('ipa-client-samba failed ({}): {}'.format(
+                    code, output.strip()))
+            print('FreeIPA client reports already configured; checking CIFS credentials')
         else:
-            print(str(result))
+            print(output)
+
+        verify_freeipa_cifs()
 
         ini_obj = inifile("/etc/samba/smb.conf")
         ini_obj.set_section("global")
@@ -349,15 +393,14 @@ def enable_gp(policy_name, backend_type, bootstrap=True):
         ini_obj.set_property("log level")
         ini_obj.set_value("0")
 
-        Ini_file(ini_obj)
+        result = Ini_file(ini_obj)
+        if not result or not result.modified:
+            raise RuntimeError('Cannot configure log level in /etc/samba/smb.conf')
 
 
     # Enable gpupdate-setup.timer for all users
-    if not rollback_on_error(cmd_enable_gpupdate_user_timer):
-        return
-    if not is_unit_enabled('gpupdate-user.timer', unit_global=True):
-        disable_gp()
-        return
+    run_checked(cmd_enable_gpupdate_user_timer)
+    require_unit_enabled('gpupdate-user.timer', unit_global=True)
 
 def act_list():
     '''
@@ -458,4 +501,8 @@ def main():
         action[arguments.action]()
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception as exc:
+        print('gpupdate-setup: {}'.format(exc), file=sys.stderr)
+        sys.exit(1)
