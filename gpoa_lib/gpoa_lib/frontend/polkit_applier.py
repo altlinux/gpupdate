@@ -16,6 +16,8 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+from copy import deepcopy
+
 from ..util.logging import log
 from ..storage.dconf_registry import Dconf_registry
 
@@ -43,6 +45,7 @@ class polkit_applier(applier_frontend):
     }
 
     def __init__(self, storage):
+        self.__polkit_map = deepcopy(self.__polkit_map)
         self.storage = storage
         deny_all_win = None
         if check_windows_mapping_enabled(self.storage):
@@ -137,6 +140,7 @@ class polkit_applier_user(DualContextApplier):
     }
 
     def __init__(self, storage, username):
+        self.__polkit_map = deepcopy(self.__polkit_map)
         self.storage = storage
         self.username = username
         deny_all_win = None
@@ -251,4 +255,3 @@ class polkit_applier_user(DualContextApplier):
         else:
             log('D76')
             return ApplierResult.skipped('polkit_user')
-
