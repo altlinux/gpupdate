@@ -1,7 +1,7 @@
 #
 # GPOA - GPO Applier for Linux
 #
-# Copyright (C) 2019-2020 BaseALT Ltd.
+# Copyright (C) 2019-2026 BaseALT Ltd.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -46,7 +46,7 @@ class polkit_applier(applier_frontend):
         self.storage = storage
         deny_all_win = None
         if check_windows_mapping_enabled(self.storage):
-            deny_all_win = storage.filter_hklm_entries(self.__deny_all_win).first()
+            deny_all_win = next(iter(storage.filter_hklm_entries(self.__deny_all_win)), None)
         # Deny_All hook: initialize defaults
         polkit_filter = '{}%'.format(self.__registry_branch)
         polkit_locks_filter = '{}%'.format(self.__registry_locks_branch)
@@ -141,7 +141,7 @@ class polkit_applier_user(DualContextApplier):
         self.username = username
         deny_all_win = None
         if check_windows_mapping_enabled(self.storage):
-            deny_all_win = storage.filter_hkcu_entries(self.__deny_all_win).first()
+            deny_all_win = next(iter(storage.filter_hkcu_entries(self.__deny_all_win)), None)
         polkit_filter = '{}%'.format(self.__registry_branch)
         self.polkit_keys = self.storage.filter_hkcu_entries(polkit_filter)
         # Machine policy takes precedence: actions already defined by
@@ -251,5 +251,4 @@ class polkit_applier_user(DualContextApplier):
         else:
             log('D76')
             return ApplierResult.skipped('polkit_user')
-
 

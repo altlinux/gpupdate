@@ -66,6 +66,17 @@ class ApplierRunnerMapTestCase(unittest.TestCase):
 
 class ApplierRunnerCreateTestCase(unittest.TestCase):
 
+    def test_polkit_accepts_adapter_lists_with_windows_mapping_enabled(self):
+        for deny_all in ({}, {'Deny_All': 0}):
+            with self.subTest(deny_all=deny_all):
+                data = {
+                    'Software/BaseALT/Policies/GPUpdate': {'PolkitApplier': 0},
+                    'Software/Policies/Microsoft/Windows/RemovableStorageDevices': deny_all,
+                }
+                result = ApplierRunner(data=data).run('polkit')
+                self.assertFalse(result)
+                self.assertEqual(result.data.status, 'skipped', result.error)
+
     def test_create_control_from_dict(self):
         data = {
             'Software/BaseALT/Policies/Control': {

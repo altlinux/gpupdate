@@ -100,8 +100,7 @@ def _make_storage(polkit_entries, deny_all=None):
     polkit_result.__iter__ = lambda s: iter(polkit_entries)
     storage.filter_hkcu_entries.return_value = polkit_result
     storage.filter_hklm_entries.return_value = polkit_result
-    deny_result = MagicMock()
-    deny_result.first.return_value = deny_all
+    deny_result = [deny_all] if deny_all is not None else []
     storage.filter_hkcu_entries.side_effect = (
         lambda flt: polkit_result
         if 'Polkit' in flt else deny_result)
@@ -155,6 +154,18 @@ class PolkitMachineDedupTestCase(unittest.TestCase):
 
 
 class PolkitUserMachinePrecedenceTestCase(unittest.TestCase):
+
+    def test_disabled_user_policy_accepts_adapter_lists(self):
+        from gpoa_lib import StorageAdapter
+        from gpoa_lib.frontend.polkit_applier import polkit_applier_user
+        for deny_all in ({}, {'Deny_All': 0}):
+            with self.subTest(deny_all=deny_all):
+                storage = StorageAdapter.from_dict({
+                    'Software/BaseALT/Policies/GPUpdate': {'PolkitApplierUser': 0},
+                    'Software/Policies/Microsoft/Windows/RemovableStorageDevices': deny_all,
+                })
+                result = polkit_applier_user(storage, 'testuser').admin_context_apply()
+                self.assertEqual(result.status, 'skipped')
 
     def _applier(self, entries, machine_dict, deny_all=None):
         from gpoa_lib.frontend.polkit_applier import polkit_applier_user
