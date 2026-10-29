@@ -34,8 +34,28 @@ except ImportError:
 
 from .logging import log
 from .sid import get_sid
-from .util import get_homedir, get_machine_name
+from .util import get_homedir, get_machine_name, get_user_info
 from .xdg import xdg_get_desktop
+
+
+def _sid_domain_for_user(domain, username):
+    """Use the local SID namespace only for a matching local/NSS identity."""
+    user_info = get_user_info(username)
+    try:
+        with open('/etc/passwd', encoding='utf-8', errors='surrogateescape') as entries:
+            for line in entries:
+                fields = line.rstrip('\n').split(':')
+                if len(fields) != 7 or fields[0] != username:
+                    continue
+                try:
+                    local_uid = int(fields[2])
+                except ValueError:
+                    continue
+                return None if local_uid == user_info.pw_uid else domain
+    except OSError as exc:
+        # An unreadable local database is not proof of local identity.
+        log('D311', {'exc': str(exc)})
+    return domain
 
 
 class WindowsVarExpander:
@@ -125,7 +145,8 @@ class WindowsVarExpander:
         # Ordinary path macros must not trigger a domain SID lookup for root.
         if username and include_user_sid:
             try:
-                raw['LDAPUSERSID'] = get_sid(domain, username, is_machine=False)
+                sid_domain = _sid_domain_for_user(domain, username)
+                raw['LDAPUSERSID'] = get_sid(sid_domain, username, is_machine=False)
             except Exception as exc:
                 log('D311', {'exc': str(exc)})
 

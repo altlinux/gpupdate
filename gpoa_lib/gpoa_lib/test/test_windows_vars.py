@@ -21,11 +21,11 @@ import io
 import subprocess
 from types import SimpleNamespace
 import unittest
-from unittest.mock import ANY, patch
+from unittest.mock import ANY, mock_open, patch
 
 from gpoa_lib.frontend.appliers.envvar import Envvar
 from gpoa_lib.util import sid
-from gpoa_lib.util.util import get_machine_name
+from gpoa_lib.util.util import get_machine_name, get_user_info
 from gpoa_lib.util.windows_vars import WindowsVarExpander, expand_windows_var
 
 
@@ -69,6 +69,16 @@ class WindowsUserSidDemandTests(unittest.TestCase):
     def setUp(self):
         WindowsVarExpander.clear_cache()
         self.addCleanup(WindowsVarExpander.clear_cache)
+        get_user_info.cache_clear()
+        self.addCleanup(get_user_info.cache_clear)
+        identity = patch('gpoa_lib.util.util.pwd.getpwnam',
+                         return_value=SimpleNamespace(pw_uid=1007))
+        identity.start()
+        self.addCleanup(identity.stop)
+        passwd = patch('gpoa_lib.util.windows_vars.open',
+                       mock_open(read_data='root:x:0:0:root:/root:/bin/bash\n'), create=True)
+        passwd.start()
+        self.addCleanup(passwd.stop)
         for target, value in (
                 ('get_kerberos_domain_info', {'pdc_dns_name': 'dc.example.test'}),
                 ('get_machine_name', 'CLIENT42$'),
@@ -152,4 +162,77 @@ class WindowsUserSidDemandTests(unittest.TestCase):
             Envvar([item], 'root').act()
         self.assertEqual(output, ['GPOA_FIXTURE DEFAULT="CLIENT42:/fixture/home/"\n'])
         self.lookup.assert_not_called()
+        log.assert_not_called()
+
+    @contextmanager
+    def local_identity(self, username, uid, passwd):
+        get_user_info.cache_clear()
+        self.lookup.side_effect = sid.get_sid
+        try:
+            with patch('gpoa_lib.util.util.pwd.getpwnam',
+                       return_value=SimpleNamespace(pw_name=username, pw_uid=uid)), \
+                    patch('gpoa_lib.util.windows_vars.open', mock_open(read_data=passwd), create=True), \
+                    patch.object(sid, 'wbinfo_getsid', return_value='S-1-5-21-1-2-3-1007') as lookup, \
+                    patch.object(sid, 'log') as log:
+                yield lookup, log
+        finally:
+            get_user_info.cache_clear()
+
+    def test_explicit_local_root_sid_uses_the_local_namespace(self):
+        with self.local_identity('root', 0, 'root:x:0:0:root:/root:/bin/bash\n') as (lookup, log):
+            self.assertEqual(expand_windows_var('%LDAPUSERSID%', 'root'),
+                             sid.get_local_sid_prefix() + '-0')
+        self.lookup.assert_called_once_with(None, 'root', is_machine=False)
+        lookup.assert_not_called()
+        log.assert_not_called()
+
+    def test_high_uid_local_user_is_not_mistaken_for_a_domain_user(self):
+        passwd = 'local-user:x:2000000:100:Local:/home/local-user:/bin/bash\n'
+        with self.local_identity('local-user', 2000000, passwd) as (lookup, log):
+            self.assertEqual(expand_windows_var('%LDAPUSERSID%', 'local-user'),
+                             sid.get_local_sid_prefix() + '-2000000')
+        lookup.assert_not_called()
+        log.assert_not_called()
+
+    def test_low_uid_domain_user_keeps_the_domain_lookup(self):
+        with self.local_identity('domain-user', 500, 'root:x:0:0:root:/root:/bin/bash\n') as (lookup, _):
+            self.assertEqual(expand_windows_var('%LDAPUSERSID%', 'domain-user'),
+                             'S-1-5-21-1-2-3-1007')
+        lookup.assert_called_once_with('example.test', 'domain-user')
+
+    def test_local_name_with_a_different_resolved_uid_keeps_the_domain_lookup(self):
+        with self.local_identity('root', 1007, 'root:x:0:0:root:/root:/bin/bash\n') as (lookup, _):
+            self.assertEqual(expand_windows_var('%LDAPUSERSID%', 'root'),
+                             'S-1-5-21-1-2-3-1007')
+        lookup.assert_called_once_with('example.test', 'root')
+
+    def test_unreadable_local_database_does_not_synthesize_a_local_sid(self):
+        with self.local_identity('domain-user', 1007, '') as (lookup, _), \
+                patch('gpoa_lib.util.windows_vars.open', side_effect=PermissionError('fixture denied'), create=True):
+            self.assertEqual(expand_windows_var('%LDAPUSERSID%', 'domain-user'),
+                             'S-1-5-21-1-2-3-1007')
+        lookup.assert_called_once_with('example.test', 'domain-user')
+
+    def test_machine_environment_explicit_local_sid_does_not_query_ad(self):
+        output = []
+
+        @contextmanager
+        def memory_file(path, mode):
+            self.assertEqual((path, mode), ('/etc/gpupdate/environment', 'w'))
+            stream = io.StringIO()
+            try:
+                yield stream
+            finally:
+                output.append(stream.getvalue())
+                stream.close()
+
+        items = [SimpleNamespace(action='U', name='GPOA_COMPUTER', value='%COMPUTERNAME%'),
+                 SimpleNamespace(action='U', name='GPOA_SID', value='%LDAPUSERSID%')]
+        with self.local_identity('root', 0, 'root:x:0:0:root:/root:/bin/bash\n') as (lookup, log), \
+                patch('gpoa_lib.frontend.appliers.envvar.isfile', return_value=False), \
+                patch('gpoa_lib.frontend.appliers.envvar.open_regular_file', side_effect=memory_file):
+            Envvar(items, 'root').act()
+        self.assertEqual(output, ['GPOA_COMPUTER DEFAULT="CLIENT42"\n'
+                                  'GPOA_SID DEFAULT="S-1-5-21-0-0-0-0"\n'])
+        lookup.assert_not_called()
         log.assert_not_called()
