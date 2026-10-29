@@ -1,7 +1,7 @@
 #
 # GPOA - GPO Applier for Linux
 #
-# Copyright (C) 2019-2025 BaseALT Ltd.
+# Copyright (C) 2019-2026 BaseALT Ltd.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -45,7 +45,7 @@ msgid "Working with systemd"
 msgstr "Работа с systemd"
 
 msgid "Unable to work with systemd unit"
-msgstr "Невозможно создать оъект для unit systemd"
+msgstr "Невозможно создать объект для unit systemd"
 
 msgid "Starting systemd unit"
 msgstr "Запуск unit systemd"
@@ -57,7 +57,7 @@ msgid "Chromium policy"
 msgstr "Политика Chromium"
 
 msgid "Set user property to"
-msgstr "Установка свойств  для пользователя"
+msgstr "Установка свойств для пользователя"
 
 msgid "Running Firefox applier for machine"
 msgstr "Запуск применения настроек Firefox для машины"
