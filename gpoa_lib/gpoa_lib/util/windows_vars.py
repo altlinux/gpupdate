@@ -55,7 +55,9 @@ class WindowsVarExpander:
         if '%' not in text:
             return text
 
-        variables = cls._build_map(username)
+        include_user_sid = any(match.group(1).upper() == 'LDAPUSERSID'
+                               for match in cls._PATTERN.finditer(text))
+        variables = cls._build_map(username, include_user_sid=include_user_sid)
         unknown = []
 
         def _replace(match: re.Match) -> str:
@@ -70,7 +72,8 @@ class WindowsVarExpander:
 
     @classmethod
     @lru_cache(maxsize=32)
-    def _build_map(cls, username: Optional[str] = None) -> dict[str, str]:
+    def _build_map(cls, username: Optional[str] = None, *,
+                   include_user_sid: bool = False) -> dict[str, str]:
         if username:
             homedir      = get_homedir(username)
             start_menu   = os.path.join(homedir, '.local', 'share', 'applications')
@@ -118,6 +121,9 @@ class WindowsVarExpander:
         if username:
             raw['LOGONUSER'] = username
             raw['USERNAME']  = username
+
+        # Ordinary path macros must not trigger a domain SID lookup for root.
+        if username and include_user_sid:
             try:
                 raw['LDAPUSERSID'] = get_sid(domain, username, is_machine=False)
             except Exception as exc:

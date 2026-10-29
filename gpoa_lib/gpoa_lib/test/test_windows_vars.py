@@ -16,9 +16,15 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <http://www.gnu.org/licenses/>.
 
+from contextlib import contextmanager
+import io
+import subprocess
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
+from gpoa_lib.frontend.appliers.envvar import Envvar
+from gpoa_lib.util import sid
 from gpoa_lib.util.util import get_machine_name
 from gpoa_lib.util.windows_vars import WindowsVarExpander, expand_windows_var
 
@@ -57,3 +63,93 @@ class WindowsComputerNameTests(unittest.TestCase):
                 self.samba_options.get_machine_name.return_value = account_name
                 self.assertEqual(expand_windows_var('%COMPUTERNAME%'), expected)
                 self.assertEqual(get_machine_name(), account_name)
+
+
+class WindowsUserSidDemandTests(unittest.TestCase):
+    def setUp(self):
+        WindowsVarExpander.clear_cache()
+        self.addCleanup(WindowsVarExpander.clear_cache)
+        for target, value in (
+                ('get_kerberos_domain_info', {'pdc_dns_name': 'dc.example.test'}),
+                ('get_machine_name', 'CLIENT42$'),
+                ('xdg_get_desktop', '/fixture/Desktop'),
+                ('get_homedir', '/fixture/home'),
+                ('get_sid', 'S-1-5-21-1-2-3-1007')):
+            replacement = patch('gpoa_lib.util.windows_vars.' + target, return_value=value)
+            mocked = replacement.start()
+            self.addCleanup(replacement.stop)
+            if target == 'get_sid':
+                self.lookup = mocked
+
+    def test_ordinary_macros_do_not_resolve_a_user_sid(self):
+        for username in ('root', 'fixture-user'):
+            for text in ('%HOME%', '%COMPUTERNAME%', '%USERNAME%', '%DOMAINNAME%',
+                         '%TEMP%', '%UNKNOWN%', '%LDAPUSERSID_SUFFIX%',
+                         '%LDAPUSERSID', 'literal text'):
+                with self.subTest(username=username, text=text):
+                    WindowsVarExpander._build_map.cache_clear()
+                    self.lookup.reset_mock()
+                    expand_windows_var(text, username)
+                    self.lookup.assert_not_called()
+
+    def test_sid_is_resolved_only_when_explicitly_requested_after_an_ordinary_macro(self):
+        self.assertEqual(expand_windows_var('%HOME%', 'fixture-user'), '/fixture/home/')
+        self.lookup.assert_not_called()
+        text = '%USERNAME%|%lDaPuSeRsId%|%LDAPUSERSID%'
+        self.assertEqual(expand_windows_var(text, 'fixture-user'),
+                         'fixture-user|S-1-5-21-1-2-3-1007|S-1-5-21-1-2-3-1007')
+        self.lookup.assert_called_once_with('example.test', 'fixture-user', is_machine=False)
+        self.assertEqual(expand_windows_var('%COMPUTERNAME%', 'fixture-user'), 'CLIENT42')
+        self.assertEqual(self.lookup.call_count, 1)
+
+    def test_sid_cache_is_per_user_and_cleared_with_the_macro_cache(self):
+        for username in ('first-user', 'second-user'):
+            expand_windows_var('%LDAPUSERSID%', username)
+            expand_windows_var('%ldapusersid%', username)
+        self.assertEqual(self.lookup.call_count, 2)
+        WindowsVarExpander.clear_cache()
+        expand_windows_var('%LDAPUSERSID%', 'first-user')
+        self.assertEqual(self.lookup.call_count, 3)
+
+    def test_machine_macros_without_a_user_do_not_resolve_a_user_sid(self):
+        self.assertEqual(expand_windows_var('%LDAPUSERSID%|%COMPUTERNAME%'),
+                         '%LDAPUSERSID%|CLIENT42')
+        self.lookup.assert_not_called()
+
+    def test_requested_sid_lookup_failure_still_reports_the_error(self):
+        self.lookup.side_effect = sid.get_sid
+        error = subprocess.CalledProcessError(1, ['wbinfo', '-n', 'fixture-user'])
+        with patch.object(sid, 'wbinfo_getsid', side_effect=error), \
+                patch.object(sid, 'log') as log:
+            self.assertEqual(expand_windows_var('%LDAPUSERSID%', 'fixture-user'),
+                             'local-fixture-user')
+        self.lookup.assert_called_once_with('example.test', 'fixture-user', is_machine=False)
+        log.assert_any_call('E16', ANY)
+
+    def test_machine_environment_macros_do_not_emit_local_root_sid_errors(self):
+        output = []
+
+        @contextmanager
+        def memory_file(path, mode):
+            self.assertEqual(path, '/etc/gpupdate/environment')
+            self.assertEqual(mode, 'w')
+            stream = io.StringIO()
+            try:
+                yield stream
+            finally:
+                output.append(stream.getvalue())
+                stream.close()
+
+        # Exercise the real Machine Envvar -> macro -> SID call chain, keeping
+        # the managed environment file entirely in memory.
+        self.lookup.side_effect = sid.get_sid
+        item = SimpleNamespace(action='U', name='GPOA_FIXTURE',
+                               value='%COMPUTERNAME%:%HOME%')
+        with patch('gpoa_lib.frontend.appliers.envvar.isfile', return_value=False), \
+                patch('gpoa_lib.frontend.appliers.envvar.open_regular_file', side_effect=memory_file), \
+                patch.object(sid, 'wbinfo_getsid', side_effect=RuntimeError('Could not lookup name root')), \
+                patch.object(sid, 'log') as log:
+            Envvar([item], 'root').act()
+        self.assertEqual(output, ['GPOA_FIXTURE DEFAULT="CLIENT42:/fixture/home/"\n'])
+        self.lookup.assert_not_called()
+        log.assert_not_called()
