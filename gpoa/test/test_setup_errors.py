@@ -1,3 +1,21 @@
+#
+# GPOA - GPO Applier for Linux
+#
+# Copyright (C) 2026 BaseALT Ltd.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <http://www.gnu.org/licenses/>.
+
 import contextlib
 import io
 import os
@@ -8,7 +26,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from gpoa.test.test_setup_update import load_setup
+from gpoa_lib.util.config import GPConfig
+from .test_setup_update import load_setup
 
 
 class SetupErrorsTests(unittest.TestCase):
@@ -148,6 +167,118 @@ class SetupErrorsTests(unittest.TestCase):
             self.assertEqual((3, 'diagnostic'), self.original_runcmd(['command']))
             self.assertEqual(subprocess.STDOUT, run.call_args.kwargs['stderr'])
 
+    def make_config(self, directory):
+        path = Path(directory, 'gpupdate.ini')
+        config = GPConfig(config_path=str(path))
+        config.full_config.read_dict({
+            'gpoa': {'backend': 'freeipa', 'local-policy': 'custom'},
+            'samba': {'dc': 'dc.example.test'},
+        })
+        config.write_config()
+        return config, path
+
+    def test_update_kdc_failure_preserves_config_and_does_not_start_setup(self):
+        for policy, backend in ((None, None), ('replacement', 'freeipa')):
+            with self.subTest(policy=policy, backend=backend), \
+                    tempfile.TemporaryDirectory() as directory:
+                config, path = self.make_config(directory)
+                original = path.read_bytes()
+                self.command.reset_mock()
+                self.command.side_effect = lambda cmd: (
+                    (1, 'already configured\ninstaller warning')
+                    if cmd[0] == '/usr/sbin/ipa-client-samba' else self.run_command(cmd))
+                self.verify.side_effect = RuntimeError('KDC temporarily unavailable')
+                with patch.object(self.module, 'GPConfig', return_value=config), \
+                        patch.object(self.module, 'validate_policy_name', return_value=True), \
+                        patch.object(self.module, 'disable_gp') as disable:
+                    with self.assertRaisesRegex(RuntimeError, 'KDC temporarily unavailable'):
+                        self.module.act_update(policy, backend)
+                disable.assert_not_called()
+                self.assertEqual(path.read_bytes(), original)
+                self.assertEqual(config.get_backend(), 'freeipa')
+                self.assertEqual(config.get_local_policy_template(), 'custom')
+                self.assertEqual([call.args[0] for call in self.command.call_args_list],
+                                 [['/usr/sbin/ipa-client-samba', '--unattended']])
+
+    def test_update_command_failure_preserves_existing_configuration(self):
+        failures = [
+            ['/usr/sbin/control', 'system-policy', 'gpupdate'],
+            ['/bin/systemctl', 'enable', 'gpupdate.service'],
+            ['/bin/systemctl', '--global', 'enable', 'gpupdate-user.timer'],
+        ]
+        for failed in failures:
+            with self.subTest(command=failed), tempfile.TemporaryDirectory() as directory:
+                config, path = self.make_config(directory)
+                original = path.read_bytes()
+                self.command.side_effect = lambda cmd: (
+                    (7, 'update command failed') if cmd == failed else self.run_command(cmd))
+                with patch.object(self.module, 'GPConfig', return_value=config), \
+                        patch.object(self.module, 'validate_policy_name', return_value=True), \
+                        patch.object(self.module, 'disable_gp') as disable:
+                    with self.assertRaisesRegex(RuntimeError, 'update command failed'):
+                        self.module.act_update('replacement', 'samba')
+                disable.assert_not_called()
+                self.assertEqual(path.read_bytes(), original)
+                self.assertEqual(config.get_backend(), 'freeipa')
+
+    def test_update_failed_config_publication_restores_original_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config, path = self.make_config(directory)
+            original = path.read_bytes()
+            set_backend = config.set_backend
+
+            def fail_after_write(backend):
+                set_backend(backend)
+                raise OSError('configuration publication failed')
+
+            with patch.object(self.module, 'GPConfig', return_value=config), \
+                    patch.object(self.module, 'validate_policy_name', return_value=True), \
+                    patch.object(config, 'set_backend', side_effect=fail_after_write), \
+                    patch.object(self.module, 'disable_gp') as disable:
+                with self.assertRaisesRegex(OSError, 'configuration publication failed'):
+                    self.module.act_update('replacement', 'samba')
+            disable.assert_not_called()
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(config.get_backend(), 'freeipa')
+            self.assertEqual(config.get_local_policy_template(), 'custom')
+
+    def test_update_restoration_failure_preserves_publication_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config, _ = self.make_config(directory)
+            set_backend, write_config = config.set_backend, config.write_config
+            writes = []
+
+            def fail_after_write(backend):
+                set_backend(backend)
+                raise OSError('configuration publication failed')
+
+            def fail_restoration():
+                writes.append(True)
+                if len(writes) == 3:
+                    raise OSError('restoration denied')
+                write_config()
+
+            with patch.object(self.module, 'GPConfig', return_value=config), \
+                    patch.object(self.module, 'validate_policy_name', return_value=True), \
+                    patch.object(config, 'set_backend', side_effect=fail_after_write), \
+                    patch.object(config, 'write_config', side_effect=fail_restoration), \
+                    patch.object(self.module, 'disable_gp') as disable:
+                with self.assertRaisesRegex(RuntimeError,
+                        'configuration publication failed.*restoration denied'):
+                    self.module.act_update('replacement', 'samba')
+            disable.assert_not_called()
+
+    def test_already_configured_diagnostics_survive_cifs_failure(self):
+        self.command.side_effect = lambda cmd: (
+            (1, 'already configured\nimportant installer warning')
+            if cmd[0] == '/usr/sbin/ipa-client-samba' else self.run_command(cmd))
+        self.verify.side_effect = RuntimeError('CIFS check failed')
+        with contextlib.redirect_stdout(io.StringIO()) as output, \
+                patch.object(self.module, 'disable_gp'):
+            with self.assertRaisesRegex(RuntimeError, 'CIFS check failed'):
+                self.module.enable_gp(None, 'freeipa')
+        self.assertIn('important installer warning', output.getvalue())
+
 
 class SetupCliExitTests(unittest.TestCase):
     def test_process_exit_status(self):
@@ -170,19 +301,20 @@ def command(args, **kwargs):
         if args == ['/usr/sbin/control', 'system-auth'] else '')
     return subprocess.CompletedProcess(args, 9 if fail else 0, output)
 sys.argv = ['gpupdate-setup', action] + (
-    ['--backend', 'freeipa'] if action == 'enable' else [])
-with patch('util.config.GPConfig'), \\
+    ['--backend', 'freeipa'] if action in ('enable', 'update') else [])
+with patch('util.config.GPConfig') as config, \\
      patch('util.paths.get_custom_policy_dir', return_value='/unused'), \\
      patch('util.util.get_default_policy_name', return_value='workstation'), \\
      patch('frontend.appliers.ini_file.Ini_file'), \\
-     patch('util.ipa.ipaopts'), \\
+     patch('gpoa_lib.util.ipa.ipaopts'), \\
      patch('os.path.isdir', return_value=True), \\
      patch('os.path.isfile', return_value=True), \\
      patch('subprocess.run', side_effect=command):
+    config.return_value.get_backend.return_value = 'freeipa'
     runpy.run_path('gpoa/gpupdate-setup', run_name='__main__')
 '''
         root = Path(__file__).resolve().parents[2]
-        for action in ('enable', 'disable'):
+        for action in ('enable', 'disable', 'update'):
             for failure in ('yes', 'no'):
                 with self.subTest(action=action, failure=failure):
                     result = subprocess.run([sys.executable, '-B', '-c', script, action, failure],

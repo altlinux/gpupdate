@@ -25,6 +25,7 @@ import pwd
 import re
 import subprocess
 import tempfile
+from copy import deepcopy
 
 _gpoa_dir = os.path.dirname(os.path.abspath(__file__))
 _gpoa_lib_dir = os.path.join(os.path.dirname(_gpoa_dir), 'gpoa_lib')
@@ -43,7 +44,7 @@ from util.config import GPConfig
 from util.paths import get_custom_policy_dir
 from frontend.appliers.ini_file import Ini_file
 from gpt.inifiles import inifile
-from util.ipa import ipaopts
+from gpoa_lib.util.ipa import ipaopts
 
 
 class Runner:
@@ -312,18 +313,27 @@ def enable_gp(policy_name, backend_type, bootstrap=True):
     :param bootstrap: Run gpoa --nodomain to bootstrap local policy.
                       Should be True for 'enable', False for 'update'.
     '''
+    config = GPConfig()
+    previous_config = deepcopy(config.full_config) if not bootstrap else None
     try:
-        _enable_gp(policy_name, backend_type, bootstrap)
+        _enable_gp(policy_name, backend_type, bootstrap, config)
     except Exception as exc:
         try:
-            disable_gp()
+            if bootstrap:
+                disable_gp()
+            elif config.full_config != previous_config:
+                # An upgrade must not disable existing policies or reset their
+                # source after a transient failure. Undo only config publication.
+                config.full_config = previous_config
+                config.write_config()
         except Exception as rollback_exc:
-            raise RuntimeError('{}; disabling policies also failed: {}'.format(
-                exc, rollback_exc)) from exc
+            cleanup = 'disabling policies' if bootstrap else 'restoring setup configuration'
+            raise RuntimeError('{}; {} also failed: {}'.format(
+                exc, cleanup, rollback_exc)) from exc
         raise
 
 
-def _enable_gp(policy_name, backend_type, bootstrap):
+def _enable_gp(policy_name, backend_type, bootstrap, config):
     cmd_set_gpupdate_policy = ['/usr/sbin/control', 'system-policy', 'gpupdate']
     cmd_gpoa_nodomain = ['/usr/sbin/gpoa', '--nodomain', '--loglevel', '5']
     cmd_enable_gpupdate_service = ['/bin/systemctl', 'enable', 'gpupdate.service']
@@ -335,7 +345,21 @@ def _enable_gp(policy_name, backend_type, bootstrap):
     cmd_ipa_client_samba = ['/usr/sbin/ipa-client-samba', '--unattended']
 
 
-    config = GPConfig()
+    backend_requested = backend_type is not None
+    if not backend_requested:
+        backend_type = config.get_backend()
+
+    # Validate FreeIPA before changing local policy selection or unit state.
+    if backend_type == 'freeipa':
+        code, output = runcmd(cmd_ipa_client_samba)
+        if output:
+            print(output, end='' if output.endswith('\n') else '\n', flush=True)
+        if code:
+            if "already configured" not in output.lower() or "already exists" in output.lower():
+                raise RuntimeError('ipa-client-samba failed ({}): {}'.format(
+                    code, output.strip()))
+            print('FreeIPA client reports already configured; checking CIFS credentials')
+        verify_freeipa_cifs()
 
     custom_policy_dir = get_custom_policy_dir()
     if not os.path.isdir(custom_policy_dir):
@@ -347,12 +371,10 @@ def _enable_gp(policy_name, backend_type, bootstrap):
             target_policy_name = policy_name
     print (target_policy_name)
 
-    if bootstrap or policy_name is not None:
+    if bootstrap:
         config.set_local_policy_template(target_policy_name)
-    if backend_type is not None:
-        config.set_backend(backend_type)
-    else:
-        backend_type = config.get_backend()
+        if backend_requested:
+            config.set_backend(backend_type)
 
     # Enable oddjobd_gpupdate in PAM config
     run_checked(cmd_set_gpupdate_policy)
@@ -376,17 +398,6 @@ def _enable_gp(policy_name, backend_type, bootstrap):
     require_unit_enabled('gpupdate.timer')
 
     if backend_type == 'freeipa':
-        code, output = runcmd(cmd_ipa_client_samba)
-        if code:
-            if "already configured" not in output.lower() or "already exists" in output.lower():
-                raise RuntimeError('ipa-client-samba failed ({}): {}'.format(
-                    code, output.strip()))
-            print('FreeIPA client reports already configured; checking CIFS credentials')
-        else:
-            print(output)
-
-        verify_freeipa_cifs()
-
         ini_obj = inifile("/etc/samba/smb.conf")
         ini_obj.set_section("global")
         ini_obj.set_action("UPDATE")
@@ -401,6 +412,14 @@ def _enable_gp(policy_name, backend_type, bootstrap):
     # Enable gpupdate-setup.timer for all users
     run_checked(cmd_enable_gpupdate_user_timer)
     require_unit_enabled('gpupdate-user.timer', unit_global=True)
+
+    # Update has no bootstrap that needs the new selection. Publish overrides
+    # only after setup checks succeed, retaining the old sources on failure.
+    if not bootstrap:
+        if policy_name is not None:
+            config.set_local_policy_template(target_policy_name)
+        if backend_requested:
+            config.set_backend(backend_type)
 
 def act_list():
     '''

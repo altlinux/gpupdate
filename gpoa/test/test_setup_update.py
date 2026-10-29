@@ -21,7 +21,7 @@ class SetupUpdateTests(unittest.TestCase):
         self.assertIsNone(args.backend)
         self.assertIsNone(args.local_policy)
 
-    def test_update_preserves_sources_but_accepts_explicit_overrides(self):
+    def test_update_failure_does_not_publish_requested_sources(self):
         module = load_setup()
         for backend in ('samba', 'freeipa', 'local'):
             config = Mock()
@@ -30,6 +30,8 @@ class SetupUpdateTests(unittest.TestCase):
                     patch.object(module, 'get_default_policy_name', return_value='default'), \
                     patch.object(module.os.path, 'isdir', return_value=True), \
                     patch.object(module, 'validate_policy_name', return_value=True), \
+                    patch.object(module, 'runcmd', return_value=(0, '')), \
+                    patch.object(module, 'verify_freeipa_cifs'), \
                     patch.object(module, 'run_checked', side_effect=RuntimeError('stop')), \
                     patch.object(module, 'disable_gp'):
                 with self.assertRaisesRegex(RuntimeError, 'stop'):
@@ -38,5 +40,18 @@ class SetupUpdateTests(unittest.TestCase):
                 config.set_local_policy_template.assert_not_called()
                 with self.assertRaisesRegex(RuntimeError, 'stop'):
                     module.act_update('custom', 'local')
-                config.set_backend.assert_called_once_with('local')
-                config.set_local_policy_template.assert_called_once_with('custom')
+                config.set_backend.assert_not_called()
+                config.set_local_policy_template.assert_not_called()
+
+    def test_successful_update_accepts_explicit_overrides(self):
+        module = load_setup()
+        config = Mock()
+        with patch.object(module, 'GPConfig', return_value=config), \
+                patch.object(module, 'get_default_policy_name', return_value='default'), \
+                patch.object(module.os.path, 'isdir', return_value=True), \
+                patch.object(module, 'validate_policy_name', return_value=True), \
+                patch.object(module, 'run_checked'), \
+                patch.object(module, 'require_unit_enabled'):
+            module.act_update('custom', 'local')
+        config.set_backend.assert_called_once_with('local')
+        config.set_local_policy_template.assert_called_once_with('custom')
