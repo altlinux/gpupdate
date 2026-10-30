@@ -44,6 +44,7 @@ from gpoa_lib import (
     StorageAdapter,
     StorageWriter,
     ApplierRunner,
+    ExecutionContext,
     ApplierPluginRunner,
     PluginRegistration,
     FrontendPlugin,
@@ -576,7 +577,7 @@ file_cache), and error logging.
 
 ### Constructor
 
-```python
+```text
 ApplierRunner(db_name=None, uid=None, data=None, force=False, *, activation='policy')
 ```
 
@@ -635,11 +636,13 @@ There is no global `chronyc offline`. The address is a runtime setting, not a
 persistent edit to `chrony.conf`; a role restart reloads configured sources and
 can discard other runtime-only sources. Reapplying restores the selected source.
 
-Explicit `run()` succeeds only for structured `applied` without error or any
-non-success items; negative structured results remain in `Result.data`.
+In both policy and explicit modes, `run()` succeeds only for structured
+`applied` without error or any non-success items; negative structured results
+remain in `Result.data`.
 Constructor/command failures are visible failures, not empty-policy success.
-Policy-mode result behavior stays backward compatible. Legacy `run_auto()`
-returns a name rather than an outcome and is deliberately rejected in explicit
+This changes the former policy-mode invocation-success contract; see the
+compatibility note under `run()`. Policy activation gates are unchanged. Legacy
+`run_auto()` returns a name rather than an outcome and is deliberately rejected in explicit
 mode; use `check()`/`run()` instead. There is no automatic retry, rollback,
 resource ownership arbitration, or guarantee of atomic multi-command execution.
 The caller must obtain authorization separately (for example via Alterator).
@@ -850,9 +853,9 @@ may opt in through `**kwargs`. Normal GPO plugin-manager calls still default to 
 |--------|--------|
 | `list_plugins()` | Registered names; does not check package availability or import code. |
 | `resolve(key_or_prefix)` | Registered name or `None`; raises `ValueError` for ambiguous routes. |
-| `check(name, registry_path=None, keys=None)` | `Result` with routing, context and factory-signature validation. Does not read policy data, construct a plugin, or call its handler. Importing trusted code is still executable activity. |
-| `create(name, registry_path=None, keys=None)` | `Result` containing one `plugin`/`FrontendPlugin`; constructors are executed, so this is not a dry-run. |
-| `run(name, registry_path=None, keys=None)` | `Result` containing the structured execution outcome. |
+| `check(plugin_name, registry_path=None, keys=None)` | `Result` with routing, context and factory-signature validation. Does not read policy data, construct a plugin, or call its handler. Importing trusted code is still executable activity. |
+| `create(plugin_name, registry_path=None, keys=None)` | `Result` containing one `plugin`/`FrontendPlugin`; constructors are executed, so this is not a dry-run. |
+| `run(plugin_name, registry_path=None, keys=None)` | `Result` containing the structured execution outcome. |
 | `status(plugin_name, registry_path=None, keys=None, *, timeout=5.0)` | Direct `PluginStatusResult` with fresh compliance observations; no application preflight. |
 
 Registry paths accept a leading slash, backslashes and case-insensitive
@@ -977,7 +980,7 @@ Abstract base class for all plugins (built-in and external).  Provides
 
 ### Constructor
 
-```python
+```text
 plugin(dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None,
        *, execution_context=None)
 ```
@@ -1079,7 +1082,7 @@ automatically.
 
 ### Constructor
 
-```python
+```text
 FrontendPlugin(dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None,
                *, execution_context=None)
 ```
@@ -1088,18 +1091,22 @@ FrontendPlugin(dict_dconf_db=None, username=None, fs_file_cache=None, registry_p
 
 #### `run(**kwargs)`
 
-The main plugin logic.  **Must** be overridden.
+The main plugin logic. **Must** be overridden. Return `ApplierResult` to make
+the outcome observable to the standalone runner and plugin manager. The
+standalone runner does not accept `bool` or `None` as successful application.
 
 ### Example
 
 ```python
-from gpoa_lib.plugin import FrontendPlugin
+from gpoa_lib import ApplierResult, FrontendPlugin
 
 class MyPlugin(FrontendPlugin):
     def run(self, **kwargs):
         data = self.get_dict_registry('Software/MyOrg/Policies')
         for key, value in data.items():
             self.log('D1', {'key': key, 'value': value})
+        # A skeleton that only logs input has not applied a policy.
+        return ApplierResult.not_implemented(self.plugin_name)
 
 def create_machine_applier(dict_dconf_db, username, file_cache):
     return MyPlugin(dict_dconf_db, username, file_cache)
@@ -1115,7 +1122,7 @@ def create_user_applier(dict_dconf_db, username, file_cache):
 `gpoa_lib.frontend.applier_frontend.applier_frontend`
 
 Abstract base class for policy appliers.  Every applier inherits from this
-ABC and must implement :meth:`apply`.
+ABC and must implement `apply()`.
 
 ```python
 class applier_frontend(ABC):
@@ -1133,15 +1140,18 @@ class applier_frontend(ABC):
 
 ### Helper functions (module-level)
 
-```python
+```text
 check_experimental_enabled(storage)    -> bool
 check_windows_mapping_enabled(storage) -> bool
 check_module_enabled(storage, module_name)     -> Optional[bool]
-check_enabled(storage, module_name, is_experimental) -> bool
+check_enabled(storage, module_name, is_experimental, *, execution_context=None) -> bool
 ```
 
 These helpers check registry flags in `Software/BaseALT/Policies/GPUpdate`
-to determine whether an applier module should run.
+to determine whether an applier module should run. `check_enabled()` bypasses
+the module/experimental gates for an explicit execution context; the other
+helpers keep reading policy flags. This does not authorize an operation or
+validate its input.
 
 ---
 

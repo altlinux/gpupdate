@@ -143,7 +143,7 @@ explicit observation contract and checker, not an implicit claim of support.
 # the Free Software Foundation, either version 3 of the License, or
 # (at your option) any later version.
 
-from gpoa_lib.plugin.plugin_base import FrontendPlugin
+from gpoa_lib import ApplierResult, FrontendPlugin
 
 
 class ExampleApplier(FrontendPlugin):
@@ -171,7 +171,7 @@ class ExampleApplier(FrontendPlugin):
             message_dict={
                 'i': {  # Informational messages
                     1: "Example Applier initialized",
-                    2: "Configuration applied successfully"
+                    2: "Configuration loaded"
                 },
                 'w': {  # Warnings
                     10: "No configuration found in registry"
@@ -188,7 +188,7 @@ class ExampleApplier(FrontendPlugin):
         Main plugin execution method.
 
         Returns:
-            bool: True if successful, False on error
+            ApplierResult: skipped, not_implemented, or failed in this skeleton
         """
         try:
             self.log("I1")  # Plugin initialized
@@ -199,16 +199,16 @@ class ExampleApplier(FrontendPlugin):
 
             if not self.config:
                 self.log("W10")  # No configuration found in registry
-                return True
+                return ApplierResult.skipped(self.plugin_name, 'No configuration found')
 
-            # Log registry data
-            self.log("I2")  # Configuration applied successfully
+            self.log("I2")  # Configuration loaded, not yet applied
 
-            return True
+            # Implement and verify the operation before returning applied.
+            return ApplierResult.not_implemented(self.plugin_name)
 
         except Exception as e:
             self.log("E20", {"error": str(e)})
-            return False
+            return ApplierResult.failed(self.plugin_name, str(e))
 
 
 def create_machine_applier(dict_dconf_db, username=None, fs_file_cache=None, registry_path=None):
@@ -243,6 +243,10 @@ def create_user_applier(dict_dconf_db, username=None, fs_file_cache=None, regist
     return ExampleApplier(dict_dconf_db, username, fs_file_cache, registry_path)
 ```
 
+This is a logging/registry-access skeleton, not an implemented policy writer.
+It intentionally returns `not_implemented` when input is present. Replace that
+branch with validated application and a truthful structured result.
+
 ## Key Plugin Elements
 
 ### 1. Log Registration
@@ -254,7 +258,7 @@ self._init_plugin_log(
     message_dict={
         'i': {  # Informational messages
             1: "Example Applier initialized",
-            2: "Configuration applied successfully"
+            2: "Configuration loaded"
         },
         'w': {  # Warnings
             10: "No configuration found in registry"
@@ -349,7 +353,7 @@ self._init_plugin_log(
     message_dict={
         'i': {
             1: "Plugin initialized",
-            2: "Configuration applied successfully"
+            2: "Configuration loaded"
         },
         'e': {
             10: "Configuration error"
@@ -379,7 +383,7 @@ xgettext -d my_plugin -o my_plugin.po my_plugin_applier.py
 msgid "Plugin initialized"
 msgstr ""
 
-msgid "Configuration applied successfully"
+msgid "Configuration loaded"
 msgstr ""
 ```
 
@@ -423,10 +427,12 @@ cp my_plugin.mo /usr/lib/gpoa/plugins/locale/ru/LC_MESSAGES/my_plugin.mo
 
 ### Core Methods
 
-- **`__init__(dict_dconf_db, username=None, fs_file_cache=None, registry_path=None)`** - initialization
+- **`__init__(dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None, *, execution_context=None)`** - base initialization; subclasses may require input data
 - **`run()`** - main execution method (abstract)
 - **`apply()`** - execute with current privileges (final)
 - **`apply_user(username)`** - execute with user privileges (final)
+- **`status()`** - validate and return the optional compliance report (final-style wrapper)
+- **`_status()`** - optional read-only hook; returns `not_implemented` by default
 - **`get_dict_registry(prefix='')`** - get registry data
 - **`_init_plugin_log(message_dict=None, locale_dir=None, domain=None)`** - initialize logger
 - **`log(message_code, data=None)`** - logging with message codes
@@ -456,13 +462,13 @@ Message codes:
 
 - **`dict_dconf_db`** - dictionary with registry data
 - **`username`** - username (for user context)
-- **`fs_file_cache`** - file system cache for file operations
+- **`file_cache`** - file system cache for file operations (constructor argument: `fs_file_cache`)
 
 ## Execution Contexts
 
 ### Machine Context
 
-- Executed with root privileges
+- Normal GPO execution uses root; standalone execution retains the caller's privileges
 - Applies system-wide settings
 - Uses factory function `create_machine_applier()`
 
@@ -474,26 +480,32 @@ Message codes:
 
 ## Returning Execution Status
 
-Plugins can optionally return an `ApplierResult` from `run()` for per-item
-status tracking:
+Return an `ApplierResult` from `run()` for per-item status tracking and for
+standalone execution. The following fragment shows result construction; replace
+the application comment with the actual validated operation:
 
 ```python
-from gpoa_lib import ApplierResult, ItemStatus
+from gpoa_lib import ApplierResult, FrontendPlugin, ItemStatus
 
 class MyPlugin(FrontendPlugin):
     def run(self, **kwargs):
         items = []
         try:
-            # apply logic...
+            # Perform and verify the plugin-specific operation here.
             items.append(ItemStatus(key='ssh', action='set', result='success'))
         except Exception as exc:
             items.append(ItemStatus(key='ssh', action='set', result='failed', detail=str(exc)))
-        return ApplierResult.applied('my_plugin', items)
+        status = 'failed' if any(item.result == 'failed' for item in items) else 'applied'
+        return ApplierResult('my_plugin', status, items)
 ```
 
-Returning `bool` or `None` is still fully supported for backward
-compatibility. The `plugin_manager` collects `ApplierResult` objects in
-``self.results``.
+Direct `apply()`/`apply_user()` calls retain legacy `bool`/`None` results for
+compatibility, but those values are not structured application reports.
+`plugin_manager.results` collects `ApplierResult` objects, including detected
+user-worker failures. `ApplierPluginRunner.run()` requires `ApplierResult` and
+accepts only complete, error-free `applied` results with successful items.
+For multi-item operations, distinguish `partial` from total failure and retain
+the detail of every failed or skipped item; do not label incomplete work as applied.
 
 ## Best Practices
 

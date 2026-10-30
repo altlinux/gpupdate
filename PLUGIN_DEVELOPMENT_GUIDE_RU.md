@@ -145,7 +145,7 @@ Reference проверяет только метаданные файлов; pro
 # the Free Software Foundation, either version 3 of the License, or
 # (at your option) any later version.
 
-from gpoa_lib.plugin.plugin_base import FrontendPlugin
+from gpoa_lib import ApplierResult, FrontendPlugin
 
 
 class ExampleApplier(FrontendPlugin):
@@ -173,7 +173,7 @@ class ExampleApplier(FrontendPlugin):
             message_dict={
                 'i': {  # Информационные сообщения
                     1: "Example Applier initialized",
-                    2: "Configuration applied successfully"
+                    2: "Configuration loaded"
                 },
                 'w': {  # Предупреждения
                     10: "No configuration found in registry"
@@ -190,7 +190,7 @@ class ExampleApplier(FrontendPlugin):
         Основной метод выполнения плагина.
 
         Returns:
-            bool: True если успешно, False при ошибке
+            ApplierResult: skipped, not_implemented либо failed в этом шаблоне
         """
         try:
             self.log("I1")  # Плагин инициализирован
@@ -201,16 +201,16 @@ class ExampleApplier(FrontendPlugin):
 
             if not self.config:
                 self.log("W10")  # Конфигурация не найдена в реестре
-                return True
+                return ApplierResult.skipped(self.plugin_name, 'No configuration found')
 
-            # Логирование данных из реестра
-            self.log("I2")  # Конфигурация успешно применена
+            self.log("I2")  # Конфигурация прочитана, но ещё не применена
 
-            return True
+            # Реализуйте и проверьте операцию, прежде чем возвращать applied.
+            return ApplierResult.not_implemented(self.plugin_name)
 
         except Exception as e:
             self.log("E20", {"error": str(e)})
-            return False
+            return ApplierResult.failed(self.plugin_name, str(e))
 
 
 def create_machine_applier(dict_dconf_db, username=None, fs_file_cache=None, registry_path=None):
@@ -245,6 +245,10 @@ def create_user_applier(dict_dconf_db, username=None, fs_file_cache=None, regist
     return ExampleApplier(dict_dconf_db, username, fs_file_cache, registry_path)
 ```
 
+Это шаблон логирования и доступа к реестру, а не реализованный writer политик.
+При наличии входных данных он намеренно возвращает `not_implemented`.
+Замените эту ветку проверенной операцией и честным структурированным результатом.
+
 ## Ключевые элементы плагина
 
 ### 1. Регистрация логов
@@ -256,7 +260,7 @@ self._init_plugin_log(
     message_dict={
         'i': {  # Информационные сообщения
             1: "Example Applier initialized",
-            2: "Configuration applied successfully"
+            2: "Configuration loaded"
         },
         'w': {  # Предупреждения
             10: "No configuration found in registry"
@@ -350,7 +354,7 @@ self._init_plugin_log(
     message_dict={
         'i': {
             1: "Plugin initialized",
-            2: "Configuration applied successfully"
+            2: "Configuration loaded"
         },
         'e': {
             10: "Configuration error"
@@ -380,8 +384,8 @@ xgettext -d my_plugin -o my_plugin.po my_plugin_applier.py
 msgid "Plugin initialized"
 msgstr "Плагин инициализирован"
 
-msgid "Configuration applied successfully"
-msgstr "Конфигурация успешно применена"
+msgid "Configuration loaded"
+msgstr "Конфигурация прочитана"
 ```
 
 3. **Компиляция переводов**:
@@ -424,10 +428,12 @@ cp my_plugin.mo /usr/lib/gpoa/plugins/locale/ru/LC_MESSAGES/my_plugin.mo
 
 ### Основные методы
 
-- **`__init__(dict_dconf_db, username=None, fs_file_cache=None, registry_path=None)`** - инициализация
+- **`__init__(dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None, *, execution_context=None)`** - инициализация базы; подкласс может требовать входные данные
 - **`run()`** - основной метод выполнения (абстрактный)
 - **`apply()`** - выполнение с текущими привилегиями (финальный)
 - **`apply_user(username)`** - выполнение с привилегиями пользователя (финальный)
+- **`status()`** - проверка и возврат необязательного отчёта соответствия (final-style wrapper)
+- **`_status()`** - необязательный read-only hook; по умолчанию возвращает `not_implemented`
 - **`get_dict_registry(prefix='')`** - получение данных из реестра
 - **`_init_plugin_log(message_dict=None, locale_dir=None, domain=None)`** - инициализация логгера
 - **`log(message_code, data=None)`** - логирование с кодами сообщений
@@ -457,13 +463,13 @@ plugin.apply()
 
 - **`dict_dconf_db`** - словарь данных из реестра
 - **`username`** - имя пользователя (для пользовательского контекста)
-- **`fs_file_cache`** - кэш файловой системы для работы с файлами
+- **`file_cache`** - кэш файловой системы для работы с файлами (аргумент конструктора: `fs_file_cache`)
 
 ## Контексты выполнения
 
 ### Машинный контекст
 
-- Выполняется с правами root
+- Штатный GPO-запуск использует root; standalone-запуск сохраняет права вызывающего
 - Применяет системные настройки
 - Использует фабричную функцию `create_machine_applier()`
 
@@ -475,26 +481,32 @@ plugin.apply()
 
 ## Возврат статуса выполнения
 
-Плагины могут опционально возвращать `ApplierResult` из `run()` для
-детального отслеживания статуса по каждому элементу:
+Возвращайте `ApplierResult` из `run()` для детального отслеживания статуса по
+каждому элементу и для standalone-запуска. Следующий фрагмент показывает сборку
+результата; замените комментарий применения реальной проверенной операцией:
 
 ```python
-from gpoa_lib import ApplierResult, ItemStatus
+from gpoa_lib import ApplierResult, FrontendPlugin, ItemStatus
 
 class MyPlugin(FrontendPlugin):
     def run(self, **kwargs):
         items = []
         try:
-            # логика применения...
+            # Здесь выполните и проверьте операцию, реализуемую плагином.
             items.append(ItemStatus(key='ssh', action='set', result='success'))
         except Exception as exc:
             items.append(ItemStatus(key='ssh', action='set', result='failed', detail=str(exc)))
-        return ApplierResult.applied('my_plugin', items)
+        status = 'failed' if any(item.result == 'failed' for item in items) else 'applied'
+        return ApplierResult('my_plugin', status, items)
 ```
 
-Возврат `bool` или `None` полностью поддерживается для обратной
-совместимости. `plugin_manager` собирает `ApplierResult` в
-``self.results``.
+Прямые вызовы `apply()`/`apply_user()` сохраняют legacy-ответы `bool`/`None`
+для совместимости, но это не структурированные отчёты о применении.
+`plugin_manager.results` собирает `ApplierResult`, включая выявленные отказы
+user-worker. `ApplierPluginRunner.run()` требует `ApplierResult` и принимает
+как успех только полный `applied` без ошибок и с успешными items.
+Для операций с несколькими элементами отличайте `partial` от полного отказа и
+сохраняйте причины каждого failed/skipped item; не называйте неполное применение успешным.
 
 ## Лучшие практики
 

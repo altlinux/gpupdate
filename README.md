@@ -30,7 +30,9 @@ Starting from version 0.15.0, the project is split into two RPM packages:
 | **gpupdate** | Entry points, backends, GPT processing. Depends on `gpoa-lib`. |
 | **gpoa-lib** | Standalone library: policy appliers, storage, plugin framework, utilities. Can be used independently. |
 
-The `gpoa/` directory contains thin wrappers that re-export from `gpoa_lib/` for backward compatibility. All implementation lives in `gpoa_lib/`.
+The shared applier, storage, plugin and utility implementations live in
+`gpoa_lib/`. The corresponding modules under `gpoa/` are compatibility wrappers;
+CLI entry points, backends and GPT parsers remain under `gpoa/`.
 
 ## Features
 
@@ -42,6 +44,7 @@ The `gpoa/` directory contains thin wrappers that re-export from `gpoa_lib/` for
 - **Targeting Filters**: 15 filter types (computer, domain, user, group, date, time, CPU, battery, disk, RAM, language, file, environment variable, IP range, MAC range)
 - **Privilege Separation**: Secure execution with proper privilege contexts
 - **External API**: `StorageAdapter`, `StorageWriter`, `ApplierRunner`, `Result`, and `ApplierResult` for using gpoa-lib as a standalone library
+- **Standalone Plugins**: Caller-supplied `PluginRegistration` entries for explicit execution and opt-in read-only compliance checks through `ApplierPluginRunner`
 - **Execution Status**: Per-item success/failure/skip tracking across all appliers
 
 ### Supported Policy Areas
@@ -232,6 +235,18 @@ writer.write_keys({
 writer.compile()
 ```
 
+### Standalone Plugin Execution and Compliance
+
+`ApplierPluginRunner` executes only caller-registered plugins and selected
+registry values; its default catalog is empty. Application and read-only
+compliance are separate capabilities: `check()` validates application routing
+and factory availability, while `status()` returns fresh `PluginStatusResult`
+observations without applying policy. A status factory must be explicitly
+registered; unsupported compliance is not a pass. See
+[ApplierPluginRunner](API_REFERENCE.md#applierpluginrunner--pluginregistration)
+and the [read-only example](EXAMPLES.md#read-only-compliance-with-the-reference-checker)
+for identity, authorization, lifecycle and trusted-code boundaries.
+
 ### Running Plugins with Custom Data
 
 ```python
@@ -273,7 +288,7 @@ Documentation covers:
 
 ### Quick Plugin Example
 ```python
-from gpoa_lib.plugin.plugin_base import FrontendPlugin
+from gpoa_lib import ApplierResult, FrontendPlugin
 
 
 class MyPlugin(FrontendPlugin):
@@ -290,12 +305,19 @@ class MyPlugin(FrontendPlugin):
 
     def run(self, **kwargs):
         self.log("I1")
-        return True
+        # Replace this skeleton with validated application and honest results.
+        return ApplierResult.not_implemented(self.plugin_name)
 
 
 def create_machine_applier(dict_dconf_db, username=None, fs_file_cache=None, registry_path=None):
     return MyPlugin(dict_dconf_db, username, fs_file_cache, registry_path)
 ```
+
+The skeleton deliberately reports `not_implemented`: logging initialization
+does not apply a policy. `ApplierPluginRunner.run()` requires an `ApplierResult`
+and confirms success only for complete, error-free `applied` results. Legacy
+direct calls still return their plugin's value, but `True`/`None` are not
+structured application reports.
 
 ## Project Structure
 
@@ -326,7 +348,7 @@ gpupdate/
 │       ├── storage/            # Dconf registry, GPP state, StorageAdapter
 │       ├── util/               # Utilities, filters, logging, paths
 │       ├── messages/           # Localized message definitions
-│       ├── test/               # Unit tests (430+ tests)
+│       ├── test/               # Regression tests (not shipped in RPMs)
 │       ├── __init__.py         # Public API exports
 │       ├── applier_runner.py   # ApplierRunner facade
 │       └── result.py           # Result type (ok/fail pattern)

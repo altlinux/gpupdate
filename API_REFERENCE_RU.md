@@ -44,6 +44,7 @@ from gpoa_lib import (
     StorageAdapter,
     StorageWriter,
     ApplierRunner,
+    ExecutionContext,
     ApplierPluginRunner,
     PluginRegistration,
     FrontendPlugin,
@@ -565,7 +566,7 @@ writer.clear().write({'Section': {'key': 'val'}}).compile()
 
 ### Конструктор
 
-```python
+```text
 ApplierRunner(db_name=None, uid=None, data=None, force=False, *, activation='policy')
 ```
 
@@ -625,11 +626,12 @@ Explicit-операции роли выполняют `control chrony client/ser
 может удалить другие runtime-only источники. Повторный вызов восстанавливает
 выбранный источник.
 
-Explicit `run()` успешен только при структурированном `applied`, отсутствии
-ошибки и результате `success` у всех items; отрицательный результат сохраняется в
+В режимах policy и explicit `run()` успешен только при структурированном
+`applied`, отсутствии ошибки и результате `success` у всех items; отрицательный результат сохраняется в
 `Result.data`. Ошибки конструктора/команд не превращаются в успешную пустую
-политику. Policy сохраняет прежнюю семантику результатов. Старый `run_auto()`
-возвращает имя, а не результат, поэтому в explicit отклоняется: используйте
+политику. Это меняет прежний policy-контракт успешного вызова; см. примечание
+о совместимости в разделе `run()`. Условия активации policy не изменены. Старый
+`run_auto()` возвращает имя, а не результат, поэтому в explicit отклоняется: используйте
 `check()`/`run()`. Нет автоматического retry/rollback, разрешения конфликтов
 writers или атомарности цепочки команд. Авторизация остаётся обязанностью
 вызывающего приложения, например Alterator.
@@ -844,9 +846,9 @@ PluginRegistration(name, module, branches, contexts=('machine',), file_cache=Fal
 |-------|-----------|
 | `list_plugins()` | Имена регистраций без проверки установки и импорта модулей. |
 | `resolve(key_or_prefix)` | Имя либо `None`; неоднозначность вызывает `ValueError`. |
-| `check(name, registry_path=None, keys=None)` | `Result`: маршрутизация, контекст, наличие и сигнатура фабрики. Не читает политики, не создаёт объект и не вызывает обработчик, но импортирует доверенный код. |
-| `create(name, registry_path=None, keys=None)` | `Result` с одним `plugin`/`FrontendPlugin`; конструктор выполняется, это не dry-run. |
-| `run(name, registry_path=None, keys=None)` | `Result` со структурированным результатом исполнения. |
+| `check(plugin_name, registry_path=None, keys=None)` | `Result`: маршрутизация, контекст, наличие и сигнатура фабрики. Не читает политики, не создаёт объект и не вызывает обработчик, но импортирует доверенный код. |
+| `create(plugin_name, registry_path=None, keys=None)` | `Result` с одним `plugin`/`FrontendPlugin`; конструктор выполняется, это не dry-run. |
+| `run(plugin_name, registry_path=None, keys=None)` | `Result` со структурированным результатом исполнения. |
 | `status(plugin_name, registry_path=None, keys=None, *, timeout=5.0)` | Непосредственно `PluginStatusResult` со свежими наблюдениями, без preflight применения. |
 
 Пути принимают начальный `/`, обратные слеши и сопоставление без учёта регистра;
@@ -973,7 +975,7 @@ Backend должен проверить маршрутизацию всех вы
 
 ### Конструктор
 
-```python
+```text
 plugin(dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None,
        *, execution_context=None)
 ```
@@ -981,7 +983,7 @@ plugin(dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None
 | Параметр         | Тип    | Описание |
 |------------------|--------|----------|
 | `dict_dconf_db`  | `dict` | Данные политик (обычно из `StorageAdapter.get_dict()` или `plugin_manager`). |
-| `username`       | `str`  | Ия пользователя для плагинов пользовательского контекста. |
+| `username`       | `str`  | Имя пользователя для плагинов пользовательского контекста. |
 | `fs_file_cache`  | object | Экземпляр файлового кэша. |
 | `registry_path`  | `str`  | Пользовательский префикс пути реестра для этого плагина. |
 
@@ -1056,9 +1058,9 @@ deadline и не проверяет покрытие выборки. Для эт
 |------------------|-------|----------|
 | `dict_dconf_db`  | `dict` | Данные политик. |
 | `file_cache`     | object | Файловый кэш. |
-| `username`       | `str`  | Ия пользователя. |
+| `username`       | `str`  | Имя пользователя. |
 | `_registry_path` | `str` или `None` | Пользовательский префикс пути реестра. |
-| `plugin_name`    | `str`  | Ия класса (устанавливается автоматически). |
+| `plugin_name`    | `str`  | Имя класса (устанавливается автоматически). |
 
 ---
 
@@ -1074,7 +1076,7 @@ deadline и не проверяет покрытие выборки. Для эт
 
 ### Конструктор
 
-```python
+```text
 FrontendPlugin(dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None,
                *, execution_context=None)
 ```
@@ -1083,18 +1085,22 @@ FrontendPlugin(dict_dconf_db=None, username=None, fs_file_cache=None, registry_p
 
 #### `run(**kwargs)`
 
-Основная логика плагина.  **Должна** быть переопределена.
+Основная логика плагина. **Должна** быть переопределена. Возвращайте
+`ApplierResult`, чтобы standalone runner и менеджер плагинов могли учитывать
+результат. Standalone runner не считает `bool` или `None` успешным применением.
 
 ### Пример
 
 ```python
-from gpoa_lib.plugin import FrontendPlugin
+from gpoa_lib import ApplierResult, FrontendPlugin
 
 class MyPlugin(FrontendPlugin):
     def run(self, **kwargs):
         data = self.get_dict_registry('Software/MyOrg/Policies')
         for key, value in data.items():
             self.log('D1', {'key': key, 'value': value})
+        # Шаблон только выводит входные данные, но не применяет политику.
+        return ApplierResult.not_implemented(self.plugin_name)
 
 def create_machine_applier(dict_dconf_db, username, file_cache):
     return MyPlugin(dict_dconf_db, username, file_cache)
@@ -1110,7 +1116,7 @@ def create_user_applier(dict_dconf_db, username, file_cache):
 `gpoa_lib.frontend.applier_frontend.applier_frontend`
 
 Абстрактный базовый класс для аплаеров политик.  Все аплаеры наследуют от
-этого ABC и должны реализовать :meth:`apply`.
+этого ABC и должны реализовать `apply()`.
 
 ```python
 class applier_frontend(ABC):
@@ -1127,15 +1133,18 @@ class applier_frontend(ABC):
 
 ### Вспомогательные функции (уровень модуля)
 
-```python
+```text
 check_experimental_enabled(storage)    -> bool
 check_windows_mapping_enabled(storage) -> bool
 check_module_enabled(storage, module_name)     -> Optional[bool]
-check_enabled(storage, module_name, is_experimental) -> bool
+check_enabled(storage, module_name, is_experimental, *, execution_context=None) -> bool
 ```
 
 Эти функции проверяют флаги реестра в `Software/BaseALT/Policies/GPUpdate`,
-чтобы определить, должен ли модуль аплаера запускаться.
+чтобы определить, должен ли модуль аплаера запускаться. `check_enabled()`
+обходит переключатели модуля/experimental в explicit-контексте; остальные
+функции продолжают читать флаги политики. Это не авторизация операции и не
+валидация её входных данных.
 
 ---
 

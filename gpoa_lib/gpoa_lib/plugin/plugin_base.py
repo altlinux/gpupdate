@@ -42,13 +42,15 @@ class FrontendPlugin(plugin):
     -------
     ::
 
-        from gpoa_lib.plugin import FrontendPlugin
+        from gpoa_lib import ApplierResult, FrontendPlugin
 
         class MyPlugin(FrontendPlugin):
             def run(self, **kwargs):
                 data = self.get_dict_registry('Software/MyOrg/Policies')
                 for key, value in data.items():
                     ...
+                # Implement the operation before reporting applied.
+                return ApplierResult.not_implemented(self.plugin_name)
     """
 
     def __init__(self, dict_dconf_db=None, username=None, fs_file_cache=None, registry_path=None,
@@ -61,11 +63,11 @@ class FrontendPlugin(plugin):
         """Main plugin execution logic.
 
         Returns:
-            ApplierResult, bool, or None: optionally return an
-            ApplierResult for per-item status reporting. Returning
-            bool or None is supported for backward compatibility.
+            ApplierResult: structured application outcome. Direct calls retain
+            legacy bool/None returns for compatibility, but the standalone
+            ApplierPluginRunner requires ApplierResult and does not treat
+            bool or None as confirmed application.
         """
         pass
-
 
 

@@ -1,5 +1,11 @@
 # gpoa_lib External API Examples
 
+Examples calling `run()`, `apply()` or `StorageWriter` can change the host.
+Use authorized disposable fixtures for application examples. Read-only status
+has a separate lifecycle and does not apply or repair configuration.
+Plugin skeletons below report `not_implemented` until their operation is implemented;
+legacy `True`/`None` must not be mistaken for a successful standalone result.
+
 ## Control Applier Examples
 
 ### Method 1: ApplierRunner from dconf database
@@ -99,7 +105,7 @@ print(ApplierRunner.list_appliers())
 Create a file `/usr/lib/gpoa/plugins/my_plugin_applier.py`:
 
 ```python
-from gpoa_lib.plugin.plugin_base import FrontendPlugin
+from gpoa_lib import ApplierResult, FrontendPlugin
 
 
 class MyPlugin(FrontendPlugin):
@@ -113,16 +119,16 @@ class MyPlugin(FrontendPlugin):
             },
             domain="my_plugin",
         )
-        self.config = self.get_dict_registry('Software/MyOrg/Policies/MyPlugin')
+        self.config = self.get_dict_registry(
+            self._registry_path or 'Software/MyOrg/Policies/MyPlugin')
 
     def run(self, **kwargs):
         self.log("I1")
         if not self.config:
             self.log("W1")
-            return
-        # Apply configuration...
-        for key, value in self.config.items():
-            pass  # your logic here
+            return ApplierResult.skipped(self.plugin_name, 'No configuration found')
+        # Implement and verify application before returning applied.
+        return ApplierResult.not_implemented(self.plugin_name)
 
 
 def create_machine_applier(dict_dconf_db, username=None, fs_file_cache=None, registry_path=None):
@@ -132,7 +138,7 @@ def create_machine_applier(dict_dconf_db, username=None, fs_file_cache=None, reg
 ### Plugin with machine + user contexts
 
 ```python
-from gpoa_lib.plugin.plugin_base import FrontendPlugin
+from gpoa_lib import ApplierResult, FrontendPlugin
 
 
 class DualPlugin(FrontendPlugin):
@@ -145,11 +151,13 @@ class DualPlugin(FrontendPlugin):
             },
             domain="dual_plugin",
         )
-        self.config = self.get_dict_registry('Software/MyOrg/Policies/Dual')
+        self.config = self.get_dict_registry(
+            self._registry_path or 'Software/MyOrg/Policies/Dual')
 
     def run(self, **kwargs):
         who = self.username or 'machine'
         self.log("I1", {"who": who})
+        return ApplierResult.not_implemented(self.plugin_name)
 
 
 def create_machine_applier(dict_dconf_db, username=None, fs_file_cache=None, registry_path=None):
@@ -176,7 +184,8 @@ pm.run()
 # Get a specific loaded plugin by name
 plugin = pm.get_plugin('MyPlugin')
 if plugin:
-plugin.apply()
+    result = plugin.apply()
+    print(result)
 ```
 
 ## Read-only compliance with the reference checker
@@ -369,8 +378,7 @@ result = runner.run('kde')
 ### Standalone plugin without plugin_manager
 
 ```python
-from gpoa_lib import StorageAdapter
-from gpoa_lib.plugin.plugin_base import FrontendPlugin
+from gpoa_lib import ApplierResult, FrontendPlugin, StorageAdapter
 
 # Define a custom plugin inline
 class HelloPlugin(FrontendPlugin):
@@ -379,9 +387,10 @@ class HelloPlugin(FrontendPlugin):
         super().__init__(dict_dconf_db, username, fs_file_cache, registry_path)
 
     def run(self, **kwargs):
-        greeting = self.get_dict_registry('Software/MyOrg/Hello')
+        greeting = self.get_dict_registry(self._registry_path or 'Software/MyOrg/Hello')
         msg = greeting.get('Message', 'Hello World')
         print(msg)
+        return ApplierResult.applied(self.plugin_name)  # This example only prints a greeting.
 
 # Use with StorageAdapter
 storage = StorageAdapter.from_dict({
@@ -405,7 +414,7 @@ such as `/usr/lib/gpoa/plugins/localized_plugin/locale/`, because nested plugin
 directories are not scanned.
 
 ```python
-from gpoa_lib.plugin.plugin_base import FrontendPlugin
+from gpoa_lib import ApplierResult, FrontendPlugin
 
 
 class LocalizedPlugin(FrontendPlugin):
@@ -419,14 +428,17 @@ class LocalizedPlugin(FrontendPlugin):
             },
             domain="localized_plugin",
         )
-        self.config = self.get_dict_registry('Software/MyOrg/Localized')
+        self.config = self.get_dict_registry(
+            self._registry_path or 'Software/MyOrg/Localized')
 
     def run(self, **kwargs):
         text = self.config.get('Greeting', '')
         if text:
             self.log("I1", {"text": text})
+            return ApplierResult.not_implemented(self.plugin_name)
         else:
             self.log("W1", {"key": "Greeting"})
+            return ApplierResult.skipped(self.plugin_name, 'Greeting is missing')
 
 
 def create_machine_applier(dict_dconf_db, username=None, fs_file_cache=None, registry_path=None):
