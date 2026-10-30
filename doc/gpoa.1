@@ -19,19 +19,19 @@
 .SH NAME
 gpoa \- utility to update and apply group policy settings
 .
-.SH SYNOPSYS
-.B gpoa [user][options]
+.SH SYNOPSIS
+\fBgpoa\fP [\fIuser\fP] [\fIoptions\fP]
 .
 .SH DESCRIPTION
 .B gpoa
-Fetches GPT files for designated user from AD instance and transforms
-them into UNIX system settings.
+Retrieves and applies group policy settings through the configured Samba,
+FreeIPA or local backend, transforming supported policies into UNIX settings.
 
 If no user argument is specified, gpoa applies machine policies.
 If a user name is given, gpoa applies user policies for that domain account.
 .SS Options
 .TP
-\fB-h\fP
+\fB-h\fP, \fB--help\fP
 Show help.
 .TP
 \fB--dc \fIDC\fP
@@ -45,31 +45,36 @@ Show a list of available backends for applying policies.
 Operate without a domain controller. Apply only local policy.
 .TP
 \fB--noupdate\fP
-Don't update settings.
+Apply the selected target's cached policy without retrieving policies from
+the backend or saving a refreshed policy database. Settings can still change;
+this is not a dry-run. Existing apply-once markers are honoured, but new markers
+are not persisted. An unprivileged invocation is limited to its own user target
+and uses cached application automatically.
 .TP
 \fB--noplugins\fP
 Don't run plugins.
 .TP
 \fB--loglevel \fILOGLEVEL\fP
-Set logging verbosity from 0 to 5.
+Set logging verbosity from 0 to 5. The default is 4.
 .TP
 \fB--force\fP
 Force GPT download.
 .
 .SH FILES
-\fB/usr/sbin/gpoa\fR utility uses \fB/usr/share/local-policy/default\fR
-directory as a source for settings of "Local Policy" to set some
-behavioral defaults for machine in AD domain.
+\fB/etc/gpupdate/gpupdate.ini\fR selects the backend and local-policy template.
+The default template is \fB/usr/share/local-policy/default\fR; configured
+templates and \fB/etc/local-policy\fR provide local policy settings.
 .
-All data is located in \fB/var/cache/gpupdate\fR. Also domain GPTs are
-taken from Samba's \fB/var/cache/samba\fR.
+Policy caches are kept under \fB/var/cache/gpupdate\fR. Downloaded file payloads
+use \fB/var/cache/gpupdate_file_cache\fR or the target user's
+\fB~/.cache/gpupdate\fR.
 .
-The settings read from Samba are stored in
-Dconf. Machine policies are stored in the \fB/etc/dconf/db/policy.d/policy.ini\fR file,
-user policies are stored in the \fB/etc/dconf/db/policy<UID>.d/policy<UID>.ini\fR file
-(where UID is the user ID in the system)."Local Policy" settings
+Generated dconf sources are stored in \fB/etc/dconf/db/policy.d/policy.ini\fR
+for machine policy and \fB/etc/dconf/db/policy<UID>.d/policy<UID>.ini\fR for
+user policy (where UID is the user ID in the system). The compiled databases
+are \fB/etc/dconf/db/policy\fR and \fB/etc/dconf/db/policy<UID>\fR;
+cached application reads these databases. "Local Policy" settings
 read from \fB/usr/share/local-policy/\fR are converted
 into GPT and stored as \fB/var/cache/gpupdate/local-policy\fR.
 .SH "SEE ALSO"
 gpupdate(1)
-

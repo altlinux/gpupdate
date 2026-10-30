@@ -11,6 +11,7 @@
 * [External API (gpoa-lib)](#external-api-gpoa-lib)
 * [Plugin Development](#plugin-development)
 * [Project Structure](#project-structure)
+* [Operational behaviour](#operational-behaviour)
 * [Contributing](#contributing)
 * [License](#license)
 
@@ -381,12 +382,43 @@ FreeIPA downloads are validated in separate immutable snapshot directories.
 A failed retrieval leaves the last accepted policy in place. Old snapshots are
 retained; this release does not automatically garbage-collect them. Legacy cache
 metadata without a source identity is refreshed rather than matched by display
-name.
+name. Backend initialization errors are propagated, not treated as a successful
+local-only update.
 
 `gpupdate-setup update` preserves configured policy sources unless explicitly
 overridden. `disable` stops periodic timers, including those in existing user
 managers, and reports managers it could not contact. It does not terminate an
 update already running or stop the script services.
+
+### FreeIPA setup and upgrades
+
+For an enabled installation using the `freeipa` backend, even
+`gpupdate-setup update` (including the RPM post-install invocation) runs
+`ipa-client-samba --unattended` and verifies the machine CIFS credentials. An
+"already configured" response alone is not enough: `/etc/samba/samba.keytab`
+must contain usable `cifs/<machine FQDN>@<REALM>` keys and the Kerberos KDC must
+be reachable. Verification uses `kinit -k` with a 15-second timeout and a private
+temporary credential cache; it does not replace the caller's existing cache.
+
+Setup errors are printed and return exit status 1. A failed `update` preserves
+the previous gpupdate policy-source configuration and does not run the
+`gpoa --nodomain` bootstrap or disable existing policies as failure cleanup.
+Explicit backend/template overrides are published only after setup checks
+succeed. This is not a complete rollback of changes made by `ipa-client-samba`
+or commands already executed. A fresh `enable` has different bootstrap/cleanup
+semantics and should not be substituted for retrying an existing installation's
+`update`. Restore KDC/keytab availability and retry the administrative update;
+offline FreeIPA setup verification cannot succeed.
+
+### Authentication prerequisites
+
+Installing these packages does not provision a missing SSSD AD provider or
+choose a new domain authentication scheme. Policies using SSSD-specific
+`control` facilities require a configured provider; an uninitialized provider
+is a real application failure. In particular, selecting `system-auth=sss` on
+a winbind-based client does not configure or start SSSD. Keep the intended
+PAM/NSS scheme and provider configuration consistent before applying such a
+policy; gpupdate reports failures rather than silently skipping them.
 
 ### Script execution results
 

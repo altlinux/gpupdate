@@ -19,13 +19,16 @@
 .SH NAME
 gpupdate \- Update Group Policy settings
 .
-.SH SYNOPSYS
-\fBgpupdate\fP [ -h ] [ --user \fIusername\fP ]
+.SH SYNOPSIS
+\fBgpupdate\fP [\fB-h\fP] [\fB--user\fP \fIusername\fP]
+[\fB--target\fP \fIALL|USER|COMPUTER\fP] [\fB--loglevel\fP \fIlevel\fP]
+[\fB--force\fP] [\fB--system\fP]
 .
 .SH DESCRIPTION
 .B gpupdate
-Fetches GPT files for designated user from AD instance and transforms
-them into UNIX system settings.
+Requests retrieval and application of computer and user group policies through
+the configured backend. By default, privileged execution is delegated to
+\fBoddjobd\fR over D-Bus.
 
 .B gpupdate
 operates on \fIcontrol framework\fR, \fIsystem-wide GSettings\fR,
@@ -34,20 +37,35 @@ operates on \fIcontrol framework\fR, \fIsystem-wide GSettings\fR,
 \fIPolicyKit framework\fR trying to mimic behavior of other operating
 systems connected to AD domain.
 
-The utility needs no adjustments from local user.
+Without \fB--user\fR, root requests computer policy only. A regular user can
+request computer policy and their own user policy, subject to system authorization;
+only root may select another user.
 .
 .SS Options
-.TP 
-\fB-h\fP
+.TP
+\fB-h\fP, \fB--help\fP
 Show help.
 .TP
-\fB--user \fIusername\fR
+\fB-u\fP, \fB--user\fP \fIusername\fR
 Run \fBgpupdate\fP for \fIusername\fP.
 .TP
-\fB--force\fP
-Force GPT download.
+\fB-t\fP, \fB--target\fP \fIALL|USER|COMPUTER\fR
+Select the requested policy target. The default is \fBALL\fR; root without
+\fB--user\fR is restricted to the computer target.
+.TP
+\fB-l\fP, \fB--loglevel\fP \fIlevel\fR
+Set logging verbosity. The default is 5.
+.TP
+\fB-f\fP, \fB--force\fP
+Request a forced GPT download through oddjobd. This flag is not forwarded by
+the direct \fB--system\fR runner.
+.TP
+\fB-s\fP, \fB--system\fP
+Run \fBgpoa\fR directly instead of using oddjobd. Requires root.
 .
 .SS "EXIT CODES"
+Both requested targets are attempted even if one fails. When both fail,
+the computer target's failure code takes precedence.
 .TP
 \fB0\fR
 Application exited successfully.
@@ -56,13 +74,21 @@ Application exited successfully.
 No runner is able to start \fBgpoa\fR.
 .TP
 \fB2\fR
-No reply from \fID-Bus\fR when starting \fBgpoa\fR for computer using
-\fBoddjobd\fR via \fID-Bus\fR.
+The computer runner raised an exception, such as an oddjobd D-Bus transport
+or no-reply error. In direct mode this can also indicate a process launch error.
 .TP
 \fB3\fR
-No reply from \fID-Bus\fR when starting \fBgpoa\fR for user using
-\fBoddjobd\fR via \fID-Bus\fR.
+The user runner raised an exception, such as an oddjobd D-Bus transport
+or no-reply error. In direct mode this can also indicate a process launch error.
+.TP
+\fB4\fR
+Computer policy execution returned a failure status.
+.TP
+\fB5\fR
+User policy execution returned a failure status.
+.TP
+\fB130\fR
+Execution was interrupted by SIGINT.
 .
 .SH "SEE ALSO"
 gpoa(1)
-
