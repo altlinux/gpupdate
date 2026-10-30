@@ -27,7 +27,8 @@ development instructions see `PLUGIN_DEVELOPMENT_GUIDE.md`.
 17. [Filters (FilterChecker)](#filters)
 18. [TimedExecution](#timedexecution)
 19. [Utility Functions](#utility-functions)
-20. [Path Functions](#path-functions)
+20. [Windows Variable Expansion](#windows-variable-expansion)
+21. [Path Functions](#path-functions)
 
 ---
 
@@ -1573,6 +1574,52 @@ print(f'{t.name}: {t.elapsed:.3f}s')
 | `runcmd(command_name)` | `(list) -> (int, str)` | Run a command, return (rc, stdout). |
 | `traverse_dir(root_dir)` | `(str) -> list[str]` | Recursively list files. |
 | `utc_to_local(utc_str)` | `(str) -> str` | Convert UTC timestamp to local time. |
+
+---
+
+## Windows Variable Expansion
+
+`gpoa_lib.util.windows_vars`
+
+| Function / method | Description |
+|-------------------|-------------|
+| `expand_windows_var(text, username=None)` | Expand supported `%NAME%` macros in one pass; names are case-insensitive and unknown macros remain unchanged. |
+| `WindowsVarExpander.expand(text, username=None)` | Class entrypoint with the same expansion contract. |
+| `WindowsVarExpander.clear_cache()` | Clear cached macro maps and XDG desktop-directory results. |
+
+Path-valued macros receive a trailing `/`. Identity values such as
+`%USERNAME%`, `%LOGONUSER%`, `%COMPUTERNAME%`, `%DOMAINNAME%`, `%LDAPUSERSID%`
+and `%CURRENTPROCESSID%` do not. `%COMPUTERNAME%` removes only the terminal machine
+account `$`; `get_machine_name()` itself still returns the account name.
+
+`%LDAPUSERSID%` is looked up only when that complete macro is requested and
+`username` is supplied. Expanding `%HOME%` or other ordinary macros does not
+request a user SID. This is not a promise that expansion performs no other
+NSS or domain discovery. Without `username`, `%USERNAME%`, `%LOGONUSER%` and
+`%LDAPUSERSID%` remain unexpanded; path macros use their machine defaults.
+
+For a user whose name and UID match both `/etc/passwd` and the resolved NSS
+identity, the macro uses the existing synthetic local namespace:
+`S-1-5-21-0-0-0-<UID>`. A matching local root account therefore expands to
+`S-1-5-21-0-0-0-0`, without a domain SID lookup. This is not an AD-issued SID
+and must not be treated as proof of domain membership or authorization.
+
+UID ranges are not used to distinguish local and domain accounts. A matching
+name with a different NSS UID, or an unreadable local passwd database, retains
+the discovered domain context instead of forcing a local SID. When a domain is
+available, SID resolution still uses the existing
+SSSD/winbind logic and reports failures; its `local-<username>` fallback is
+not an AD SID. If no SID value can be added, the original macro is retained.
+SID-bearing and ordinary macro maps are cached separately per user.
+
+```python
+from gpoa_lib.util.windows_vars import WindowsVarExpander, expand_windows_var
+
+# On a host where root resolves to the matching local passwd entry:
+sid = expand_windows_var('%LDAPUSERSID%', 'root')
+assert sid == 'S-1-5-21-0-0-0-0'
+WindowsVarExpander.clear_cache()
+```
 
 ---
 

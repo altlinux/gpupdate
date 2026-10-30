@@ -143,6 +143,17 @@ enable them. If the value is not configured, gpupdate leaves the local control
 state unchanged. Previously applied policy and the policy environment remain
 available in SSH sessions.
 
+### Windows Variable Expansion
+
+Supported `%NAME%` macros are case-insensitive. `%COMPUTERNAME%` omits the
+machine account's terminal `$`. A user SID is resolved only when
+`%LDAPUSERSID%` is explicitly requested with a username, not for ordinary path
+macros. A matching local passwd/NSS account uses the synthetic local SID
+`S-1-5-21-0-0-0-<UID>`; for local root this is `S-1-5-21-0-0-0-0`.
+Domain accounts retain the existing SID lookup and error reporting.
+See [Windows Variable Expansion](API_REFERENCE.md#windows-variable-expansion)
+for cache, fallback and identity-matching details.
+
 ### Plugin Management
 Plugins are automatically discovered from:
 - `/usr/lib/gpoa/plugins/` (system-wide plugins)
