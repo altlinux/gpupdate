@@ -14,6 +14,7 @@ CASES = {
     'firefox': ('Software/Policies/Mozilla/Firefox', {'Flag': '1'}, True),
     'thunderbird': ('Software/Policies/Mozilla/Thunderbird',
                     {'Flag': '1'}, True),
+    'yandex_browser': ('Software/Policies/YandexBrowser', {'Flag': '1'}, True),
 }
 
 
