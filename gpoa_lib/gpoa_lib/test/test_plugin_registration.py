@@ -64,8 +64,9 @@ class PluginRegistrationTests(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 normalize_path(path)
 
-    def test_default_runner_has_no_implicit_plugin_catalog(self):
-        runner = ApplierPluginRunner(data={'Software/Example': {'field': 1}})
+    def test_explicit_empty_catalog_has_no_implicit_plugins(self):
+        runner = ApplierPluginRunner(data={'Software/Example': {'field': 1}},
+                                     registrations=[])
         self.assertEqual(runner.list_plugins(), [])
         self.assertIsNone(runner.resolve('Software/Example/field'))
         self.assertFalse(runner.check('example'))

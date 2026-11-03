@@ -17,7 +17,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #
 
-"""Explicit administrative execution of installed policy plugins.
+"""Explicit administrative execution of built-ins and installed plugins.
 
 Unlike plugin_manager this API uses the caller's data source, selects one
 plugin, and does not consult domain Plugins/PluginsList switches. Installed
@@ -39,8 +39,10 @@ from .plugin.plugin import plugin as PluginBase
 from .result import Result
 from .execution_context import ExecutionContext
 from .plugin_registration import PluginRegistration
+from .handler_catalog import BuiltinHandler, HandlerCatalog
 from .storage.policy_source import (normalize_path as _path, within_branch as _within,
-                                    read_policy_data, select_policy_data)
+                                    read_policy_data, select_policy_data,
+                                    select_handler_data)
 from .util.logging import log
 
 
@@ -49,16 +51,32 @@ DCONF_DB_DIR = Path('/etc/dconf/db')
 _IMPORT_LOCK = threading.RLock()
 
 
+class _CatalogResolver:
+    """Class calls discover installed routes; instance calls use its snapshot.
+
+    Keep both the legacy static consumer call and isolated per-runner catalogs,
+    without global registration or treating a registry key as a fake `self`.
+    """
+
+    def __get__(self, instance, owner):
+        def resolve(key_or_prefix):
+            if instance is None:
+                return owner()._catalog.resolve(key_or_prefix)
+            return instance._catalog.resolve(key_or_prefix)
+        return resolve
+
+
 class ApplierPluginRunner:
-    """Create and run one registered external plugin using selected policies.
+    """Create and run a built-in or installed plugin using selected policies.
 
     ``data`` takes precedence over ``db_name``. A positive ``uid`` selects
     user execution; None means machine execution with current privileges.
     A user request for ``policy`` reads policy{uid}; other database names
     are literal, e.g. ``local`` remains local. No implicit source fallback.
 
-    Registrations are per-runner trusted configuration. The catalog is empty
-    unless supplied by the caller; it does not change other runners or GPOs.
+    By default routes come from built-ins and static declarations in installed
+    Python modules. Explicit registrations select an isolated plugin-only
+    catalog; they do not change other runners or ordinary GPO execution.
     """
 
     def __init__(self, db_name=None, uid=None, data=None, force=False,
@@ -71,14 +89,12 @@ class ApplierPluginRunner:
         self._file_cache_username = None
         self._modules = {}
         self._execution_context = ExecutionContext('explicit')
-        self._registrations = {}
-        for entry in () if registrations is None else registrations:
-            if not isinstance(entry, PluginRegistration):
-                raise TypeError('Expected PluginRegistration')
-            name = entry.name.casefold()
-            if name in self._registrations:
-                raise ValueError('Duplicate plugin registration: ' + entry.name)
-            self._registrations[name] = entry
+        self._discovered = registrations is None
+        self._catalog = (HandlerCatalog.discover(PLUGIN_DIR)
+                         if self._discovered else HandlerCatalog(registrations))
+        self._registrations = self._catalog.plugins
+
+    resolve = _CatalogResolver()
 
     @property
     def execution_context(self):
@@ -88,18 +104,13 @@ class ApplierPluginRunner:
         """List registered names, not a claim that their packages are installed."""
         return [entry.name for entry in self._registrations.values()]
 
-    def resolve(self, key_or_prefix):
-        """Resolve a component-bounded path without importing plugin code.
 
-        Returns a name or None. Ambiguous registrations raise ValueError.
-        A resolved name must still pass check() before execution.
-        """
-        path = _path(key_or_prefix)
-        matches = [entry.name for entry in self._registrations.values()
-                   if any(_within(path, branch) for branch in entry.branches)]
-        if len(matches) > 1:
-            raise ValueError('Ambiguous plugin registry path: ' + path)
-        return matches[0] if matches else None
+    def list_handlers(self):
+        """List declared names without constructing handlers."""
+        return [entry.name for entry in (
+            *self._catalog.builtins.values(), *self._registrations.values())]
+
+
 
     def _context(self, entry):
         context = 'machine' if self.uid is None else 'user'
@@ -126,7 +137,7 @@ class ApplierPluginRunner:
     def _load_module_locked(self, entry):
         if entry.name in self._modules:
             return self._modules[entry.name]
-        directory_info = PLUGIN_DIR.stat()
+        directory_info = PLUGIN_DIR.lstat()
         if (not stat.S_ISDIR(directory_info.st_mode) or directory_info.st_mode & 0o022 or
                 directory_info.st_uid not in (0, os.geteuid())):
             raise ValueError('Plugin directory must be trusted: ' + str(PLUGIN_DIR))
@@ -185,7 +196,8 @@ class ApplierPluginRunner:
         return args, kwargs
 
     def _prepare(self, name, registry_path, keys):
-        entry = self._registrations.get(name.casefold())
+        entry = (self._registrations.get(name.casefold())
+                 if type(name) is str else None)
         if entry is None:
             raise ValueError('Unknown plugin: ' + name)
         context, username = self._context(entry)
@@ -220,6 +232,26 @@ class ApplierPluginRunner:
         of plugin-specific validation and does not prove it will return an instance.
         """
         try:
+            candidate = self._catalog.get(plugin_name)
+            if isinstance(candidate, BuiltinHandler):
+                context, _ = self._context(candidate)
+                if registry_path is not None:
+                    raise ValueError('Custom built-in paths are not supported')
+                if not candidate.supported:
+                    raise ValueError(
+                        'Explicit input is not supported: ' + plugin_name)
+                if keys is not None:
+                    from .plugin_status import _selected_status_keys
+                    selected = _selected_status_keys(keys)
+                    if any(not any(_within(key, branch)
+                                   for branch in candidate.branches)
+                           for key in selected):
+                        raise ValueError('Keys outside handler branches')
+                return Result.ok_result({
+                    'name': candidate.name, 'context': context,
+                    'activation': self.execution_context.activation,
+                    'activation_contract': 'context',
+                    'branches': candidate.branches, 'keys': keys})
             entry, context, _, branches, selected, _, _ = self._prepare(
                 plugin_name, registry_path, keys)
             return Result.ok_result({'name': entry.name, 'context': context,
@@ -243,30 +275,49 @@ class ApplierPluginRunner:
             self._file_cache_username = username
         return self._file_cache
 
-    def status(self, plugin_name, registry_path=None, keys=None, *, timeout=5.0):
-        """Return fresh, bounded compliance observations, never application.
 
-        Only an explicitly registered status factory is eligible. Do not route
-        through check/create/run: they import cached application modules and
-        may construct stateful appliers or file caches under the caller's UID.
-        ``force`` does not affect observations; errors are compliance reports.
-        """
+    def status(self, plugin_name, registry_path=None, keys=None, *, timeout=5.0):
+        """Observe a declared plugin without application construction."""
         from .plugin_status import PluginStatusResult, STATUS_ERROR
         from .status_execution import execute_status
 
-        entry = self._registrations.get(plugin_name.casefold()) if type(plugin_name) is str else None
-        if entry is None:
-            return PluginStatusResult('unknown', STATUS_ERROR, detail='Unknown plugin registration')
-        return execute_status(entry, data=self._data, db_name=self.db_name, uid=self.uid,
-                              registry_path=registry_path, keys=keys, timeout=timeout,
-                              plugin_dir=PLUGIN_DIR, db_dir=DCONF_DB_DIR)
+        try:
+            entry = self._catalog.get(plugin_name)
+        except ValueError:
+            return PluginStatusResult('unknown', STATUS_ERROR,
+                                      detail='Unknown handler registration')
+        if isinstance(entry, BuiltinHandler):
+            entry = PluginRegistration(entry.name, 'builtin_status',
+                                       entry.branches, entry.contexts)
+        return execute_status(
+            entry, data=self._data, db_name=self.db_name, uid=self.uid,
+            registry_path=registry_path, keys=keys, timeout=timeout,
+            plugin_dir=PLUGIN_DIR, db_dir=DCONF_DB_DIR)
 
     def create(self, plugin_name, registry_path=None, keys=None):
-        """Create one plugin with detached, filtered data; return Result."""
+        """Create one handler with detached, filtered data; return Result."""
         try:
+            candidate = self._catalog.get(plugin_name)
+            if isinstance(candidate, BuiltinHandler):
+                from .builtin_execution import (
+                    BuiltinPlugin, prepare_builtin_data)
+                _, username = self._context(candidate)
+                if registry_path is not None:
+                    raise ValueError('Custom built-in paths are not supported')
+                data = select_handler_data(
+                    self._read_data(), candidate.branches, keys,
+                    selection_mode=candidate.selection_mode)
+                data = prepare_builtin_data(candidate, data)
+                cache = (self._get_file_cache(username)
+                         if 'file_cache' in candidate.extra else None)
+                return Result.ok_result(BuiltinPlugin(
+                    candidate, data, username, cache, self.execution_context))
             entry, context, username, branches, selected, factory, branch = self._prepare(
                 plugin_name, registry_path, keys)
-            data = self._select_data(self._read_data(), branches, selected)
+            mode = entry.selection_mode if self._discovered else 'exact'
+            data = select_handler_data(
+                self._read_data(), branches, selected,
+                selection_mode=mode, required_keys=entry.required_keys)
             cache = self._get_file_cache(username) if entry.file_cache else None
             args, kwargs = self._factory_arguments(
                 factory, data, username, cache, branch, registry_path is not None,
@@ -290,6 +341,13 @@ class ApplierPluginRunner:
         No retries, automatic rollback, elevation, or domain policy activation.
         """
         try:
+            candidate = self._catalog.get(plugin_name)
+            if (isinstance(candidate, BuiltinHandler) and
+                    not candidate.supported):
+                report = ApplierResult.not_implemented(candidate.name)
+                report.error = ('Explicit input is not supported: ' +
+                                candidate.name)
+                return Result(False, data=report, error=report.error)
             created = self.create(plugin_name, registry_path, keys)
             if not created:
                 raise RuntimeError(created.error)
@@ -314,5 +372,5 @@ class ApplierPluginRunner:
                         'skipped': result.skipped_count, 'error': error})
             return Result(ok, data=result, error=error)
         except (Exception, SystemExit) as exc:
-            error = str(exc)
+            error = str(exc) or type(exc).__name__
             return Result(False, data=ApplierResult.failed(plugin_name, error), error=error)
