@@ -41,7 +41,7 @@ from gpoa_lib.plugin_status import PluginStatusItem, PluginStatusResult
 class Probe(FrontendPlugin):
     def run(self):
         raise AssertionError('application must not run')
-    def _status(self):
+    def status(self):
         desired = self.dict_dconf_db['Software/Example/Status']['Flag']
         observed = Path(desired['path']).read_text()
         status = 'compliant' if observed == desired['expected'] else 'non_compliant'
@@ -109,7 +109,7 @@ class StatusExecutionTests(unittest.TestCase):
                    CHECKER.replace('class Probe(FrontendPlugin):', 'class Probe(FrontendPlugin):\n'
                                    "    def __init__(self, *args, **kwargs):\n        raise RuntimeError('secret-sentinel')"),
                    CHECKER.replace("observed = Path(desired['path']).read_text()", "raise RuntimeError('secret-sentinel')"),
-                   CHECKER.replace('def _status(self):', 'def status(self):').replace(
+                   CHECKER.replace(
                        "observed = Path(desired['path']).read_text()", "raise SystemExit('secret-sentinel')")]
         for source in sources:
             with self.subTest(source=sources.index(source)):

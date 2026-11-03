@@ -16,7 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <http://www.gnu.org/licenses/>.
 
-"""Compliance hooks are optional and never dispatch application."""
+"""Public compliance methods are optional and independent of application."""
 
 import unittest
 from unittest.mock import patch
@@ -43,33 +43,29 @@ class PluginStatusHookTests(unittest.TestCase):
         self.assertEqual(obj.apply().status, 'applied')
         self.assertTrue(obj.applied)
 
-    def test_valid_hook_reports_are_detached_and_revalidated(self):
+    def test_public_status_is_overridable_without_a_hidden_hook(self):
         result = PluginStatusResult('example', 'compliant', [
             PluginStatusItem('Software/Example/Flag', 'compliant', data={'observed': [True]})])
         obj = RunOnly()
-        with patch.object(obj, '_status', return_value=result):
-            report = obj.status()
-            self.assertTrue(report.is_compliant)
-            report.items[0].data['observed'].append(False)
-            self.assertEqual(result.items[0].data['observed'], [True])
-            result.metadata['bad'] = object()
-            self.assertEqual(obj.status().status, 'error')
+        with patch.object(obj, 'status', return_value=result):
+            self.assertIs(obj.status(), result)
+        self.assertFalse(getattr(FrontendPlugin.status, '__final__', False))
+        self.assertFalse(hasattr(FrontendPlugin, '_status'))
 
     def test_user_cancellation_is_not_a_verdict(self):
-        with patch.object(RunOnly, '_status', side_effect=KeyboardInterrupt):
+        with patch.object(RunOnly, 'status', side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 RunOnly().status()
 
-    def test_hook_failures_and_wrong_results_are_safe_errors(self):
+    def test_direct_calls_do_not_claim_the_runner_boundary(self):
         obj = RunOnly()
         for value in (None, True, False, ApplierResult.applied('legacy')):
-            with self.subTest(value=type(value).__name__), patch.object(obj, '_status', return_value=value):
-                report = obj.status()
-                self.assertEqual(report.status, 'error')
-                self.assertTrue(report.detail)
+            with self.subTest(value=type(value).__name__), patch.object(
+                    obj, 'status', return_value=value):
+                self.assertIs(obj.status(), value)
         for error in (RuntimeError('secret-token'), SystemExit('secret-token')):
-            with self.subTest(error=type(error).__name__), patch.object(obj, '_status', side_effect=error):
-                report = obj.status()
-                self.assertEqual(report.status, 'error')
-                self.assertNotIn('secret-token', report.detail)
+            with self.subTest(error=type(error).__name__), patch.object(
+                    obj, 'status', side_effect=error):
+                with self.assertRaises(type(error)):
+                    obj.status()
         self.assertFalse(hasattr(obj, 'applied'))

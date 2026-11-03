@@ -36,7 +36,7 @@ from gpoa_lib.plugin_status import PluginStatusItem, PluginStatusResult
 class Probe(FrontendPlugin):
     def run(self):
         raise AssertionError('apply must not run')
-    def _status(self):
+    def status(self):
         return PluginStatusResult('Probe', 'compliant', [
             PluginStatusItem(section + '/' + leaf, 'compliant', data={'received': value})
             for section, values in self.dict_dconf_db.items() for leaf, value in values.items()])
@@ -106,18 +106,31 @@ class ApplierPluginStatusTests(unittest.TestCase):
         self.assertEqual(report.status, 'not_implemented')
         self.assertEqual(report.items, ())
 
-    def test_default_hook_and_invalid_overrides_are_not_confirmed_compliance(self):
-        self.module.write_text(CHECKER.replace('def _status(self):', 'def unused_status(self):'))
+    def test_default_status_and_invalid_overrides_are_not_compliance(self):
+        self.module.write_text(CHECKER.replace(
+            'def status(self):', 'def unused_status(self):'))
         report = self.runner().status('example')
         self.assertEqual(report.status, 'not_implemented')
         self.assertEqual([item.status for item in report.items], ['not_implemented'])
         for value in ('None', 'True', 'False', "__import__('gpoa_lib').ApplierResult.applied('example')"):
-            source = ECHO.replace('    def _status(self):', '    def unused_status(self):')
+            source = ECHO.replace('    def status(self):',
+                                  '    def unused_status(self):')
             source = source.replace('class Probe(FrontendPlugin):',
                                      'class Probe(FrontendPlugin):\n    def status(self):\n        return ' + value)
             self.module.write_text(source)
             report = self.runner().status('example')
             self.assertEqual(report.status, 'error')
+
+    def test_worker_revalidates_mutated_public_status_reports(self):
+        self.module.write_text(ECHO.replace(
+            "return PluginStatusResult('Probe', 'compliant', [",
+            "report = PluginStatusResult('Probe', 'compliant', [").replace(
+            'def create_status_checker(',
+            "    report.metadata['invalid'] = object()\n"
+            "    return report\ndef create_status_checker("))
+        report = self.runner().status('example', keys=[KEY])
+        self.assertEqual(report.status, 'error')
+        self.assertEqual([item.key for item in report.items], [KEY])
 
     def test_native_dconf_input_and_literal_user_database_names_have_no_fallback(self):
         self.module.write_text(ECHO)

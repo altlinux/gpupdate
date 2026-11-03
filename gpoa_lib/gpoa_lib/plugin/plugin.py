@@ -24,7 +24,7 @@ from .plugin_log import PluginLog
 from ..storage.dconf_registry import Dconf_registry
 from ..applier_result import ApplierResult, ItemStatus
 from ..execution_context import policy_context
-from ..plugin_status import PluginStatusResult, STATUS_ERROR, STATUS_NOT_IMPLEMENTED
+from ..plugin_status import PluginStatusResult, STATUS_NOT_IMPLEMENTED
 
 
 def _serialize_result(result):
@@ -80,25 +80,13 @@ class plugin(ABC):
     def execution_context(self):
         return self._execution_context
 
-    @final
     def status(self):
-        """Observe compliance, independently of application.
+        """Override to observe compliance, independently of application.
 
-        Whole-call deadlines and read-only construction are provided by
-        ApplierPluginRunner.status(), not by calling an existing object.
+        ApplierPluginRunner.status() owns validation, exception handling,
+        identity setup and deadlines. Direct calls have no such boundary.
+        Run-only plugins need not implement this optional method.
         """
-        try:
-            result = self._status()
-            if type(result) is not PluginStatusResult:
-                raise TypeError('Expected PluginStatusResult')
-            return PluginStatusResult.from_dict(result.to_dict())
-        except (Exception, SystemExit) as exc:
-            # Exception text can contain policy values or file contents.
-            return PluginStatusResult(type(self).__name__, STATUS_ERROR,
-                                      detail='Status checker failed ({})'.format(type(exc).__name__))
-
-    def _status(self):
-        """Optional compliance hook; old run-only plugins remain usable."""
         return PluginStatusResult(self.plugin_name, STATUS_NOT_IMPLEMENTED,
                                   detail='This plugin has no compliance checker')
 

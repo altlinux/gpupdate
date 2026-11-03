@@ -18,8 +18,8 @@
 
 """Reference-only read-only checker, not a production security measure.
 
-No automatic registration. A trusted external entrypoint may explicitly
-re-export create_status_checker. Each selected value is a nonempty list of
+No packaged production route. A trusted entrypoint may declare its branches
+and re-export create_status_checker. Each selected value is a nonempty list of
 {path, mode, optional uid/gid} rules. Only filesystem metadata is observed:
 this does not certify file contents, ACLs, daemon runtime or boot state.
 """
@@ -97,7 +97,7 @@ class FileMetadataChecker(FrontendPlugin):
     def run(self, **kwargs):
         raise NotImplementedError('This reference checker has no application handler')
 
-    def _status(self):
+    def status(self):
         items = [_inspect(section + '/' + leaf, rules)
                  for section, values in self.dict_dconf_db.items() for leaf, rules in values.items()]
         return aggregate_status(self.plugin_name, [item.key for item in items], items, metadata={
