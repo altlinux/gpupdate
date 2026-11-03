@@ -789,10 +789,10 @@ Return the list of available applier names.
 
 `gpoa_lib.applier_plugin_runner`
 
-Explicit administrative execution of one **registered external plugin**.
-This is separate from the built-in `ApplierRunner` and the normal GPO
-`plugin_manager`. Their behavior and domain `Plugins`/`PluginsList` switches
-are unchanged. Callers must explicitly use this new API to dispatch plugins.
+Explicit administrative execution of built-in appliers and installed plugins.
+The default catalog combines packaged routes with trusted installed metadata;
+callers need not register handlers. Ordinary `ApplierRunner`, `plugin_manager`
+and domain `Plugins`/`PluginsList` behavior remain unchanged.
 
 ### Constructor
 
@@ -800,7 +800,8 @@ are unchanged. Callers must explicitly use this new API to dispatch plugins.
 ApplierPluginRunner(db_name=None, uid=None, data=None, force=False,
                     registrations=None)
 PluginRegistration(name, module, branches, contexts=('machine',), file_cache=False,
-                   activation_contract='independent', status_factory=None)
+                   activation_contract='independent', status_factory=None,
+                   selection_mode='branch', required_keys=())
 ```
 
 - `data`: section dictionary; takes precedence over `db_name`, even when empty.
@@ -817,11 +818,17 @@ PluginRegistration(name, module, branches, contexts=('machine',), file_cache=Fal
   Real and effective UIDs must match; mixed identities are rejected before
   importing the plugin or calling its factory. This restriction does not apply
   to machine context, which retains the caller's current privileges.
-- `registrations`: trusted application configuration, not policy data.
-  The catalog is empty by default. The caller supplies each plugin's name,
-  entrypoint module, readable branches and supported contexts explicitly.
-  Registrations affect this runner only; the library does not hard-code plugin
-  names or policy keys and does not discover plugins through GPO switches.
+- `registrations=None`: inspect installed Python plugins under
+  `/usr/lib/gpoa/plugins` and include packaged built-ins. Explicit registrations
+  instead select an isolated plugin-only catalog, including an empty catalog
+  for `registrations=[]`. Policy data never supplies executable routes.
+- `selection_mode='branch'`: the writer requires its complete configured input;
+  discovered handlers reject a truncated selection. Declare `'exact'` only when
+  the plugin can safely apply selected values without replacing omitted ones.
+  Legacy named calls with explicit registrations retain their filtering rules.
+- `required_keys=()`: exact application dependencies within declared branches.
+  They must already be selected and present; the SDK never adds them silently.
+  Read-only checks do not expand their selection to application dependencies.
 - `module`: a simple entrypoint basename in `/usr/lib/gpoa/plugins`, not an
   arbitrary filesystem path or import expression. Only the selected trusted
   entrypoint is loaded. Application methods cache modules and their Python
@@ -848,19 +855,66 @@ need no change. An independent legacy `**kwargs` factory receives no new context
 keyword unless it declares that parameter explicitly. A `'context'` registration
 may opt in through `**kwargs`. Normal GPO plugin-manager calls still default to policy mode.
 
+### Plugin discovery from Python
+
+The SDK inspects `*.py` entrypoints in `/usr/lib/gpoa/plugins`, without importing
+them or calling factories/constructors. No extra registration file is required.
+It associates factory returns with their classes and reads literal
+`registry_branches`; legacy `_registry_branch`, `__registry_path` and related
+branch attributes are also recognized. Module-level declarations are supported
+for explicit re-exports and factories whose class binding is not static.
+
+Optional class/module attributes describe only implemented capabilities:
+
+```python
+registry_branches = ('Software/BaseALT/Policies/Example',)
+selection_mode = 'exact'
+required_keys = ('Software/BaseALT/Policies/Example/Enabled',)
+activation_contract = 'context'
+requires_file_cache = False
+```
+
+The catalog name is the module basename without a trailing `_applier`.
+Machine/User contexts follow nonempty factories; a common `create_plugin`
+defaults to Machine unless `contexts` is explicitly declared. A no-op User
+factory does not advertise User support. Defining/re-exporting the separate
+`create_status_checker` opts into observation; a class's `status()` alone does
+not. The optional `status_factory` module attribute can name another declared
+read-only factory. Declaring `exact` cannot make an unsafe writer safe.
+
+Inspection accepts up to 256 Python modules, each up to 1 MiB. The directory
+and modules must be trusted, owned by root or the caller, not symlinks or
+group/world-writable. Broken, non-static or ambiguous descriptions are excluded
+with `discovery_errors()` diagnostics. A route conflict raises `ValueError`;
+there is no first-match dispatch or hard-coded list of external plugin names.
+External `dm_applier` replaces the packaged DM fallback. Create a new runner
+after changing installed code; instances retain their catalog snapshot.
+
+`list_handlers(detailed=True)` returns detached descriptions: `name`, `kind`,
+`module`, `branches`, `contexts`, `factories`, `entities`, `selection_mode`,
+`required_keys`, `application_supported`, `status_factory`. This is information
+about declared entrypoints, not proof that a runtime operation will succeed.
+
 ### Methods
 
 | Method | Result |
 |--------|--------|
 | `list_plugins()` | Registered names; does not check package availability or import code. |
+| `list_handlers(detailed=False)` | Names, or detached branch/entity/factory descriptions with `detailed=True`. |
+| `discovery_errors()` | Diagnostics for installed modules excluded from automatic routing. |
 | `resolve(key_or_prefix)` | Registered name or `None`; raises `ValueError` for ambiguous routes. |
 | `check(plugin_name, registry_path=None, keys=None)` | `Result` with routing, context and factory-signature validation. Does not read policy data, construct a plugin, or call its handler. Importing trusted code is still executable activity. |
 | `create(plugin_name, registry_path=None, keys=None)` | `Result` containing one `plugin`/`FrontendPlugin`; constructors are executed, so this is not a dry-run. |
-| `run(plugin_name, registry_path=None, keys=None)` | `Result` containing the structured execution outcome. |
-| `status(plugin_name, registry_path=None, keys=None, *, timeout=5.0)` | Direct `PluginStatusResult` with fresh compliance observations; no application preflight. |
+| `run(plugin_name, registry_path=None, keys=None)` | `Result` with the structured application report. |
+| `status(plugin_name, registry_path=None, keys=None, *, timeout=5.0)` | Fresh `PluginStatusResult` without application. |
 
 Registry paths accept a leading slash, backslashes and case-insensitive
 matching, with component boundaries. Values themselves are not normalized.
+`ApplierPluginRunner.resolve(key)` uses the default installed catalog without
+importing handlers. `runner.resolve(key)` uses that runner's catalog snapshot.
+Packaged routes currently support Machine execution; unsupported User requests
+are rejected rather than invoking a Machine writer. The legacy package helper
+does not honor this API's detached input and returns `not_implemented`.
 `keys` is a nonempty list/tuple of **exact value paths**. Missing, duplicate or
 out-of-branch selections fail before construction; `keys=[]` never means all.
 Omitting `keys` selects all configured values in the registered branches, not
