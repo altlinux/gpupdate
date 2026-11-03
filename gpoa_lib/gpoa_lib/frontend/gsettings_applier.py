@@ -71,7 +71,9 @@ class gsettings_applier(applier_frontend):
     __override_old_file = '0_policy.gschema.override'
 
 
-    def __init__(self, storage, file_cache):
+    def __init__(self, storage, file_cache, *, execution_context=None):
+        from ..execution_context import policy_context
+        self.execution_context = policy_context(execution_context)
         self.storage = storage
         self.file_cache = file_cache
         gsettings_filter = '{}%'.format(self.__registry_branch)
@@ -86,6 +88,7 @@ class gsettings_applier(applier_frontend):
               self.storage
             , self.__module_name
             , self.__module_experimental
+            , execution_context=self.execution_context
         )
 
     def update_file_cache(self, data):
@@ -160,6 +163,8 @@ class gsettings_applier(applier_frontend):
             )
         except Exception:
             log('E48')
+            if self.execution_context.is_explicit:
+                raise
 
         Dconf_registry.dconf_update()
 
@@ -328,4 +333,3 @@ class gsettings_applier_user(DualContextApplier):
         except Exception as exc:
             logdata = {'exception': str(exc)}
             log('E50', logdata)
-
