@@ -105,8 +105,9 @@ Explicit не даёт привилегий и не заменяет валид�
 
 Соответствие отделено от применения: `check()` проверяет доступность применения,
 не состояние ОС. Старые run-only плагины остаются допустимыми и по умолчанию
-возвращают `not_implemented`. Реализуйте `_status()` с `PluginStatusResult`, не
-`ApplierResult` или bool; не переопределяйте final-style wrapper `status()`.
+возвращают `not_implemented`. Реализуйте публичный `status()`, возвращающий
+`PluginStatusResult`, не `ApplierResult` или bool. Проверку отчёта и обработку
+исключений выполняет SDK при вызове через `ApplierPluginRunner.status()`.
 Используйте свежие наблюдения, не `enabled`, `force` или историю применения как
 доказательство. Учтите каждый выбранный ключ через `aggregate_status`: `partial`
 означает полностью проверенную смесь, не неполное покрытие.
@@ -433,7 +434,7 @@ cp my_plugin.mo /usr/lib/gpoa/plugins/locale/ru/LC_MESSAGES/my_plugin.mo
 - **`apply()`** - выполнение с текущими привилегиями (финальный)
 - **`apply_user(username)`** - выполнение с привилегиями пользователя (финальный)
 - **`status()`** - проверка и возврат необязательного отчёта соответствия (final-style wrapper)
-- **`_status()`** - необязательный read-only hook; по умолчанию возвращает `not_implemented`
+- **`status()`** - проверка и возврат необязательного отчёта соответствия (final-style wrapper)
 - **`get_dict_registry(prefix='')`** - получение данных из реестра
 - **`_init_plugin_log(message_dict=None, locale_dir=None, domain=None)`** - инициализация логгера
 - **`log(message_code, data=None)`** - логирование с кодами сообщений

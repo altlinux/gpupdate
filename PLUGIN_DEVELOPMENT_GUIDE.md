@@ -103,8 +103,9 @@ dependencies, context support or external authorization.
 
 Compliance is separate from application: `check()` validates application
 availability, not OS state. Existing run-only plugins remain valid and default
-to `not_implemented`. Implement `_status()` returning `PluginStatusResult`, not
-an `ApplierResult` or boolean; do not override the final-style `status()` wrapper.
+to `not_implemented`. Override public `status()` to return `PluginStatusResult`,
+not `ApplierResult` or bool. The SDK validates reports and handles exceptions
+when called through `ApplierPluginRunner.status()`.
 Use fresh observations, never `enabled`, `force` or previous apply history as
 evidence. Account for every selected key with `aggregate_status`; `partial`
 means a fully checked mixture, not missing coverage.
@@ -432,7 +433,7 @@ cp my_plugin.mo /usr/lib/gpoa/plugins/locale/ru/LC_MESSAGES/my_plugin.mo
 - **`apply()`** - execute with current privileges (final)
 - **`apply_user(username)`** - execute with user privileges (final)
 - **`status()`** - validate and return the optional compliance report (final-style wrapper)
-- **`_status()`** - optional read-only hook; returns `not_implemented` by default
+- **`status()`** - validate and return the optional compliance report (final-style wrapper)
 - **`get_dict_registry(prefix='')`** - get registry data
 - **`_init_plugin_log(message_dict=None, locale_dir=None, domain=None)`** - initialize logger
 - **`log(message_code, data=None)`** - logging with message codes
