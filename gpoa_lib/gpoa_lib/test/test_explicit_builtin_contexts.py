@@ -11,6 +11,7 @@ CASES = {
     'control': ('Software/BaseALT/Policies/Control', {'Flag': '1'}, False),
     'systemd': ('Software/BaseALT/Policies/SystemdUnits', {'Flag': '1'}, False),
     'chromium': ('Software/Policies/Google/Chrome', {'Flag': '1'}, True),
+    'firefox': ('Software/Policies/Mozilla/Firefox', {'Flag': '1'}, True),
 }
 
 

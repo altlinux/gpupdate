@@ -42,7 +42,7 @@ class firefox_applier(applier_frontend):
     __registry_branch = 'Software/Policies/Mozilla/Firefox'
     __firefox_policies = '/etc/firefox/policies'
 
-    def __init__(self, storage, username):
+    def __init__(self, storage, username, *, execution_context=None):
         self.storage = storage
         self.username = username
         self._is_machine_name = is_machine_name(self.username)
@@ -54,6 +54,7 @@ class firefox_applier(applier_frontend):
               self.storage
             , self.__module_name
             , self.__module_experimental
+            , execution_context=execution_context
         )
 
 
