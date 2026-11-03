@@ -52,7 +52,8 @@ def builtin_handlers():
     specs = (
         BuiltinHandler('control', 'frontend.control_applier',
                        'control_applier', (BASE + 'Control',),
-                       selection_mode='exact'),
+                       selection_mode='exact',
+                       status_factory='create_control_checker'),
         BuiltinHandler('systemd', 'frontend.systemd_applier',
                        'systemd_applier', (BASE + 'SystemdUnits',),
                        selection_mode='exact'),

@@ -69,7 +69,8 @@ def _prepare(entry, uid, registry_path, keys, timeout):
     return branches, selected
 
 
-def observe_in_worker(entry, data, username, branches, keys, *, plugin_dir):
+def observe_in_worker(entry, data, username, branches, keys, *, plugin_dir,
+                      builtin_name=None):
     """Invoke only a declared public checker, after worker identity setup."""
     from . import applier_plugin_runner as api
     from .plugin.plugin import plugin as PluginBase
@@ -78,7 +79,18 @@ def observe_in_worker(entry, data, username, branches, keys, *, plugin_dir):
     try:
         api.PLUGIN_DIR = Path(plugin_dir)
         runner = api.ApplierPluginRunner(registrations=[entry])
-        module = runner._load_module(entry)
+        if builtin_name is not None:
+            import importlib
+            from .handler_catalog import builtin_handlers
+            spec = builtin_handlers().get(builtin_name)
+            if (spec is None or entry.name != spec.name or
+                    entry.status_factory != spec.status_factory or
+                    entry.branches != spec.branches or
+                    entry.contexts != spec.contexts):
+                raise ValueError('Invalid built-in checker route')
+            module = importlib.import_module('gpoa_lib.builtin_status')
+        else:
+            module = runner._load_module(entry)
         stage = 'factory'
         factory = getattr(module, entry.status_factory, None)
         if not callable(factory):
@@ -123,7 +135,8 @@ def check_in_worker(request, username, send):
         sent_keys = True
         result = observe_in_worker(
             entry, data, username, request['branches'], keys,
-            plugin_dir=request['plugin_dir'])
+            plugin_dir=request['plugin_dir'],
+            builtin_name=request.get('builtin'))
         send(result.to_dict())
     except (Exception, SystemExit) as exc:
         if not sent_keys:
@@ -300,9 +313,10 @@ def _exchange(request, deadline, branches, selected):
                 os.close(wfd)
 
 
-def execute_status(entry, data=None, db_name=None, uid=None, registry_path=None, keys=None,
-                   *, timeout=DEFAULT_TIMEOUT, plugin_dir=Path('/usr/lib/gpoa/plugins'),
-                   db_dir=Path('/etc/dconf/db')):
+def execute_status(entry, data=None, db_name=None, uid=None, registry_path=None,
+                   keys=None, *, timeout=DEFAULT_TIMEOUT,
+                   plugin_dir=Path('/usr/lib/gpoa/plugins'),
+                   db_dir=Path('/etc/dconf/db'), builtin_name=None):
     """Private SDK boundary; all plugin code and blocking readers run in exec."""
     started = time.monotonic()
     selected = None
@@ -310,10 +324,16 @@ def execute_status(entry, data=None, db_name=None, uid=None, registry_path=None,
         branches, selected = _prepare(entry, uid, registry_path, keys, timeout)
         deadline = started + timeout
         if entry.status_factory is None:
+            if selected:
+                return aggregate_status(
+                    entry.name, selected, [], status=STATUS_NOT_IMPLEMENTED,
+                    detail='No read-only status factory is declared')
             return PluginStatusResult(entry.name, STATUS_NOT_IMPLEMENTED,
                                       detail='No read-only status factory is registered; source was not read')
-        request = {'entry': asdict(entry), 'data': data, 'db_name': db_name, 'uid': uid,
-                   'branches': branches, 'keys': selected, 'plugin_dir': str(plugin_dir), 'db_dir': str(db_dir)}
+        request = {'entry': asdict(entry), 'data': data, 'db_name': db_name,
+                   'uid': uid, 'branches': branches, 'keys': selected,
+                   'plugin_dir': str(plugin_dir), 'db_dir': str(db_dir),
+                   'builtin': builtin_name}
         # Registration tuples are trusted metadata, not implicit conversions of
         # policy values. Policy list/dict/scalar types remain exact JSON types.
         request['entry']['branches'] = list(entry.branches)

@@ -53,7 +53,12 @@ class BuiltinStatusTests(unittest.TestCase):
         self.assertTrue(report)
         self.assertEqual(query.call_args.args, ('dvd+rw-format',))
 
-
+    def test_missing_capability_covers_explicit_keys_without_source(self):
+        branch = 'Software/BaseALT/Policies/SystemdUnits'
+        report = ApplierPluginRunner(data=object()).status(
+            'systemd', keys=[branch + '/first', branch + '/second'])
+        self.assertEqual(report.status, 'not_implemented')
+        self.assertEqual(len(report.items), 2)
 
     def test_fresh_control_readback_with_a_fixture_executable(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -83,3 +88,15 @@ class BuiltinStatusTests(unittest.TestCase):
                 second = runner.status('control_fixture')
             self.assertEqual(second.status, 'non_compliant')
             self.assertEqual(state.read_text(), 'disabled')
+
+    def test_builtin_status_does_not_construct_an_application_runner(self):
+        with patch('gpoa_lib.builtin_execution.BuiltinPlugin',
+                   side_effect=AssertionError('apply constructor')), patch(
+                'gpoa_lib.applier_plugin_runner.ApplierPluginRunner.create',
+                side_effect=AssertionError('application preflight')):
+            # The selected value is rejected before executing any command.
+            runner = ApplierPluginRunner(data={BRANCH: {'invalid': True}})
+            report = runner.status('control', keys=[BRANCH + '/invalid'])
+        self.assertEqual(report.status, 'error')
+        self.assertEqual([item.key for item in report.items],
+                         [BRANCH + '/invalid'])

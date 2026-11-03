@@ -104,7 +104,6 @@ class ApplierPluginRunner:
         """List registered names, not a claim that their packages are installed."""
         return [entry.name for entry in self._registrations.values()]
 
-
     def list_handlers(self, *, detailed=False):
         """List catalog names; resolution is not proof of execution support."""
         if detailed:
@@ -115,8 +114,6 @@ class ApplierPluginRunner:
     def discovery_errors(self):
         """Explain installed modules excluded from automatic routing."""
         return [dict(error) for error in self._catalog.errors]
-
-
 
     def _context(self, entry):
         context = 'machine' if self.uid is None else 'user'
@@ -281,9 +278,15 @@ class ApplierPluginRunner:
             self._file_cache_username = username
         return self._file_cache
 
+    def status(self, plugin_name, registry_path=None, keys=None, *,
+               timeout=5.0):
+        """Return fresh, bounded compliance observations, never application.
 
-    def status(self, plugin_name, registry_path=None, keys=None, *, timeout=5.0):
-        """Observe a declared plugin without application construction."""
+        Only a declared read-only status factory is eligible. Do not route
+        through check/create/run: they import cached application modules and
+        may construct stateful appliers or file caches under the caller's UID.
+        ``force`` does not affect observations; errors are compliance reports.
+        """
         from .plugin_status import PluginStatusResult, STATUS_ERROR
         from .status_execution import execute_status
 
@@ -292,13 +295,19 @@ class ApplierPluginRunner:
         except ValueError:
             return PluginStatusResult('unknown', STATUS_ERROR,
                                       detail='Unknown handler registration')
+        builtin_name = None
         if isinstance(entry, BuiltinHandler):
-            entry = PluginRegistration(entry.name, 'builtin_status',
-                                       entry.branches, entry.contexts)
-        return execute_status(
-            entry, data=self._data, db_name=self.db_name, uid=self.uid,
-            registry_path=registry_path, keys=keys, timeout=timeout,
-            plugin_dir=PLUGIN_DIR, db_dir=DCONF_DB_DIR)
+            if registry_path is not None:
+                return PluginStatusResult(entry.name, STATUS_ERROR,
+                    detail='Custom built-in status paths are not supported')
+            builtin_name = entry.name
+            entry = PluginRegistration(
+                entry.name, 'builtin_status', entry.branches, entry.contexts,
+                status_factory=entry.status_factory)
+        return execute_status(entry, data=self._data, db_name=self.db_name, uid=self.uid,
+                              registry_path=registry_path, keys=keys, timeout=timeout,
+                              plugin_dir=PLUGIN_DIR, db_dir=DCONF_DB_DIR,
+                              builtin_name=builtin_name)
 
     def create(self, plugin_name, registry_path=None, keys=None):
         """Create one handler with detached, filtered data; return Result."""
