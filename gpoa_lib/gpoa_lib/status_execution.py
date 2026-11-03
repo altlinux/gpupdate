@@ -69,32 +69,21 @@ def _prepare(entry, uid, registry_path, keys, timeout):
     return branches, selected
 
 
-def check_in_worker(request, username, send):
-    """Read, select and construct only after the exec bootstrap sets identity."""
+def observe_in_worker(entry, data, username, branches, keys, *, plugin_dir):
+    """Invoke only a declared public checker, after worker identity setup."""
     from . import applier_plugin_runner as api
     from .plugin.plugin import plugin as PluginBase
-    from .storage.policy_source import read_policy_data, select_policy_data
 
-    entry = PluginRegistration(**request['entry'])
-    keys, sent_keys, stage = None, False, 'source'
+    stage = 'import'
     try:
-        data = select_policy_data(read_policy_data(request['data'], request['db_name'], request['uid'],
-                                                   db_dir=Path(request['db_dir'])),
-                                  request['branches'], request['keys'])
-        keys = request['keys'] if request['keys'] is not None else [
-            section + '/' + leaf for section, values in data.items() for leaf in values]
-        keys = _selected_status_keys(keys)
-        send(keys)
-        sent_keys = True
-        stage = 'import'
-        api.PLUGIN_DIR = Path(request['plugin_dir'])
+        api.PLUGIN_DIR = Path(plugin_dir)
         runner = api.ApplierPluginRunner(registrations=[entry])
         module = runner._load_module(entry)
         stage = 'factory'
         factory = getattr(module, entry.status_factory, None)
         if not callable(factory):
             raise TypeError('Missing status factory')
-        branch = request['branches'][0] if len(request['branches']) == 1 else None
+        branch = branches[0] if len(branches) == 1 else None
         obj = factory(data, username=username, registry_path=branch,
                       execution_context=runner.execution_context)
         if not isinstance(obj, PluginBase) or obj.execution_context is not runner.execution_context:
@@ -107,13 +96,40 @@ def check_in_worker(request, username, send):
             raise TypeError('Expected PluginStatusResult')
         stage = 'report'
         result = PluginStatusResult.from_dict(result.to_dict())
-        result = aggregate_status(entry.name, keys, result.items, status=result.status,
-                                  detail=result.detail, metadata=result.metadata)
+        return aggregate_status(entry.name, keys, result.items,
+                                status=result.status, detail=result.detail,
+                                metadata=result.metadata)
+    except (Exception, SystemExit) as exc:
+        return _failure(entry.name, 'Status {} failed ({})'.format(
+            stage, type(exc).__name__), keys)
+
+
+def check_in_worker(request, username, send):
+    """Read, select and construct only after worker identity setup."""
+    from .storage.policy_source import read_policy_data, select_policy_data
+
+    entry = PluginRegistration(**request['entry'])
+    keys, sent_keys = None, False
+    try:
+        data = select_policy_data(read_policy_data(
+            request['data'], request['db_name'], request['uid'],
+            db_dir=Path(request['db_dir'])),
+            request['branches'], request['keys'])
+        keys = request['keys'] if request['keys'] is not None else [
+            section + '/' + leaf for section, values in data.items()
+            for leaf in values]
+        keys = _selected_status_keys(keys)
+        send(keys)
+        sent_keys = True
+        result = observe_in_worker(
+            entry, data, username, request['branches'], keys,
+            plugin_dir=request['plugin_dir'])
         send(result.to_dict())
     except (Exception, SystemExit) as exc:
         if not sent_keys:
             send([])
-        result = _failure(entry.name, 'Status {} failed ({})'.format(stage, type(exc).__name__), keys)
+        result = _failure(entry.name, 'Status source failed ({})'.format(
+            type(exc).__name__), keys)
         send(result.to_dict())
 
 
