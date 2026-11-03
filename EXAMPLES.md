@@ -6,6 +6,32 @@ has a separate lifecycle and does not apply or repair configuration.
 Plugin skeletons below report `not_implemented` until their operation is implemented;
 legacy `True`/`None` must not be mistaken for a successful standalone result.
 
+## Mixed appliers and plugins by registry keys
+
+The caller supplies keys, not handler names. This example requires an installed
+plugin whose Python code declares the `Software/BaseALT/Policies/Example` route,
+as described in the plugin development guide, and values in the selected DB.
+Missing routes abort application preflight instead of silently skipping keys.
+
+```python
+from gpoa_lib import ApplierPluginRunner
+
+keys = [
+    'Software/BaseALT/Policies/Control/sshd-gssapi-auth',
+    'Software/BaseALT/Policies/Example/Setting',
+]
+runner = ApplierPluginRunner(db_name='local')
+application = runner.run(keys=keys)  # Real application; no automatic rollback.
+print(application.data.to_dict())  # Includes partial/failed handler reports.
+
+# Separate read-only call; success of the previous call proves no compliance.
+compliance = runner.status(keys=keys)
+print(compliance.to_dict())
+```
+
+Whole-branch writers reject incomplete configured input. A plugin with no
+checker produces `not_implemented` for its keys, not a successful observation.
+
 ## Control Applier Examples
 
 ### Method 1: ApplierRunner from dconf database
