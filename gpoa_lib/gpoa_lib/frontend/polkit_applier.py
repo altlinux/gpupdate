@@ -44,7 +44,7 @@ class polkit_applier(applier_frontend):
         __registry_locks_branch : ['47-alt_group_policy_permissions', {}]
     }
 
-    def __init__(self, storage):
+    def __init__(self, storage, *, execution_context=None):
         self.__polkit_map = deepcopy(self.__polkit_map)
         self.storage = storage
         deny_all_win = None
@@ -108,6 +108,7 @@ class polkit_applier(applier_frontend):
               self.storage
             , self.__module_name
             , self.__module_experimental
+            , execution_context=execution_context
         )
 
     def apply(self):

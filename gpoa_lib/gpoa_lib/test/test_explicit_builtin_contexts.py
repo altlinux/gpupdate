@@ -16,6 +16,7 @@ CASES = {
                     {'Flag': '1'}, True),
     'yandex_browser': ('Software/Policies/YandexBrowser', {'Flag': '1'}, True),
     'kde': ('Software/BaseALT/Policies/KDE', {'Flag': '1'}, False),
+    'polkit': ('Software/BaseALT/Policies/Polkit', {'Flag': 'Yes'}, False),
 }
 
 
