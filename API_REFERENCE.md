@@ -893,7 +893,7 @@ def create_status_checker(data, *, username=None, registry_path=None,
 
 The factory must forward that same context to the base constructor and leave
 `file_cache=None`, even if the registration requests an application cache.
-Imports, factory, constructor and `_status()` must be read-only: no managed-file
+Imports, factory, constructor and `status()` must be read-only: no managed-file
 writes, storage compilation, cache, new session bus or dconf service. This is a
 contract for **trusted executable code**, not an OS sandbox or a write filter.
 It does not make arbitrary legacy constructors safe. The reference checker in
@@ -1009,19 +1009,16 @@ Apply the plugin with user privileges using `with_privileges()`.
 
 **Returns:** result of `run()` on success, `False` on failure.
 
-#### `status()` *(final-style wrapper)* / `_status()` *(optional hook)*
+#### `status()` *(optional, overridable)*
 
-Override `_status()`, not `status()`, to return `PluginStatusResult` from current
-observations. The default is `not_implemented`; `run()` remains abstract, so old
-run-only subclasses remain valid. The wrapper detaches and validates the result,
-turns exceptions/`SystemExit` and wrong return types into safe `error` reports,
-and preserves `KeyboardInterrupt`. Application return values and `check()` are
-not compliance verdicts.
+Override public `status()` to return `PluginStatusResult` from fresh observations.
+The default is `not_implemented`; `run()` remains abstract, so old run-only
+subclasses remain valid. Application outcomes and `check()` are not compliance
+verdicts.
 
-A direct call on an existing object does **not** isolate its prior imports or
-constructor, establish user identity, enforce whole-call deadlines or verify
-selected-key coverage. Use `ApplierPluginRunner.status()` for that lifecycle.
-Even a subclass overriding the wrapper cannot bypass SDK report validation.
+Report validation, detachment, safe exception handling, user identity, whole-call
+deadlines and selection coverage belong to `ApplierPluginRunner.status()`.
+Direct calls on an existing object do not provide those guarantees.
 
 #### `get_dict_registry(prefix='')` *(final)*
 
