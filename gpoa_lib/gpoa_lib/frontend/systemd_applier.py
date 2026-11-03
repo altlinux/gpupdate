@@ -29,13 +29,14 @@ class systemd_applier(applier_frontend):
     __module_enabled = True
     __registry_branch = 'Software/BaseALT/Policies/SystemdUnits'
 
-    def __init__(self, storage):
+    def __init__(self, storage, *, execution_context=None):
         self.storage = storage
         self.systemd_unit_settings = self.storage.filter_hklm_entries(self.__registry_branch)
         self.__module_enabled = check_enabled(
               self.storage
             , self.__module_name
             , self.__module_experimental
+            , execution_context=execution_context
         )
 
     def run(self):
@@ -97,4 +98,3 @@ class systemd_applier_user(DualContextApplier):
 
     def admin_context_apply(self):
         pass
-

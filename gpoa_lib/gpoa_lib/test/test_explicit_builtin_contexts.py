@@ -9,6 +9,7 @@ from gpoa_lib import ExecutionContext, StorageAdapter
 
 CASES = {
     'control': ('Software/BaseALT/Policies/Control', {'Flag': '1'}, False),
+    'systemd': ('Software/BaseALT/Policies/SystemdUnits', {'Flag': '1'}, False),
 }
 
 
