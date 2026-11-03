@@ -24,7 +24,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from gpoa_lib import ApplierPluginRunner, PluginRegistration
+from gpoa_lib import ApplierPluginRunner
 
 
 BRANCH = 'Software/Example/FileMetadata'
@@ -39,17 +39,18 @@ class StatusExampleTests(unittest.TestCase):
         self.path = self.directory / 'protected'
         self.path.write_bytes(b'contents-must-not-be-returned')
         self.path.chmod(0o640)
-        (self.directory / 'fixture.py').write_text('from gpoa_lib.status_example import create_status_checker\n')
+        (self.directory / 'fixture.py').write_text(
+            'from gpoa_lib.status_example import create_status_checker\n'
+            'registry_branches = (' + repr(BRANCH) + ',)\n')
         install = patch('gpoa_lib.applier_plugin_runner.PLUGIN_DIR', self.directory)
         install.start()
         self.addCleanup(install.stop)
         self.rules = [{'path': str(self.path), 'mode': 0o640, 'uid': os.getuid(), 'gid': os.getgid()}]
 
     def status(self, values=None):
-        registration = PluginRegistration('file_metadata', 'fixture', (BRANCH,),
-                                          status_factory='create_status_checker')
-        return ApplierPluginRunner(data={BRANCH: {'RequiredFiles': self.rules} if values is None else values},
-                                   registrations=[registration]).status('file_metadata')
+        data = {BRANCH: {'RequiredFiles': self.rules}
+                if values is None else values}
+        return ApplierPluginRunner(data=data).status('fixture')
 
     def test_metadata_checker_observes_drift_without_changing_the_file(self):
         before = self.path.read_bytes()
@@ -119,7 +120,8 @@ class StatusExampleTests(unittest.TestCase):
         report = self.status()
         self.assertTrue(report.is_compliant, report.detail)
         self.assertEqual(snapshot(), before)
-        self.assertEqual(set(self.directory.iterdir()), {self.path, self.directory / 'fixture.py'})
+        self.assertEqual(set(self.directory.iterdir()), {
+            self.path, self.directory / 'fixture.py'})
         identity = report.metadata['import_identity']
         self.assertEqual((identity['uid'], identity['euid'], identity['gid']),
                          (os.getuid(), os.geteuid(), os.getgid()))
