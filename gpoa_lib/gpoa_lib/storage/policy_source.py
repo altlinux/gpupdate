@@ -114,3 +114,20 @@ def select_policy_data(data, branches, keys=None):
         section, leaf, value = values[key]
         result.setdefault(section, {})[leaf] = copy.deepcopy(value)
     return result
+
+
+def select_handler_data(data, branches, keys=None, *,
+                        selection_mode='exact'):
+    """Do not truncate the input of a whole-branch configuration writer."""
+    selected = select_policy_data(data, branches, keys)
+    selected_keys = {
+        (section + '/' + leaf).casefold()
+        for section, values in selected.items() for leaf in values}
+    if keys is not None and selection_mode == 'branch':
+        complete = select_policy_data(data, branches)
+        complete_keys = {
+            (section + '/' + leaf).casefold()
+            for section, values in complete.items() for leaf in values}
+        if selected_keys != complete_keys:
+            raise ValueError('Handler requires all configured branch keys')
+    return selected

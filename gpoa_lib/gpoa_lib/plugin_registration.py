@@ -42,6 +42,7 @@ class PluginRegistration:
     file_cache: bool = False
     activation_contract: str = 'independent'
     status_factory: str = None
+    selection_mode: str = 'branch'
 
     def __post_init__(self):
         for value in (self.name, self.module):
@@ -59,5 +60,7 @@ class PluginRegistration:
         if self.status_factory is not None and (type(self.status_factory) is not str or
                                                 not _IDENTIFIER.fullmatch(self.status_factory)):
             raise ValueError('status_factory must be a simple factory name or None')
+        if self.selection_mode not in ('exact', 'branch'):
+            raise ValueError('selection_mode must be exact or branch')
         object.__setattr__(self, 'branches', tuple(normalize_path(b) for b in self.branches))
         object.__setattr__(self, 'contexts', tuple(self.contexts))
