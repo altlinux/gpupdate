@@ -36,7 +36,7 @@ class chromium_applier(applier_frontend):
     __managed_policies_path = '/etc/chromium/policies/managed'
     __recommended_policies_path = '/etc/chromium/policies/recommended'
 
-    def __init__(self, storage, username):
+    def __init__(self, storage, username, *, execution_context=None):
         self.storage = storage
         self.username = username
         self._is_machine_name = is_machine_name(self.username)
@@ -48,6 +48,7 @@ class chromium_applier(applier_frontend):
               self.storage
             , self.__module_name
             , self.__module_experimental
+            , execution_context=execution_context
         )
 
     def machine_apply(self):
