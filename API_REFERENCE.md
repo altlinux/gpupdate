@@ -950,6 +950,26 @@ only confirmed complete application is truthy. Handler item identifiers may be
 files or services, not registry keys. Routes do not fabricate per-key application
 proof, and application success is not a fresh compliance observation.
 
+### SecurityService integration boundary
+
+The `resolve(key)` -> `ApplierPluginRunner(db_name='local')` -> `run(name)`
+protocol used by [SecurityService dev](https://altlinux.space/alterator/alterator-backend-security/src/branch/dev/backend/security_backend/service/service.py)
+is supported for built-ins and plugins. A legacy import can be replaced with:
+
+```python
+from gpoa_lib.applier_plugin_runner import ApplierPluginRunner as ApplierRunner
+```
+
+This preserves the consumer's calls, not fixes its own logic. The reviewed
+`dev` snapshot `dccda0b2` calls `run(name)` without a key selection, so each call
+uses the handler's configured branches, including sibling dconf fragments.
+Its status methods remain unimplemented. Its early `if not result` also treats
+`partial` as an execution error before examining the retained `ApplierResult`.
+The SDK does not change truthiness to work around that. Fragment persistence,
+compilation exception handling and response-code mapping remain consumer-owned.
+New consumers should use `run(keys=...)` and independent `status(keys=...)`,
+with desired values supplied through `data=` or the chosen compiled database.
+
 ### Read-only compliance status
 
 `runner.status(keys=selected_keys)` routes an exact-key batch without naming

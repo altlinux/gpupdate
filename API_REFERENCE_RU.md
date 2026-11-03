@@ -942,6 +942,25 @@ best-effort, без повторов и автоматического отка�
 файлы или службы, не registry-ключи. Маршрутизация не создаёт доказательств
 применения каждого ключа и не является свежей проверкой соответствия.
 
+### Граница интеграции с SecurityService
+
+Протокол `resolve(key)` -> `ApplierPluginRunner(db_name='local')` -> `run(name)`
+из [SecurityService dev](https://altlinux.space/alterator/alterator-backend-security/src/branch/dev/backend/security_backend/service/service.py)
+поддерживается для встроенных апплаеров и плагинов. Старый импорт можно заменить:
+
+```python
+from gpoa_lib.applier_plugin_runner import ApplierPluginRunner as ApplierRunner
+```
+
+Это сохраняет вызовы потребителя, но не исправляет его собственную логику.
+Проверенный `dev@dccda0b2` вызывает `run(name)` без списка ключей: выбираются
+настроенные ветки обработчика, включая соседние dconf-фрагменты. Его status-методы
+остаются заглушками. Ранний `if not result` считает `partial` ошибкой исполнения
+до разбора сохранённого `ApplierResult`; SDK не меняет bool-семантику ради обхода.
+Запись фрагмента, обработка ошибок компиляции и response-коды принадлежат
+потребителю. Новый код должен использовать `run(keys=...)` и отдельный
+`status(keys=...)` с ожидаемыми значениями из `data=` либо выбранной compiled-БД.
+
 ### Проверка соответствия без применения
 
 `runner.status(keys=selected_keys)` определяет checker для каждого точного ключа.
