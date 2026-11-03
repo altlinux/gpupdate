@@ -249,12 +249,35 @@ writer.compile()
 
 ### Standalone Plugin Execution and Compliance
 
-`ApplierPluginRunner` executes only caller-registered plugins and selected
-registry values; its default catalog is empty. Application and read-only
-compliance are separate capabilities: `check()` validates application routing
-and factory availability, while `status()` returns fresh `PluginStatusResult`
-observations without applying policy. A status factory must be explicitly
-registered; unsupported compliance is not a pass. See
+`ApplierPluginRunner` routes selected registry keys to built-in appliers and
+installed plugins. The SDK inspects Python branch/factory declarations without
+importing plugins; applications need no handler table or registration files.
+Application and read-only
+compliance are separate capabilities:
+
+```python
+from gpoa_lib import ApplierPluginRunner
+
+runner = ApplierPluginRunner(db_name='local')
+keys = ['Software/BaseALT/Policies/Control/sshd-gssapi-auth']
+application = runner.run(keys=keys)  # Actually changes the authorized host.
+compliance = runner.status(keys=keys)  # Fresh observations; never repairs it.
+print(application.data.to_dict())
+print(compliance.to_dict())
+```
+
+Inspect available branches, entities and factories without application:
+
+```python
+runner = ApplierPluginRunner()
+print(runner.list_handlers(detailed=True))
+print(runner.discovery_errors())  # Modules whose declarations are unsupported.
+```
+
+`check()` validates application routing/capabilities, not OS state. Plugins
+implement public `status()` and expose a separate `create_status_checker`
+factory. Unsupported checks and missing coverage are not a pass. Explicit
+`PluginRegistration` catalogs remain an optional isolated mode. See
 [ApplierPluginRunner](API_REFERENCE.md#applierpluginrunner--pluginregistration)
 and the [read-only example](EXAMPLES.md#read-only-compliance-with-the-reference-checker)
 for identity, authorization, lifecycle and trusted-code boundaries.
