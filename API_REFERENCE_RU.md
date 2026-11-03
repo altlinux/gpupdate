@@ -897,7 +897,7 @@ runner: экземпляр хранит снимок каталога.
 | `resolve(key_or_prefix)` | Имя либо `None`; неоднозначность вызывает `ValueError`. |
 | `check(plugin_name, registry_path=None, keys=None)` | `Result`: маршрутизация, контекст, наличие и сигнатура фабрики. Не читает политики, не создаёт объект и не вызывает обработчик, но импортирует доверенный код. |
 | `create(plugin_name, registry_path=None, keys=None)` | `Result` с одним `plugin`/`FrontendPlugin`; конструктор выполняется, это не dry-run. |
-| `run(plugin_name, registry_path=None, keys=None)` | `Result` со структурированным результатом применения. |
+| `run(plugin_name=None, registry_path=None, keys=None)` | С именем: `Result` с `ApplierResult`. Без имени: batch точных ключей с `BatchApplyResult`. |
 | `status(plugin_name, registry_path=None, keys=None, *, timeout=5.0)` | Свежий `PluginStatusResult` без применения. |
 
 Пути принимают начальный `/`, обратные слеши и сопоставление без учёта регистра;
@@ -919,6 +919,28 @@ runner не восстанавливает данные, ранее отфиль
 Выбирается фабрика Machine/User; общая `create_plugin` используется только при
 отсутствии соответствующей функции. Возврат `None` — отказ, не повод менять
 контекст исполнения.
+
+### Применение набора ключей
+
+```python
+runner = ApplierPluginRunner(db_name='local')
+result = runner.run(keys=selected_keys)
+print(result.data.to_dict())  # Доступен и при ложном bool(result).
+```
+
+SDK определяет маршруты и проверяет единый снимок источника до создания
+обработчиков. Неизвестные/неоднозначные маршруты, неподдерживаемый контекст,
+отсутствующие значения и зависимости отменяют preflight без запуска обработчиков.
+Обработчики целых веток требуют все настроенные ключи своих веток; выборка
+молча не расширяется. После preflight каждый обработчик запускается один раз,
+best-effort, без повторов и автоматического отката.
+
+`Result.data` — `BatchApplyResult`: `keys`, `routes`, `errors` и упорядоченные
+`results` (`HandlerApplyResult`: `name`, `keys`, исходный `result`). `status`:
+`applied`, `partial`, `failed`, `skipped` или `not_implemented`; только полное
+подтверждённое применение считается успехом. Item-идентификаторы могут обозначать
+файлы или службы, не registry-ключи. Маршрутизация не создаёт доказательств
+применения каждого ключа и не является свежей проверкой соответствия.
 
 ### Проверка соответствия без применения
 

@@ -905,7 +905,7 @@ about declared entrypoints, not proof that a runtime operation will succeed.
 | `resolve(key_or_prefix)` | Registered name or `None`; raises `ValueError` for ambiguous routes. |
 | `check(plugin_name, registry_path=None, keys=None)` | `Result` with routing, context and factory-signature validation. Does not read policy data, construct a plugin, or call its handler. Importing trusted code is still executable activity. |
 | `create(plugin_name, registry_path=None, keys=None)` | `Result` containing one `plugin`/`FrontendPlugin`; constructors are executed, so this is not a dry-run. |
-| `run(plugin_name, registry_path=None, keys=None)` | `Result` with the structured application report. |
+| `run(plugin_name=None, registry_path=None, keys=None)` | Named call: `Result` with `ApplierResult`. Omit the name for an exact-key batch with `BatchApplyResult`. |
 | `status(plugin_name, registry_path=None, keys=None, *, timeout=5.0)` | Fresh `PluginStatusResult` without application. |
 
 Registry paths accept a leading slash, backslashes and case-insensitive
@@ -927,6 +927,28 @@ Legacy three-argument factories remain supported at their registered branches.
 Machine/user factories are selected by context, with `create_plugin` as the
 common factory only when the context-specific function is absent. A factory
 returning `None` fails; the runner does not try another execution context.
+
+### Batch application by keys
+
+```python
+runner = ApplierPluginRunner(db_name='local')
+result = runner.run(keys=selected_keys)
+print(result.data.to_dict())  # Also available when bool(result) is False.
+```
+
+The SDK resolves every key and validates one detached source snapshot before
+constructing handlers. Unknown/ambiguous routes, unsupported contexts, missing
+values or required dependencies abort preflight without executing any handler.
+Whole-branch writers require all configured keys in their declared branches;
+the SDK never silently expands a selection. After preflight each handler runs
+once, best-effort, without retries or rollback.
+
+`Result.data` is `BatchApplyResult`: `keys`, `routes`, `errors` and ordered
+`results` (`HandlerApplyResult` with `name`, `keys`, original `result`).
+Its `status` is `applied`, `partial`, `failed`, `skipped` or `not_implemented`;
+only confirmed complete application is truthy. Handler item identifiers may be
+files or services, not registry keys. Routes do not fabricate per-key application
+proof, and application success is not a fresh compliance observation.
 
 ### Read-only compliance status
 
