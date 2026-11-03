@@ -36,7 +36,9 @@ class firewall_applier(applier_frontend):
     __firewall_reset_cmd = ['/usr/bin/alterator-net-iptables', 'reset']
     __firewall_reset_cmd_path = '/usr/bin/alterator-net-iptables'
 
-    def __init__(self, storage):
+    def __init__(self, storage, *, execution_context=None):
+        from ..execution_context import policy_context
+        self.execution_context = policy_context(execution_context)
         self.storage = storage
         self.firewall_settings = self.storage.filter_hklm_entries('{}%'.format(self.__firewall_branch))
         self.firewall_enabled = self.storage.get_hklm_entry(self.__firewall_switch)
@@ -44,12 +46,16 @@ class firewall_applier(applier_frontend):
               self.storage
             , self.__module_name
             , self.__module_experimental
+            , execution_context=self.execution_context
         )
 
     def run(self):
         for setting in self.firewall_settings:
             rule = FirewallRule(setting.data)
-            rule.apply()
+            if self.execution_context.is_explicit:
+                rule.apply(check=True)
+            else:
+                rule.apply()
 
     def apply(self):
         if not os.path.exists(self.__firewall_reset_cmd_path):
@@ -68,7 +74,10 @@ class firewall_applier(applier_frontend):
                 else:
                     log('D119')
                     with subprocess.Popen(self.__firewall_reset_cmd) as proc:
-                        proc.wait(timeout=30)
+                        code = proc.wait(timeout=30)
+                    if self.execution_context.is_explicit and code != 0:
+                        raise RuntimeError(
+                            'Firewall reset failed: ' + str(code))
                     items.append(ItemStatus(key='reset', action='set', result=RESULT_SUCCESS))
                 failed = sum(1 for i in items if i.result == RESULT_FAILED)
                 status = STATUS_PARTIAL if failed else STATUS_APPLIED

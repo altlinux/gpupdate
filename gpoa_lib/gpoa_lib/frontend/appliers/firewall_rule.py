@@ -70,7 +70,7 @@ class FirewallRule:
         self.ports = get_ports(data_array[1:])
         self.properties = getprops(data_array[1:])
 
-    def apply(self):
+    def apply(self, *, check=False):
         tcp_command = []
         udp_command = []
 
@@ -93,5 +93,6 @@ class FirewallRule:
                 , '-u', udp_port
             ]
             with subprocess.Popen(portcmd) as proc:
-                proc.wait(timeout=30)
-
+                code = proc.wait(timeout=30)
+            if check and code != 0:
+                raise RuntimeError('Firewall command failed: ' + str(code))

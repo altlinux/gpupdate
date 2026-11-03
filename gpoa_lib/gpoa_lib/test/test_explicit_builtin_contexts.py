@@ -18,6 +18,8 @@ CASES = {
     'kde': ('Software/BaseALT/Policies/KDE', {'Flag': '1'}, False),
     'polkit': ('Software/BaseALT/Policies/Polkit', {'Flag': 'Yes'}, False),
     'gsettings': ('Software/BaseALT/Policies/gsettings', {'Flag': '1'}, True),
+    'firewall': ('SOFTWARE/Policies/Microsoft/WindowsFirewall/DomainProfile',
+                 {'EnableFirewall': '1'}, False),
 }
 
 
