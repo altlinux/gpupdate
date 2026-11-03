@@ -44,7 +44,7 @@ class kde_applier(applier_frontend):
     __hklm_branch = 'Software/BaseALT/Policies/KDE/'
     __hklm_lock_branch = 'Software/BaseALT/Policies/KDELocks/'
 
-    def __init__(self, storage):
+    def __init__(self, storage, *, execution_context=None):
         self.storage = storage
         self.locks_dict = {}
         self.locks_data_dict = {}
@@ -58,7 +58,8 @@ class kde_applier(applier_frontend):
         self.__module_enabled = check_enabled(
             self.storage,
             self.__module_name,
-            self.__module_experimental
+            self.__module_experimental,
+            execution_context=execution_context
         )
 
     def apply(self):
