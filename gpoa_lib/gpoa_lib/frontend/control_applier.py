@@ -32,7 +32,7 @@ class control_applier(applier_frontend):
     __module_enabled = True
     _registry_branch = 'Software/BaseALT/Policies/Control'
 
-    def __init__(self, storage):
+    def __init__(self, storage, *, execution_context=None):
         self.storage = storage
         self.control_settings = self.storage.filter_hklm_entries(self._registry_branch)
         self.controls = []
@@ -40,6 +40,7 @@ class control_applier(applier_frontend):
               self.storage
             , self.__module_name
             , self.__module_experimental
+            , execution_context=execution_context
         )
 
     def run(self):
