@@ -43,6 +43,7 @@ class PluginRegistration:
     activation_contract: str = 'independent'
     status_factory: str = None
     selection_mode: str = 'branch'
+    required_keys: tuple = ()
 
     def __post_init__(self):
         for value in (self.name, self.module):
@@ -64,3 +65,12 @@ class PluginRegistration:
             raise ValueError('selection_mode must be exact or branch')
         object.__setattr__(self, 'branches', tuple(normalize_path(b) for b in self.branches))
         object.__setattr__(self, 'contexts', tuple(self.contexts))
+        if type(self.required_keys) not in (list, tuple):
+            raise ValueError('required_keys must be a list/tuple of exact keys')
+        required = tuple(normalize_path(key) for key in self.required_keys)
+        if (len({key.casefold() for key in required}) != len(required) or
+                any('/' not in key or not any(
+                    key.casefold().startswith(branch.casefold() + '/')
+                    for branch in self.branches) for key in required)):
+            raise ValueError('Required keys must be distinct branch values')
+        object.__setattr__(self, 'required_keys', required)

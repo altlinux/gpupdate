@@ -116,13 +116,15 @@ def select_policy_data(data, branches, keys=None):
     return result
 
 
-def select_handler_data(data, branches, keys=None, *,
-                        selection_mode='exact'):
+def select_handler_data(data, branches, keys=None, *, selection_mode='exact',
+                        required_keys=()):
     """Do not truncate the input of a whole-branch configuration writer."""
     selected = select_policy_data(data, branches, keys)
     selected_keys = {
         (section + '/' + leaf).casefold()
         for section, values in selected.items() for leaf in values}
+    if any(key.casefold() not in selected_keys for key in required_keys):
+        raise ValueError('A required application key is not selected')
     if keys is not None and selection_mode == 'branch':
         complete = select_policy_data(data, branches)
         complete_keys = {

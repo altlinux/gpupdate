@@ -302,6 +302,7 @@ def execute_status(entry, data=None, db_name=None, uid=None, registry_path=None,
         # policy values. Policy list/dict/scalar types remain exact JSON types.
         request['entry']['branches'] = list(entry.branches)
         request['entry']['contexts'] = list(entry.contexts)
+        request['entry']['required_keys'] = list(entry.required_keys)
         return _exchange(request, deadline, branches, selected)
     except (Exception, SystemExit) as exc:
         if isinstance(exc, TimeoutError):

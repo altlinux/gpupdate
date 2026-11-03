@@ -35,3 +35,23 @@ class HandlerSelectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             PluginRegistration('example', 'entry', (BRANCH,),
                                selection_mode='guess')
+
+    def test_dependencies_must_be_selected_not_only_present_in_source(self):
+        with self.assertRaises(ValueError):
+            select_handler_data(self.data, (BRANCH,), [BRANCH + '/Setting'],
+                                required_keys=(BRANCH + '/Enabled',))
+        self.assertEqual(select_handler_data(
+            self.data, (BRANCH,), required_keys=(BRANCH + '/Enabled',)),
+            self.data)
+
+    def test_dependency_declarations_are_detached_and_branch_bounded(self):
+        required = [BRANCH + '/Enabled']
+        entry = PluginRegistration('example', 'entry', (BRANCH,),
+                                   required_keys=required)
+        required.clear()
+        self.assertEqual(entry.required_keys, (BRANCH + '/Enabled',))
+        for keys in ([BRANCH + '/Enabled', BRANCH.lower() + '/enabled'],
+                     ['Software/Other/Flag']):
+            with self.subTest(keys=keys), self.assertRaises(ValueError):
+                PluginRegistration('example', 'entry', (BRANCH,),
+                                   required_keys=keys)
