@@ -1051,11 +1051,19 @@ See the status-model section for aggregation and boolean semantics.
 
 ### Outcomes and trust
 
-`run().ok` is true only for `ApplierResult.status == 'applied'`, without an
-error or failed/skipped items. `partial`, `failed`, `not_implemented`, `skipped`,
-and legacy boolean/None responses do not confirm application. Negative
-structured outcomes retain their original `ApplierResult` in `Result.data`.
-Import/read/construction/execution exceptions return a failed result.
+For named `run(name, ...)`, `Result.data` contains an `ApplierResult`.
+`result.ok` is true only for `status == 'applied'`, without an error or
+failed/skipped items. `partial`, `failed`, `not_implemented`, `skipped`, and
+legacy boolean/None responses do not confirm application. Negative structured
+outcomes retain their original report; import/read/construction/execution
+exceptions return a failed result.
+
+For `run(keys=...)`, `Result.data` contains a `BatchApplyResult`, including on
+preflight failure. Success requires complete key routing and successful reports
+from every handler. Inspect its `errors` for preflight failures and `results`
+for the original per-handler results, including negative `ApplierResult` reports.
+A batch payload is not a single `ApplierResult`; `bool(batch_report)` is true
+only when `batch_report.status == 'applied'`.
 
 This validates a plugin's report, not independent OS compliance. Plugins are
 trusted code running with the caller's or selected user's privileges, not a
@@ -1217,8 +1225,10 @@ standalone runner does not accept `bool` or `None` as successful application.
 from gpoa_lib import ApplierResult, FrontendPlugin
 
 class MyPlugin(FrontendPlugin):
+    registry_branches = ('Software/MyOrg/Policies',)
+
     def run(self, **kwargs):
-        data = self.get_dict_registry('Software/MyOrg/Policies')
+        data = self.get_dict_registry(self.registry_branches[0])
         for key, value in data.items():
             self.log('D1', {'key': key, 'value': value})
         # A skeleton that only logs input has not applied a policy.

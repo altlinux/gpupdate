@@ -45,7 +45,9 @@ CLI entry points, backends and GPT parsers remain under `gpoa/`.
 - **Targeting Filters**: 15 filter types (computer, domain, user, group, date, time, CPU, battery, disk, RAM, language, file, environment variable, IP range, MAC range)
 - **Privilege Separation**: Secure execution with proper privilege contexts
 - **External API**: `StorageAdapter`, `StorageWriter`, `ApplierRunner`, `Result`, and `ApplierResult` for using gpoa-lib as a standalone library
-- **Standalone Plugins**: Caller-supplied `PluginRegistration` entries for explicit execution and opt-in read-only compliance checks through `ApplierPluginRunner`
+- **Standalone Plugins**: Automatic discovery from Python declarations, key-batch
+  execution and opt-in read-only compliance through `ApplierPluginRunner`;
+  explicit `PluginRegistration` catalogs remain optional
 - **Execution Status**: Per-item success/failure/skip tracking across all appliers
 
 ### Supported Policy Areas
@@ -327,6 +329,7 @@ from gpoa_lib import ApplierResult, FrontendPlugin
 
 
 class MyPlugin(FrontendPlugin):
+    registry_branches = ('Software/MyOrg/Policies/MyPlugin',)
     domain = 'my_plugin'
 
     def __init__(self, dict_dconf_db, username=None, fs_file_cache=None, registry_path=None):
@@ -336,7 +339,7 @@ class MyPlugin(FrontendPlugin):
             'e': {1: "Plugin failed"}
         }, domain="my_plugin")
         self.config = self.get_dict_registry(
-            self._registry_path or 'Software/MyOrg/Policies/MyPlugin')
+            self._registry_path or self.registry_branches[0])
 
     def run(self, **kwargs):
         self.log("I1")

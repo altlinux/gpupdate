@@ -135,6 +135,7 @@ from gpoa_lib import ApplierResult, FrontendPlugin
 
 
 class MyPlugin(FrontendPlugin):
+    registry_branches = ('Software/MyOrg/Policies/MyPlugin',)
 
     def __init__(self, dict_dconf_db, username=None, fs_file_cache=None, registry_path=None):
         super().__init__(dict_dconf_db, username, fs_file_cache, registry_path)
@@ -146,7 +147,7 @@ class MyPlugin(FrontendPlugin):
             domain="my_plugin",
         )
         self.config = self.get_dict_registry(
-            self._registry_path or 'Software/MyOrg/Policies/MyPlugin')
+            self._registry_path or self.registry_branches[0])
 
     def run(self, **kwargs):
         self.log("I1")
@@ -168,6 +169,7 @@ from gpoa_lib import ApplierResult, FrontendPlugin
 
 
 class DualPlugin(FrontendPlugin):
+    registry_branches = ('Software/MyOrg/Policies/Dual',)
 
     def __init__(self, dict_dconf_db, username=None, fs_file_cache=None, registry_path=None):
         super().__init__(dict_dconf_db, username, fs_file_cache, registry_path)
@@ -178,7 +180,7 @@ class DualPlugin(FrontendPlugin):
             domain="dual_plugin",
         )
         self.config = self.get_dict_registry(
-            self._registry_path or 'Software/MyOrg/Policies/Dual')
+            self._registry_path or self.registry_branches[0])
 
     def run(self, **kwargs):
         who = self.username or 'machine'
@@ -441,6 +443,7 @@ from gpoa_lib import ApplierResult, FrontendPlugin
 
 
 class LocalizedPlugin(FrontendPlugin):
+    registry_branches = ('Software/MyOrg/Localized',)
 
     def __init__(self, dict_dconf_db, username=None, fs_file_cache=None, registry_path=None):
         super().__init__(dict_dconf_db, username, fs_file_cache, registry_path)
@@ -452,7 +455,7 @@ class LocalizedPlugin(FrontendPlugin):
             domain="localized_plugin",
         )
         self.config = self.get_dict_registry(
-            self._registry_path or 'Software/MyOrg/Localized')
+            self._registry_path or self.registry_branches[0])
 
     def run(self, **kwargs):
         text = self.config.get('Greeting', '')

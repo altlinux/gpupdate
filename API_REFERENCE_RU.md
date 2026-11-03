@@ -1042,11 +1042,18 @@ Stdout/stderr worker имеют общий бюджет 64 КиБ; их соде
 
 ### Статусы и доверие
 
-`run().ok` истинно только для `ApplierResult` со статусом `applied`, без ошибки
-и failed/skipped items. `partial`, `failed`, `not_implemented`, `skipped` и
-старые ответы bool/None не подтверждают применение. Отрицательный
-структурированный результат сохраняется в `Result.data`. Ошибки загрузки,
-чтения, создания и исполнения возвращаются как failed result.
+При именованном `run(name, ...)` в `Result.data` находится `ApplierResult`.
+`result.ok` истинно только для `status == 'applied'`, без ошибки и failed/skipped
+items. `partial`, `failed`, `not_implemented`, `skipped` и старые ответы bool/None
+не подтверждают применение. Отрицательный структурированный отчёт сохраняется;
+ошибки загрузки, чтения, создания и исполнения возвращаются как failed result.
+
+При `run(keys=...)` в `Result.data` находится `BatchApplyResult`, в том числе при
+отказе preflight. Для успеха нужны полная маршрутизация ключей и успешные отчёты
+всех обработчиков. Ошибки preflight находятся в `errors`, исходные результаты
+обработчиков, включая отрицательные `ApplierResult`, — в `results`.
+Batch-результат не является одним `ApplierResult`; `bool(batch_report)` истинно
+только при `batch_report.status == 'applied'`.
 
 Проверяется отчёт плагина, а не соответствие ОС нормативным требованиям.
 Плагин — доверенный исполняемый код, а не sandbox. Автоматических повторов,
@@ -1207,8 +1214,10 @@ FrontendPlugin(dict_dconf_db=None, username=None, fs_file_cache=None, registry_p
 from gpoa_lib import ApplierResult, FrontendPlugin
 
 class MyPlugin(FrontendPlugin):
+    registry_branches = ('Software/MyOrg/Policies',)
+
     def run(self, **kwargs):
-        data = self.get_dict_registry('Software/MyOrg/Policies')
+        data = self.get_dict_registry(self.registry_branches[0])
         for key, value in data.items():
             self.log('D1', {'key': key, 'value': value})
         # Шаблон только выводит входные данные, но не применяет политику.

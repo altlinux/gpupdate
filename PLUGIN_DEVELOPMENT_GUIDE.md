@@ -178,6 +178,8 @@ class ExampleApplier(FrontendPlugin):
     Example simple plugin with logging and registry access.
     """
 
+    registry_branches = ('Software/BaseALT/Policies/Example',)
+
     # Domain for translations
     domain = 'example_applier'
 
@@ -222,7 +224,7 @@ class ExampleApplier(FrontendPlugin):
 
             # Get data from registry
             self.config = self.get_dict_registry(
-                self._registry_path or 'Software/BaseALT/Policies/Example')
+                self._registry_path or self.registry_branches[0])
 
             if not self.config:
                 self.log("W10")  # No configuration found in registry
@@ -458,8 +460,9 @@ cp my_plugin.mo /usr/lib/gpoa/plugins/locale/ru/LC_MESSAGES/my_plugin.mo
 - **`run()`** - main execution method (abstract)
 - **`apply()`** - execute with current privileges (final)
 - **`apply_user(username)`** - execute with user privileges (final)
-- **`status()`** - validate and return the optional compliance report (final-style wrapper)
-- **`status()`** - optional read-only check; returns `not_implemented` by default
+- **`status()`** - optional, overridable read-only check; returns
+  `not_implemented` by default. Report validation belongs to
+  `ApplierPluginRunner.status()`, not a direct call on the plugin object.
 - **`get_dict_registry(prefix='')`** - get registry data
 - **`_init_plugin_log(message_dict=None, locale_dir=None, domain=None)`** - initialize logger
 - **`log(message_code, data=None)`** - logging with message codes

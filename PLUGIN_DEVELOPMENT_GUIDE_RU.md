@@ -180,6 +180,8 @@ class ExampleApplier(FrontendPlugin):
     Пример простого плагина с логированием и работой с реестром.
     """
 
+    registry_branches = ('Software/BaseALT/Policies/Example',)
+
     # Домен для переводов
     domain = 'example_applier'
 
@@ -224,7 +226,7 @@ class ExampleApplier(FrontendPlugin):
 
             # Получение данных из реестра
             self.config = self.get_dict_registry(
-                self._registry_path or 'Software/BaseALT/Policies/Example')
+                self._registry_path or self.registry_branches[0])
 
             if not self.config:
                 self.log("W10")  # Конфигурация не найдена в реестре
@@ -459,8 +461,9 @@ cp my_plugin.mo /usr/lib/gpoa/plugins/locale/ru/LC_MESSAGES/my_plugin.mo
 - **`run()`** - основной метод выполнения (абстрактный)
 - **`apply()`** - выполнение с текущими привилегиями (финальный)
 - **`apply_user(username)`** - выполнение с привилегиями пользователя (финальный)
-- **`status()`** - проверка и возврат необязательного отчёта соответствия (final-style wrapper)
-- **`status()`** - необязательная read-only проверка; по умолчанию `not_implemented`
+- **`status()`** - необязательная переопределяемая read-only проверка;
+  по умолчанию `not_implemented`. Проверку отчёта выполняет
+  `ApplierPluginRunner.status()`, не прямой вызов метода объекта плагина.
 - **`get_dict_registry(prefix='')`** - получение данных из реестра
 - **`_init_plugin_log(message_dict=None, locale_dir=None, domain=None)`** - инициализация логгера
 - **`log(message_code, data=None)`** - логирование с кодами сообщений
