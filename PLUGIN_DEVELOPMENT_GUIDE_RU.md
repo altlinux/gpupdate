@@ -34,20 +34,41 @@ RPM-пакет/репозиторий: gpoa-plugin-device-control
 ### Явный запуск через API
 
 `ApplierPluginRunner` — дополнительный административный API. Он не меняет
-штатное обнаружение плагинов GPO и переключатели их включения. Доверенное
-приложение регистрирует entrypoint, доступные ветки и контексты. Без переданного
-каталога регистраций нет; приведённые ниже имена служат только примером:
+штатное обнаружение плагинов GPO и переключатели их включения. Каталог SDK
+объединяет встроенные апплаеры и установленные Python-плагины без регистрации
+в каждом приложении. SDK читает статические ветки и связи фабрик без импорта.
+Существующие литеральные `__registry_path` / `_registry_branch` поддерживаются;
+новый плагин может объявить ветки непосредственно в классе:
 
 ```python
-from gpoa_lib import ApplierPluginRunner, PluginRegistration
+from gpoa_lib import ApplierResult, FrontendPlugin
 
-registration = PluginRegistration(
-    'example', 'example_applier', ('Software/BaseALT/Policies/Example',),
-    contexts=('machine',), file_cache=False,
-)
-runner = ApplierPluginRunner(db_name='local', registrations=[registration])
-result = runner.run('example', keys=['Software/BaseALT/Policies/Example/Setting'])
+class ExamplePlugin(FrontendPlugin):
+    registry_branches = ('Software/BaseALT/Policies/Example',)
+
+    def run(self):
+        return ApplierResult.not_implemented(self.plugin_name)
+
+def create_machine_applier(data, username=None, fs_file_cache=None):
+    return ExamplePlugin(data, username, fs_file_cache)
 ```
+
+```python
+from gpoa_lib import ApplierPluginRunner
+
+runner = ApplierPluginRunner(db_name='local')
+result = runner.run(keys=['Software/BaseALT/Policies/Example/Setting'])
+```
+
+Режим `branch` требует все настроенные входные ключи веток обработчика.
+`selection_mode="exact"` допустим только при безопасном точечном применении;
+зависимости выбираются явно и не добавляются молча. `PluginRegistration`
+остаётся необязательным способом задать изолированный доверенный каталог.
+Необязательные `selection_mode`, `required_keys`, `activation_contract`,
+`contexts`, `requires_file_cache` — статические атрибуты класса или модуля.
+Шаблон не реализует применение и не выдаёт заглушку за успех.
+`list_handlers(detailed=True)` показывает ветки, сущности и фабрики;
+`discovery_errors()` объясняет исключённые динамические или неверные объявления.
 
 Нужны `create_machine_applier` и/или `create_user_applier`, возвращающие
 `FrontendPlugin` (либо исходный базовый `plugin`), или общая `create_plugin`.
@@ -72,6 +93,9 @@ from gpoa_lib import FrontendPlugin, StorageAdapter, ApplierResult
 from gpoa_lib.frontend.applier_frontend import check_enabled
 
 class AdaptedPlugin(FrontendPlugin):
+    registry_branches = ('Software/BaseALT/Policies/Example',)
+    activation_contract = 'context'
+
     def __init__(self, data, username=None, fs_file_cache=None, registry_path=None,
                  *, execution_context=None):
         super().__init__(data, username, fs_file_cache, registry_path,
@@ -112,11 +136,13 @@ Explicit не даёт привилегий и не заменяет валид�
 доказательство. Учтите каждый выбранный ключ через `aggregate_status`: `partial`
 означает полностью проверенную смесь, не неполное покрытие.
 
-Opt-in задаётся явно: `PluginRegistration(..., status_factory='create_status_checker')`.
+Для opt-in определите или явно реэкспортируйте `create_status_checker` в том же
+Python-entrypoint с объявлением веток. Одного метода `status()` недостаточно:
+конструктор применения не используется для наблюдения автоматически.
 Отдельный протокол фабрики:
 `create_status_checker(data, *, username=None, registry_path=None, execution_context=None)`.
 Верните `plugin`/`FrontendPlugin`, передайте тот же контекст базовому конструктору,
-не прикрепляйте файловый кэш. Импорт, фабрика, конструктор и hook должны быть
+не прикрепляйте файловый кэш. Импорт, фабрика, конструктор и метод должны быть
 read-only: без компиляции storage, записи управляемых файлов и запуска bus/service.
 Не используйте stateful-фабрику применения только потому, что обработчик не вызывается.
 При отсутствии capability SDK не вызывает legacy-фабрику.
@@ -434,7 +460,7 @@ cp my_plugin.mo /usr/lib/gpoa/plugins/locale/ru/LC_MESSAGES/my_plugin.mo
 - **`apply()`** - выполнение с текущими привилегиями (финальный)
 - **`apply_user(username)`** - выполнение с привилегиями пользователя (финальный)
 - **`status()`** - проверка и возврат необязательного отчёта соответствия (final-style wrapper)
-- **`status()`** - проверка и возврат необязательного отчёта соответствия (final-style wrapper)
+- **`status()`** - необязательная read-only проверка; по умолчанию `not_implemented`
 - **`get_dict_registry(prefix='')`** - получение данных из реестра
 - **`_init_plugin_log(message_dict=None, locale_dir=None, domain=None)`** - инициализация логгера
 - **`log(message_code, data=None)`** - логирование с кодами сообщений

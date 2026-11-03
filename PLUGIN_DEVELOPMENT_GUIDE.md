@@ -33,20 +33,41 @@ For example, the `gpoa-plugin-udev` package installs `udev_applier.py`.
 ### Explicit API execution
 
 `ApplierPluginRunner` is an additional administrative API; it does not change
-normal GPO plugin discovery or its enablement switches. The trusted caller
-registers an entrypoint, readable branches and supported contexts. The catalog
-is empty until supplied by the caller; the names below are illustrative:
+normal GPO plugin discovery or its enablement switches. It combines packaged
+appliers with installed Python plugins, without registration in each caller.
+The SDK reads static branches and factory bindings without importing plugins.
+Existing literal `__registry_path` / `_registry_branch` declarations work; new
+plugins can declare branches directly on their class:
 
 ```python
-from gpoa_lib import ApplierPluginRunner, PluginRegistration
+from gpoa_lib import ApplierResult, FrontendPlugin
 
-registration = PluginRegistration(
-    'example', 'example_applier', ('Software/BaseALT/Policies/Example',),
-    contexts=('machine',), file_cache=False,
-)
-runner = ApplierPluginRunner(db_name='local', registrations=[registration])
-result = runner.run('example', keys=['Software/BaseALT/Policies/Example/Setting'])
+class ExamplePlugin(FrontendPlugin):
+    registry_branches = ('Software/BaseALT/Policies/Example',)
+
+    def run(self):
+        return ApplierResult.not_implemented(self.plugin_name)
+
+def create_machine_applier(data, username=None, fs_file_cache=None):
+    return ExamplePlugin(data, username, fs_file_cache)
 ```
+
+```python
+from gpoa_lib import ApplierPluginRunner
+
+runner = ApplierPluginRunner(db_name='local')
+result = runner.run(keys=['Software/BaseALT/Policies/Example/Setting'])
+```
+
+`branch` writers require all configured input values in their branches. Declare
+`selection_mode="exact"` only for genuinely safe selected-key application;
+dependencies must be explicitly selected, never silently added. A separate
+`PluginRegistration` catalog remains available for isolated trusted consumers.
+Optional `selection_mode`, `required_keys`, `activation_contract`, `contexts`
+and `requires_file_cache` are static class/module attributes. This skeleton
+does not implement application and therefore does not claim success.
+`list_handlers(detailed=True)` exposes branches, entities and factories;
+`discovery_errors()` explains excluded dynamic or invalid declarations.
 
 Provide `create_machine_applier` and/or `create_user_applier` returning a
 `FrontendPlugin` (or the original `plugin` base), or a common `create_plugin`. Three-argument factories keep
@@ -61,7 +82,7 @@ errors or failed/skipped items as success. Other structured outcomes remain
 available in `Result.data`; bool/None do not confirm application. See
 `API_REFERENCE.md` for source selection, preflight and trust boundaries.
 
-For plugins with an automatic activation gate, register
+For plugins with an automatic activation gate, declare class attribute
 `activation_contract='context'` and accept keyword `execution_context` in the
 factory **and** constructor. Forward it before computing enablement:
 
@@ -70,6 +91,9 @@ from gpoa_lib import FrontendPlugin, StorageAdapter, ApplierResult
 from gpoa_lib.frontend.applier_frontend import check_enabled
 
 class AdaptedPlugin(FrontendPlugin):
+    registry_branches = ('Software/BaseALT/Policies/Example',)
+    activation_contract = 'context'
+
     def __init__(self, data, username=None, fs_file_cache=None, registry_path=None,
                  *, execution_context=None):
         super().__init__(data, username, fs_file_cache, registry_path,
@@ -110,11 +134,13 @@ Use fresh observations, never `enabled`, `force` or previous apply history as
 evidence. Account for every selected key with `aggregate_status`; `partial`
 means a fully checked mixture, not missing coverage.
 
-Opt in explicitly with `PluginRegistration(..., status_factory='create_status_checker')`.
+Opt in by defining or explicitly re-exporting `create_status_checker` in the
+Python entrypoint that declares the branches. A public `status()` method alone
+does not authorize use of an application constructor for observation.
 The separate factory protocol is
 `create_status_checker(data, *, username=None, registry_path=None, execution_context=None)`.
 Return `plugin`/`FrontendPlugin`, forward the exact context to the base constructor
-and attach no file cache. Imports, factory, constructor and hook must all be
+and attach no file cache. Imports, factory, constructor and method must all be
 read-only, without storage compilation, managed writes or bus/service startup.
 Do not reuse a stateful application factory merely because its handler is not called.
 The SDK calls no legacy factory when the capability is absent.
@@ -433,7 +459,7 @@ cp my_plugin.mo /usr/lib/gpoa/plugins/locale/ru/LC_MESSAGES/my_plugin.mo
 - **`apply()`** - execute with current privileges (final)
 - **`apply_user(username)`** - execute with user privileges (final)
 - **`status()`** - validate and return the optional compliance report (final-style wrapper)
-- **`status()`** - validate and return the optional compliance report (final-style wrapper)
+- **`status()`** - optional read-only check; returns `not_implemented` by default
 - **`get_dict_registry(prefix='')`** - get registry data
 - **`_init_plugin_log(message_dict=None, locale_dir=None, domain=None)`** - initialize logger
 - **`log(message_code, data=None)`** - logging with message codes
