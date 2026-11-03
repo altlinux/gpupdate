@@ -79,3 +79,4 @@ from gpoa_lib.plugin.plugin_base import FrontendPlugin
 from gpoa_lib.applier_runner import ApplierRunner
 from gpoa_lib.applier_plugin_runner import ApplierPluginRunner, PluginRegistration
 from gpoa_lib.execution_context import ExecutionContext
+from gpoa_lib.batch_result import BatchApplyResult, HandlerApplyResult
