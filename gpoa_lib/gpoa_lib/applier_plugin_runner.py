@@ -105,10 +105,16 @@ class ApplierPluginRunner:
         return [entry.name for entry in self._registrations.values()]
 
 
-    def list_handlers(self):
-        """List declared names without constructing handlers."""
+    def list_handlers(self, *, detailed=False):
+        """List catalog names; resolution is not proof of execution support."""
+        if detailed:
+            return self._catalog.describe()
         return [entry.name for entry in (
             *self._catalog.builtins.values(), *self._registrations.values())]
+
+    def discovery_errors(self):
+        """Explain installed modules excluded from automatic routing."""
+        return [dict(error) for error in self._catalog.errors]
 
 
 

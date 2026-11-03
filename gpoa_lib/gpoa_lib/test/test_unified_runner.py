@@ -36,7 +36,15 @@ class UnifiedRunnerTests(unittest.TestCase):
             self.assertEqual(resolve('Software/Example/x'), 'example')
             self.assertIsNone(resolve(CONTROL + '-other/x'))
 
-
+    def test_public_detailed_catalog_identifies_plugin_entities(self):
+        self.install_plugin()
+        runner = ApplierPluginRunner()
+        info = next(item for item in runner.list_handlers(detailed=True)
+                    if item['name'] == 'example')
+        self.assertEqual(info['kind'], 'plugin')
+        self.assertEqual(info['entities']['machine'], ['Probe'])
+        self.assertEqual(info['branches'], ['Software/Example'])
+        self.assertEqual(runner.discovery_errors(), [])
 
     def test_security_service_resolve_then_run_from_its_literal_database(self):
         self.install_plugin()
