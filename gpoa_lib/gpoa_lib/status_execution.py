@@ -118,6 +118,10 @@ def observe_in_worker(entry, data, username, branches, keys, *, plugin_dir,
 
 def check_in_worker(request, username, send):
     """Read, select and construct only after worker identity setup."""
+    if request.get('batch'):
+        from .batch_status import check_batch_in_worker
+        check_batch_in_worker(request, username, send)
+        return
     from .storage.policy_source import read_policy_data, select_policy_data
 
     entry = PluginRegistration(**request['entry'])

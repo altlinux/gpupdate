@@ -278,7 +278,7 @@ class ApplierPluginRunner:
             self._file_cache_username = username
         return self._file_cache
 
-    def status(self, plugin_name, registry_path=None, keys=None, *,
+    def status(self, plugin_name=None, registry_path=None, keys=None, *,
                timeout=5.0):
         """Return fresh, bounded compliance observations, never application.
 
@@ -290,6 +290,15 @@ class ApplierPluginRunner:
         from .plugin_status import PluginStatusResult, STATUS_ERROR
         from .status_execution import execute_status
 
+        if plugin_name is None:
+            from .batch_status import execute_batch_status
+            if registry_path is not None:
+                return PluginStatusResult('batch', STATUS_ERROR,
+                    detail='Batch status does not accept registry_path')
+            return execute_batch_status(
+                self._catalog, keys, data=self._data, db_name=self.db_name,
+                uid=self.uid, timeout=timeout, plugin_dir=PLUGIN_DIR,
+                db_dir=DCONF_DB_DIR)
         try:
             entry = self._catalog.get(plugin_name)
         except ValueError:

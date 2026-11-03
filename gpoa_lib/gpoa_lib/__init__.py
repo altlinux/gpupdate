@@ -47,7 +47,9 @@ StorageWriter
 ApplierRunner
     High-level facade for creating and running appliers.
 ApplierPluginRunner, PluginRegistration
-    Explicit execution and routing of installed external plugins.
+    Explicit built-in/plugin routing, discovery and exact-key batch execution.
+BatchApplyResult, HandlerApplyResult
+    Complete batch routing and original structured application reports.
 Result
     Type-safe return wrapper for operations.
 ApplierResult, ItemStatus
