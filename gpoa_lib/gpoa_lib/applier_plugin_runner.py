@@ -349,12 +349,20 @@ class ApplierPluginRunner:
         except (Exception, SystemExit) as exc:
             return Result.fail(str(exc))
 
-    def run(self, plugin_name, registry_path=None, keys=None):
+    def run(self, plugin_name=None, registry_path=None, keys=None):
         """Return successful Result only for confirmed structured application.
 
         Negative structured results retain their full ApplierResult in data.
         No retries, automatic rollback, elevation, or domain policy activation.
         """
+        if plugin_name is None:
+            from .batch_execution import run_batch
+            if registry_path is not None:
+                from .batch_result import BatchApplyResult
+                error = 'Batch execution does not accept registry_path'
+                return Result(False, data=BatchApplyResult(
+                    (), errors={'selection': error}), error=error)
+            return run_batch(self, keys)
         try:
             candidate = self._catalog.get(plugin_name)
             if (isinstance(candidate, BuiltinHandler) and
