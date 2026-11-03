@@ -906,7 +906,7 @@ about declared entrypoints, not proof that a runtime operation will succeed.
 | `check(plugin_name, registry_path=None, keys=None)` | `Result` with routing, context and factory-signature validation. Does not read policy data, construct a plugin, or call its handler. Importing trusted code is still executable activity. |
 | `create(plugin_name, registry_path=None, keys=None)` | `Result` containing one `plugin`/`FrontendPlugin`; constructors are executed, so this is not a dry-run. |
 | `run(plugin_name=None, registry_path=None, keys=None)` | Named call: `Result` with `ApplierResult`. Omit the name for an exact-key batch with `BatchApplyResult`. |
-| `status(plugin_name, registry_path=None, keys=None, *, timeout=5.0)` | Fresh `PluginStatusResult` without application. |
+| `status(plugin_name=None, registry_path=None, keys=None, *, timeout=5.0)` | Direct `PluginStatusResult`; omit the name to observe every selected key across handlers. |
 
 Registry paths accept a leading slash, backslashes and case-insensitive
 matching, with component boundaries. Values themselves are not normalized.
@@ -951,6 +951,28 @@ files or services, not registry keys. Routes do not fabricate per-key applicatio
 proof, and application success is not a fresh compliance observation.
 
 ### Read-only compliance status
+
+`runner.status(keys=selected_keys)` routes an exact-key batch without naming
+handlers. One fresh worker reads one desired-source snapshot under the target
+identity, then calls the declared checkers. The timeout and output/report budgets
+cover the entire batch, not each checker separately. A timeout or broken worker
+returns an error for the known selection, never an incomplete success.
+
+The result contains every selected key in selection order, plus bounded
+`metadata['routes']` and `metadata['handlers']`. Unsupported checks remain
+`not_implemented`, unknown routes and missing/invalid observations remain
+`error`; neither disappears from the denominator. A known handler can still be
+observed when another key has no route. No-capability batches do not read or
+serialize the desired source. Application selection limits do not restrict
+read-only observation of a subset. OS observations are fresh but not an atomic
+snapshot of the entire host.
+
+The packaged `control` route has a read-only checker: it queries the facility's
+state list and current state, interpreting numeric expectations by the same
+index convention as application. It never sends a setter command. Invalid
+assignments, unavailable queries and unknown observed states are `error`, not
+compliance. Other packaged routes currently return `not_implemented`; an
+explicit key selection is retained as per-key unsupported observations.
 
 Call `runner.status(...)` directly, **not** `check()`/`create()` first: those are
 application APIs and may import/construct stateful appliers. Status never routes
