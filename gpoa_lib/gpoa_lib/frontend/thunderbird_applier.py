@@ -32,7 +32,7 @@ class thunderbird_applier(applier_frontend):
     __registry_branch = 'Software/Policies/Mozilla/Thunderbird'
     __thunderbird_policies = '/etc/thunderbird/policies'
 
-    def __init__(self, storage, username):
+    def __init__(self, storage, username, *, execution_context=None):
         self.storage = storage
         self.username = username
         self._is_machine_name = is_machine_name(self.username)
@@ -44,6 +44,7 @@ class thunderbird_applier(applier_frontend):
               self.storage
             , self.__module_name
             , self.__module_experimental
+            , execution_context=execution_context
         )
 
 
