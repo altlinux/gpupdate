@@ -1,0 +1,297 @@
+"""Native profile reads feed appliers without changing the managed GPO data."""
+
+import os
+import shutil
+import textwrap
+import unittest
+
+from gpoa_lib.test import test_storage_writer_native as native
+
+
+SETUP = '''
+from pathlib import Path
+from gpoa_lib.storage.dconf_registry import Dconf_registry
+from gpoa_lib.storage.registry_profile import RegistryProfileView
+branch = 'Software/BaseALT/Policies/Control'
+StorageWriter('policy').write({branch: {'shared': 'policy', 'count': 2}}).compile()
+StorageWriter('local').write({branch: {'shared': 'local', 'fallback': 'local'}}).compile()
+Path('/etc/dconf/profile/system').write_text('system-db:policy\\nsystem-db:local\\n')
+Dconf_registry.global_registry_dict = StorageAdapter.from_dconf_path('/etc/dconf/db/policy').get_dict()
+Dconf_registry._gpt_read_flag = True
+'''
+
+
+@unittest.skipUnless(shutil.which('bwrap') and shutil.which('dconf'),
+                     'bubblewrap and dconf are required for native profile tests')
+class RegistryProfileTests(unittest.TestCase):
+    def run_program(self, program):
+        native.StorageWriterNativeTests.run_program(self, SETUP + textwrap.dedent(program))
+
+    def test_applier_receives_effective_profile_values_without_changing_gpo_data(self):
+        self.run_program('''
+            from gpoa_lib.frontend.control_applier import control_applier
+            before = Dconf_registry.get_storage().copy()
+            view = RegistryProfileView(Dconf_registry)
+            applier = control_applier(view)
+            actual = {entry.valuename: entry.data for entry in applier.control_settings}
+            assert actual == {'shared': 'policy', 'count': 2, 'fallback': 'local'}, actual
+            assert type(view.get_key_value(branch + '/count')) is int
+            assert Dconf_registry.get_storage() == before
+            assert StorageAdapter.from_dconf_path('/etc/dconf/db/policy').get_dict() == before
+        ''')
+
+    def test_dconf_locks_and_repeated_layers_are_resolved_before_snapshotting(self):
+        self.run_program('''
+            StorageWriter('local').write({'Locks/' + branch: {'shared': 1}}).compile()
+            Path('/etc/dconf/profile/system').write_text(
+                'system-db:policy\\nsystem-db:local\\nsystem-db:policy\\n')
+            view = RegistryProfileView(Dconf_registry)
+            assert view.get_key_value(branch + '/shared') == 'local'
+            StorageWriter('local').write({branch: {'shared': 'changed'},
+                'Locks/' + branch: {'shared': 1}}).compile()
+            assert view.get_key_value(branch + '/shared') == 'local'
+            assert RegistryProfileView(Dconf_registry).get_key_value(branch + '/shared') == 'changed'
+        ''')
+
+    def test_native_types_are_preserved_and_preferences_and_metadata_stay_managed(self):
+        self.run_program('''
+            import subprocess
+            directory = Path('/etc/dconf/db/local.d')
+            (directory / 'typed').write_text('[' + branch + ']\\n'
+                "enabled=true\\nnames=['one', 'два']\\n"
+                "options={'count': <uint32 7>, 'disabled': <false>}\\n")
+            preferences = 'Software/BaseALT/Policies/Preferences/Machine'
+            priority = 'Software/BaseALT/Policies/GpoPriority/Machine/1'
+            StorageWriter('local').write({preferences: {'Files': 'not GPO objects'},
+                priority: {'name': 'not managed metadata'}}).compile()
+            Dconf_registry.global_registry_dict[preferences] = {'Files': 'managed objects'}
+            Dconf_registry.global_registry_dict[priority] = {'name': 'managed GPO'}
+            Dconf_registry.global_registry_dict['Previous/' + branch] = {'shared': 'old'}
+            view = RegistryProfileView(Dconf_registry)
+            assert view.get_key_value(branch + '/enabled') is True
+            assert view.get_key_value(branch + '/names') == ['one', 'два']
+            assert view.get_key_value(branch + '/options') == {'count': 7, 'disabled': False}
+            assert view.get_storage()[preferences] == {'Files': 'managed objects'}
+            assert view.get_storage()[priority] == {'name': 'managed GPO'}
+            assert view.get_key_value('Previous/' + branch + '/shared') == 'old'
+            assert view.get_storage({}) == {}
+            detached = view.get_storage()
+            detached[branch]['names'].append('changed')
+            assert view.get_key_value(branch + '/names') == ['one', 'два']
+        ''')
+
+    def test_invalid_profiles_and_corrupt_layers_never_become_empty_policy(self):
+        self.run_program('''
+            profile = Path('/etc/dconf/profile/system')
+            for content in ('', 'not-a-profile\\n', 'system-db:../policy\\n'):
+                profile.write_text(content)
+                try:
+                    RegistryProfileView(Dconf_registry)
+                except (ValueError, OSError):
+                    pass
+                else:
+                    raise AssertionError('invalid profile was accepted')
+            profile.unlink()
+            try:
+                RegistryProfileView(Dconf_registry)
+            except OSError:
+                pass
+            else:
+                raise AssertionError('missing profile was accepted')
+            profile.write_text('system-db:policy\\nsystem-db:local\\n')
+            Path('/etc/dconf/db/local').write_bytes(b'not a GVDB database')
+            try:
+                RegistryProfileView(Dconf_registry)
+            except (ValueError, OSError):
+                pass
+            else:
+                raise AssertionError('corrupt layer was ignored')
+        ''')
+
+    def test_profile_must_be_a_regular_file_without_blocking_on_a_fifo(self):
+        self.run_program('''
+            import os
+            import signal
+            profile = Path('/etc/dconf/profile/system')
+            profile.unlink()
+            os.mkfifo(profile)
+            def blocked(*args):
+                raise AssertionError('profile reader blocked on a FIFO')
+            signal.signal(signal.SIGALRM, blocked)
+            signal.alarm(2)
+            try:
+                RegistryProfileView(Dconf_registry)
+            except (ValueError, OSError):
+                pass
+            else:
+                raise AssertionError('FIFO profile was accepted')
+            finally:
+                signal.alarm(0)
+        ''')
+
+    @unittest.skipIf(os.geteuid() == 0, 'Same-user case requires a non-root account')
+    def test_user_profile_uses_the_selected_accounts_home_not_inherited_xdg_paths(self):
+        self.run_program('''
+            import os
+            import pwd
+            from types import SimpleNamespace
+            from unittest.mock import patch
+            account = pwd.getpwuid(os.getuid())
+            home = Path('/tmp/target-home')
+            wrong = Path('/tmp/inherited-home')
+            StorageWriter(db_path=home / '.config/dconf/user').write(
+                {branch: {'user_value': 'target user'}}).compile()
+            StorageWriter(db_path=wrong / 'dconf/user').write(
+                {branch: {'user_value': 'wrong user'}}).compile()
+            profile = Path('/run/dconf/user') / str(account.pw_uid)
+            profile.parent.mkdir(parents=True)
+            profile.write_text('user-db:user\\nsystem-db:policy\\nsystem-db:local\\n')
+            os.environ['HOME'] = str(wrong)
+            os.environ['XDG_CONFIG_HOME'] = str(wrong)
+            os.environ['XDG_CACHE_HOME'] = '/etc/gpoa-profile-cache-must-not-be-created'
+            selected = SimpleNamespace(pw_uid=account.pw_uid, pw_gid=account.pw_gid,
+                pw_name=account.pw_name, pw_dir=str(home))
+            with patch('gpoa_lib.storage.registry_profile.pwd.getpwuid', return_value=selected):
+                view = RegistryProfileView(Dconf_registry, uid=account.pw_uid)
+            assert view.get_key_value(branch + '/user_value') == 'target user'
+            assert view.get_key_value(branch + '/fallback') == 'local'
+            assert os.environ['HOME'] == str(wrong)
+        ''')
+
+    @unittest.skipUnless(os.geteuid() == 0, 'Requires real root to exercise another UID')
+    def test_root_rejects_user_database_overrides_but_accepts_locked_system_values(self):
+        self.run_program('''
+            import os
+            import pwd
+            import subprocess
+            from types import SimpleNamespace
+            from unittest.mock import patch
+            account = pwd.getpwnam('nobody')
+            home = Path('/tmp/target-home')
+            userdb = home / '.config/dconf/user'
+            StorageWriter(db_path=userdb).write({branch: {'shared': 'user override'}}).compile()
+            for directory in (home, home / '.config', userdb.parent):
+                directory.chmod(0o755)
+                os.chown(directory, account.pw_uid, account.pw_gid)
+            userdb.chmod(0o644)
+            os.chown(userdb, account.pw_uid, account.pw_gid)
+            profile = Path('/run/dconf/user') / str(account.pw_uid)
+            profile.parent.mkdir(parents=True)
+            profile.write_text('user-db:user\\nsystem-db:policy\\nsystem-db:local\\n')
+            for directory in (Path('/etc/dconf/db'), profile.parent.parent, profile.parent):
+                directory.chmod(0o755)
+            for database in ('policy', 'local'):
+                Path('/etc/dconf/db', database).chmod(0o644)
+            profile.chmod(0o644)
+            env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / '.config'),
+                DCONF_PROFILE=str(profile))
+            env.pop('XDG_RUNTIME_DIR', None)
+            env.pop('DBUS_SESSION_BUS_ADDRESS', None)
+            probe = subprocess.run(['/usr/bin/dconf', 'dump', '/Software/'],
+                env=env, user=account.pw_uid, group=account.pw_gid,
+                extra_groups=os.getgrouplist(account.pw_name, account.pw_gid),
+                capture_output=True, text=True, timeout=5)
+            assert probe.returncode == 0 and not probe.stderr, probe.stderr
+            assert 'user override' in probe.stdout, probe.stdout
+            selected = SimpleNamespace(pw_uid=account.pw_uid, pw_gid=account.pw_gid,
+                pw_name=account.pw_name, pw_dir=str(home))
+            with patch('gpoa_lib.storage.registry_profile.pwd.getpwuid', return_value=selected):
+                try:
+                    RegistryProfileView(Dconf_registry, uid=account.pw_uid)
+                except PermissionError:
+                    pass
+                else:
+                    raise AssertionError('root accepted user-controlled registry input')
+                StorageWriter('policy').write({'Locks/' + branch: {'shared': 1}}).compile()
+                Path('/etc/dconf/db/policy').chmod(0o644)
+                view = RegistryProfileView(Dconf_registry, uid=account.pw_uid)
+                assert view.get_key_value(branch + '/shared') == 'policy'
+                assert view.get_key_value(branch + '/fallback') == 'local'
+                Path('/etc/dconf/db/local').chmod(0o666)
+                try:
+                    RegistryProfileView(Dconf_registry, uid=account.pw_uid)
+                except PermissionError:
+                    pass
+                else:
+                    raise AssertionError('root accepted a writable system layer')
+        ''')
+
+    def test_blocked_reader_is_deadline_bounded_and_reaped(self):
+        self.run_program('''
+            import os
+            import subprocess
+            import sys
+            import time
+            from unittest.mock import patch
+            original = subprocess.Popen
+            children = []
+            def blocked(command, **kwargs):
+                child = original([sys.executable, '-B', '-c',
+                    'import time; time.sleep(10)'], **kwargs)
+                children.append(child.pid)
+                return child
+            started = time.monotonic()
+            with patch('gpoa_lib.storage.registry_profile.subprocess.Popen', side_effect=blocked):
+                try:
+                    RegistryProfileView(Dconf_registry, timeout=0.2)
+                except TimeoutError:
+                    pass
+                else:
+                    raise AssertionError('blocked profile reader was accepted')
+            assert time.monotonic() - started < 2
+            assert children
+            for pid in children:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    pass
+                else:
+                    raise AssertionError('profile reader was not reaped')
+        ''')
+
+    def test_output_limit_stops_the_reader_without_returning_its_contents(self):
+        self.run_program('''
+            import subprocess
+            import sys
+            from unittest.mock import patch
+            original = subprocess.Popen
+            def flood(command, **kwargs):
+                return original([sys.executable, '-B', '-c',
+                    "import os,time; os.write(1,b'private-sentinel'*10000); time.sleep(10)"], **kwargs)
+            with patch('gpoa_lib.storage.registry_profile.subprocess.Popen', side_effect=flood), \\
+                    patch('gpoa_lib.storage.registry_profile._MAX_DUMP_BYTES', 128):
+                try:
+                    RegistryProfileView(Dconf_registry)
+                except ValueError as exc:
+                    assert 'limit' in str(exc)
+                    assert 'private-sentinel' not in str(exc)
+                else:
+                    raise AssertionError('unbounded profile output was accepted')
+        ''')
+
+    def test_invalid_uids_are_rejected_before_selecting_a_profile(self):
+        self.run_program('''
+            for uid in (0, -1, True, '500'):
+                try:
+                    RegistryProfileView(Dconf_registry, uid=uid)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError('invalid user identity was accepted')
+        ''')
+
+    def test_symlink_does_not_hide_a_writable_profile_directory(self):
+        self.run_program('''
+            profile = Path('/etc/dconf/profile/system')
+            target = Path('/etc/dconf/db/trusted-profile')
+            target.write_text(profile.read_text())
+            profile.unlink()
+            profile.symlink_to(target)
+            profile.parent.chmod(0o777)
+            try:
+                RegistryProfileView(Dconf_registry)
+            except PermissionError:
+                pass
+            else:
+                raise AssertionError('writable profile directory was hidden by a symlink')
+        ''')

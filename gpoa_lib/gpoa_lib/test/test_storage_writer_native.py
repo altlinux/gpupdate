@@ -34,17 +34,26 @@ import gpoa_lib
 class StorageWriterNativeTests(unittest.TestCase):
     def run_program(self, program):
         sdk_parent = str(Path(gpoa_lib.__file__).resolve().parent.parent)
+        source_root = str(Path(sdk_parent).parent)
         bootstrap = ('import sys\nsys.path.insert(0, {!r})\n'.format(sdk_parent)
                      + 'from gpoa_lib import StorageWriter, StorageAdapter\n'
                      + textwrap.dedent(program))
         with tempfile.TemporaryDirectory(prefix='gpoa-writer-test-') as directory:
             database = Path(directory) / 'db'
             database.mkdir()
+            profiles = Path(directory) / 'profiles'
+            profiles.mkdir()
             # dconf compile can use the inherited read-only /proc. Remounting
             # proc is forbidden when this test nests inside another sandbox.
-            command = ['bwrap', '--unshare-all', '--die-with-parent',
+            isolation = (['--unshare-all'] if os.geteuid() else
+                         ['--unshare-pid', '--unshare-net', '--unshare-ipc',
+                          '--unshare-uts', '--cap-add', 'CAP_SETUID',
+                          '--cap-add', 'CAP_SETGID', '--cap-add', 'CAP_CHOWN'])
+            command = ['bwrap', *isolation, '--die-with-parent',
                        '--ro-bind', '/', '/', '--bind', str(database), '/etc/dconf/db',
+                       '--bind', str(profiles), '/etc/dconf/profile',
                        '--dev', '/dev', '--tmpfs', '/tmp',
+                       '--ro-bind', source_root, source_root,
                        '--tmpfs', '/run', '--chdir', '/',
                        sys.executable, '-I', '-B', '-c', bootstrap]
             done = subprocess.run(command, capture_output=True, text=True,
