@@ -43,6 +43,13 @@ class GPConfig:
 
         return 'samba'
 
+    def get_registry_view(self):
+        """Select CLI registry inputs without changing explicit SDK sources."""
+        value = self.full_config.get('gpoa', 'registry-view', fallback='legacy')
+        if value not in ('legacy', 'profile'):
+            raise ValueError('registry-view must be legacy or profile')
+        return value
+
     def set_backend(self, backend_name='local'):
         self.full_config['gpoa']['backend'] = backend_name
         self.write_config()
@@ -76,4 +83,3 @@ class GPConfig:
     def write_config(self):
         with open(self.__config_path, 'w') as config_file:
             self.full_config.write(config_file)
-

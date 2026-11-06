@@ -929,13 +929,16 @@ def load_preg_dconf(pregfile, pathfile, policy_name, username, gpo_info):
     update_dict(Dconf_registry.global_registry_dict, dd)
 
 
-def create_dconf_ini_file(filename, data, uid=None, nodomain=None):
+def create_dconf_ini_file(filename, data, uid=None, nodomain=None, *, strict=False):
     with open(filename, 'a' if nodomain else 'w') as file:
         write_ini_sections(file, data)
     logdata = {'path': filename}
     log('D209', logdata)
     create_dconf_file_locks(filename, data)
-    Dconf_registry.dconf_update(uid)
+    if strict:
+        Dconf_registry.dconf_update(uid, strict=True)
+    else:
+        Dconf_registry.dconf_update(uid)
 
 
 def create_dconf_file_locks(filename_ini, data):

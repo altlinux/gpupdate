@@ -47,6 +47,8 @@ class StorageWriterNativeTests(unittest.TestCase):
             plugins.mkdir()
             cache = Path(directory) / 'cache'
             cache.mkdir()
+            config = Path(directory) / 'config'
+            config.mkdir()
             # dconf compile can use the inherited read-only /proc. Remounting
             # proc is forbidden when this test nests inside another sandbox.
             isolation = (['--unshare-all'] if os.geteuid() else
@@ -69,6 +71,7 @@ class StorageWriterNativeTests(unittest.TestCase):
                        *libraries, '--tmpfs', '/var/cache',
                        '--bind', str(plugins), '/usr/lib/gpoa/plugins',
                        '--bind', str(cache), '/var/cache/gpupdate_file_cache',
+                       '--bind', str(config), '/etc/gpupdate',
                        '--dev', '/dev', '--tmpfs', '/tmp',
                        '--ro-bind', source_root, source_root,
                        '--tmpfs', '/run', '--chdir', '/',

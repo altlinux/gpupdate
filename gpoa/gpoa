@@ -49,6 +49,7 @@ from util.arguments import (
 from util.logging import log
 from util.exceptions import geterr
 from util.signals import signal_handler
+from util.config import GPConfig
 
 def parse_arguments():
     arguments = argparse.ArgumentParser(description='Generate configuration out of parsed policies')
@@ -68,6 +69,10 @@ def parse_arguments():
     arguments.add_argument('--noplugins',
         action='store_true',
         help='Don\'t start plugins')
+    arguments.add_argument('--registry-view',
+        choices=('legacy', 'profile'),
+        default=None,
+        help='Read registry parameters from legacy GPO inputs or the dconf profile')
     arguments.add_argument('--list-backends',
             action='store_true',
             help='Show list of available backends')
@@ -85,6 +90,9 @@ class gpoa_controller:
 
     def __init__(self):
         self.__args = parse_arguments()
+        self.registry_view_mode = (self.__args.registry_view if self.__args.registry_view is not None
+                                   else GPConfig().get_registry_view())
+        self._registry_view = None
         self.is_machine = False
         self.noupdate = self.__args.noupdate
         set_loglevel(self.__args.loglevel)
@@ -149,12 +157,16 @@ class gpoa_controller:
                 raise PermissionError('Cached policy target does not match current user')
             from gpt.cached import load_cached_policy
             load_cached_policy(self.username, self.policy_uid, self.is_machine)
+            self.prepare_registry_view()
             self.start_frontend()
             self.start_plugins(self.is_machine, self.username)
             return
         nodomain = False
         if self.__args.nodomain:
             nodomain = True
+        save_options = {'uid': self.policy_uid}
+        if getattr(self, 'registry_view_mode', 'legacy') == 'profile':
+            save_options.update(strict=True, update_profile=False)
 
         if not self.noupdate:
             if is_root():
@@ -175,15 +187,17 @@ class gpoa_controller:
                         phase_timings['retrieve_and_store'] = round(t.elapsed, 3)
 
                         with TimedExecution('save_dconf') as t:
-                            save_dconf(self.username, self.is_machine, nodomain, uid=self.policy_uid)
+                            save_dconf(self.username, self.is_machine, nodomain, **save_options)
                         phase_timings['save_dconf'] = round(t.elapsed, 3)
+                        self.prepare_registry_view()
 
                         with TimedExecution('frontend') as t:
                             self.start_frontend()
                         phase_timings['frontend'] = round(t.elapsed, 3)
 
                         with TimedExecution('save_dconf_without_previous') as t:
-                            save_dconf_without_previous(self.username, self.is_machine, nodomain, uid=self.policy_uid)
+                            save_dconf_without_previous(self.username, self.is_machine, nodomain,
+                                                        **save_options)
                         phase_timings['save_dconf_without_previous'] = round(t.elapsed, 3)
 
                         log('I42', phase_timings)
@@ -207,25 +221,37 @@ class gpoa_controller:
                         except Exception as exc:
                             log('E14', {'krb-exc': str(exc)})
 
+    def prepare_registry_view(self):
+        self._registry_view = None
+        if getattr(self, 'registry_view_mode', 'legacy') == 'profile':
+            from gpoa_lib.storage.registry_profile import RegistryProfileView
+            self._registry_view = RegistryProfileView(Dconf_registry, self.policy_uid)
+
     def start_frontend(self):
         '''
         Function to start appliers
         '''
+        view = getattr(self, '_registry_view', None)
+        options = {'registry_view': view} if view is not None else {}
         try:
-            appl = frontend_manager(self.username, self.is_machine)
+            appl = frontend_manager(self.username, self.is_machine, **options)
             appl.apply_parameters()
         except Exception as exc:
             logdata = dict({'message': str(exc)})
             einfo = geterr()
             logdata.update(einfo)
             log('E4', logdata)
+            if view is not None:
+                raise
 
     def start_plugins(self, is_machine, username):
         '''
         Function to start supplementary facilities
         '''
         if not self.__args.noplugins:
-            pm = plugin_manager(is_machine, username)
+            view = getattr(self, '_registry_view', None)
+            options = {'registry_view': view} if view is not None else {}
+            pm = plugin_manager(is_machine, username, **options)
             pm.run()
             failed = [result.name for result in pm.results
                       if result.status in ('failed', 'partial') or result.failed_count]
