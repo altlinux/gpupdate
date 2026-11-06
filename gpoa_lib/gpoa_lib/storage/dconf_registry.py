@@ -380,6 +380,11 @@ class Dconf_registry():
 
 
     @classmethod
+    def get_policy_data(cls, uid=None):
+        """Read a policy target; profile views override only their own target."""
+        return cls.get_dictionary_from_dconf_file_db(uid)
+
+    @classmethod
     def filter_entries(cls, startswith, registry_dict = None):
         if not registry_dict:
             registry_dict = cls.global_registry_dict

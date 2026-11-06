@@ -105,9 +105,10 @@ class frontend_manager:
     for machine and user parts of policies.
     '''
 
-    def __init__(self, username, is_machine):
+    def __init__(self, username, is_machine, *, registry_view=None):
         self.username = determine_username(username)
-        self.storage = registry_factory('dconf', username=self.username)
+        self.storage = (registry_view if registry_view is not None else
+                        registry_factory('dconf', username=self.username))
         self.is_machine = is_machine
         self.process_uname = get_process_user()
         self.file_cache = fs_file_cache('file_cache', self.username)

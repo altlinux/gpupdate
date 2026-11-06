@@ -143,9 +143,13 @@ class RegistryProfileTests(unittest.TestCase):
                 {branch: {'user_value': 'target user'}}).compile()
             StorageWriter(db_path=wrong / 'dconf/user').write(
                 {branch: {'user_value': 'wrong user'}}).compile()
+            preferences = 'Software/BaseALT/Policies/Preferences/' + account.pw_name
+            StorageWriter('policy', uid=account.pw_uid).write({
+                branch: {'user_gpo': 'own'}, preferences: {'Files': 'managed'}}).compile()
             profile = Path('/run/dconf/user') / str(account.pw_uid)
             profile.parent.mkdir(parents=True)
-            profile.write_text('user-db:user\\nsystem-db:policy\\nsystem-db:local\\n')
+            profile.write_text('user-db:user\\nsystem-db:policy' + str(account.pw_uid) +
+                '\\nsystem-db:policy\\nsystem-db:local\\n')
             os.environ['HOME'] = str(wrong)
             os.environ['XDG_CONFIG_HOME'] = str(wrong)
             os.environ['XDG_CACHE_HOME'] = '/etc/gpoa-profile-cache-must-not-be-created'
@@ -155,6 +159,10 @@ class RegistryProfileTests(unittest.TestCase):
                 view = RegistryProfileView(Dconf_registry, uid=account.pw_uid)
             assert view.get_key_value(branch + '/user_value') == 'target user'
             assert view.get_key_value(branch + '/fallback') == 'local'
+            received = view.get_policy_data(account.pw_uid)
+            assert received[branch]['user_gpo'] == 'own'
+            assert received[preferences] == {'Files': 'managed'}
+            assert 'fallback' not in view.get_policy_data()[branch]
             assert os.environ['HOME'] == str(wrong)
         ''')
 
@@ -294,4 +302,63 @@ class RegistryProfileTests(unittest.TestCase):
                 pass
             else:
                 raise AssertionError('writable profile directory was hidden by a symlink')
+        ''')
+
+    def test_plugins_share_the_appliers_registry_snapshot_and_keep_managed_preferences(self):
+        self.run_program('''
+            from gpoa_lib.frontend.control_applier import control_applier
+            from gpoa_lib.plugin.plugin_manager import plugin_manager
+            from gpoa_lib.test.test_applier_plugin_runner import PLUGIN
+            settings = 'Software/BaseALT/Policies/GPUpdate'
+            preferences = 'Software/BaseALT/Policies/Preferences/Machine'
+            StorageWriter('local').write({settings: {'Plugins': 1, 'PluginsList': "['Probe']"},
+                preferences: {'Files': 'not managed'}}).compile()
+            StorageWriter('policy').write({preferences: {'Files': 'managed'}}).compile()
+            Path('/usr/lib/gpoa/plugins/dm_applier.py').write_text(PLUGIN)
+            view = RegistryProfileView(Dconf_registry)
+            applier = control_applier(view)
+            expected = {entry.valuename: entry.data for entry in applier.control_settings}
+            StorageWriter('policy').write({branch: {'shared': 'saved after capture'}}).compile()
+            manager = plugin_manager(True, None, registry_view=view)
+            manager.run()
+            assert len(manager.results) == 1 and manager.results[0].status == 'applied'
+            received = manager.plugins[0].dict_dconf_db
+            assert received[branch] == expected, received
+            assert received[preferences] == {'Files': 'managed'}
+            actual = StorageAdapter.from_dconf_path('/etc/dconf/db/policy').get_dict()
+            assert actual[branch]['shared'] == 'saved after capture'
+            assert 'fallback' not in actual[branch]
+            legacy = plugin_manager(True, None)
+            legacy.run()
+            assert legacy.results == []
+        ''')
+
+    def test_frontend_manager_passes_the_view_to_its_real_appliers(self):
+        self.run_program('''
+            import gpoa_lib
+            import sys
+            source_root = Path(gpoa_lib.__file__).resolve().parents[2]
+            sys.path[:0] = [str(source_root), str(source_root / 'gpoa')]
+            from frontend.frontend_manager import frontend_manager
+            view = RegistryProfileView(Dconf_registry)
+            manager = frontend_manager(None, True, registry_view=view)
+            applier = manager.machine_appliers['control']
+            actual = {entry.valuename: entry.data for entry in applier.control_settings}
+            assert actual == {'shared': 'policy', 'count': 2, 'fallback': 'local'}, actual
+        ''')
+
+    def test_cifs_registry_settings_follow_the_profile_but_drive_objects_do_not(self):
+        self.run_program('''
+            from gpoa_lib.frontend.cifs_applier import cifs_applier
+            settings = 'Software/BaseALT/Policies/GPUpdate'
+            preferences = 'Software/BaseALT/Policies/Preferences/Machine'
+            StorageWriter('local').write({settings: {'DriveMapsName': 'profile.drives',
+                'TimeoutAutofs': 42, 'CifsaclDisable': 1},
+                preferences: {'Drives': 'not managed drive objects'}}).compile()
+            view = RegistryProfileView(Dconf_registry)
+            writer = cifs_applier(view).applier_cifs
+            assert writer.mntTarget == 'profile.drives', writer.mntTarget
+            assert writer.timeout == 42
+            assert writer.cifsacl_disable is True
+            assert writer.drives == []
         ''')

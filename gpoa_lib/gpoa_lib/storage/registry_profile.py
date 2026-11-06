@@ -209,6 +209,7 @@ class RegistryProfileView:
 
     def __init__(self, storage, uid=None, *, timeout=30):
         self._storage = storage
+        self.uid = uid
         self._registry = _read_profile(Path('/etc/dconf/profile/system') if uid is None
             else Path('/run/dconf/user') / str(uid), uid, timeout)
 
@@ -218,11 +219,21 @@ class RegistryProfileView:
     def get_storage(self, dictionary=None):
         if dictionary is not None:
             return copy.deepcopy(dictionary)
+        return self._overlay(self._storage.get_storage())
+
+    def _overlay(self, managed):
         data = {section: copy.deepcopy(values)
-                for section, values in self._storage.get_storage().items()
+                for section, values in managed.items()
                 if not _registry_section(section)}
         data.update(copy.deepcopy(self._registry))
         return data
+
+    def get_policy_data(self, uid=None):
+        if uid != self.uid:
+            # Cross-target GPP/ownership dependencies retain their legacy source.
+            return self._storage.get_policy_data(uid)
+        managed = self._storage.get_dictionary_from_dconf_file_db(uid, strict=True)
+        return self._overlay(managed)
 
     @property
     def global_registry_dict(self):

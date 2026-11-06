@@ -43,15 +43,32 @@ class StorageWriterNativeTests(unittest.TestCase):
             database.mkdir()
             profiles = Path(directory) / 'profiles'
             profiles.mkdir()
+            plugins = Path(directory) / 'plugins'
+            plugins.mkdir()
+            cache = Path(directory) / 'cache'
+            cache.mkdir()
             # dconf compile can use the inherited read-only /proc. Remounting
             # proc is forbidden when this test nests inside another sandbox.
             isolation = (['--unshare-all'] if os.geteuid() else
                          ['--unshare-pid', '--unshare-net', '--unshare-ipc',
                           '--unshare-uts', '--cap-add', 'CAP_SETUID',
                           '--cap-add', 'CAP_SETGID', '--cap-add', 'CAP_CHOWN'])
+            # The plugin package need not be installed. Make only the parent
+            # directory private, keeping the existing libraries read-only.
+            libraries = ['--tmpfs', '/usr/lib']
+            for entry in sorted(Path('/usr/lib').iterdir()):
+                if entry.name == 'gpoa':
+                    continue
+                if entry.is_symlink():
+                    libraries += ['--symlink', os.readlink(entry), str(entry)]
+                else:
+                    libraries += ['--ro-bind', str(entry), str(entry)]
             command = ['bwrap', *isolation, '--die-with-parent',
                        '--ro-bind', '/', '/', '--bind', str(database), '/etc/dconf/db',
                        '--bind', str(profiles), '/etc/dconf/profile',
+                       *libraries, '--tmpfs', '/var/cache',
+                       '--bind', str(plugins), '/usr/lib/gpoa/plugins',
+                       '--bind', str(cache), '/var/cache/gpupdate_file_cache',
                        '--dev', '/dev', '--tmpfs', '/tmp',
                        '--ro-bind', source_root, source_root,
                        '--tmpfs', '/run', '--chdir', '/',

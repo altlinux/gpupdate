@@ -32,18 +32,21 @@ from ..util.util import get_uid_by_username
 
 
 class plugin_manager:
-    def __init__(self, is_machine, username):
+    def __init__(self, is_machine, username, *, registry_view=None):
         self.is_machine = is_machine
         self.username = username
         self.file_cache = fs_file_cache('file_cache', self.username)
         self.list_plugins = []
         self.results = []
+        self._registry_view = registry_view
         self.dict_dconf_db = self.get_dict_dconf_db()
         self.filling_settings()
         self.plugins = self.load_plugins()
         log('D3')
 
     def get_dict_dconf_db(self):
+        if self._registry_view is not None:
+            return self._registry_view.get_policy_data(self._registry_view.uid)
         dconf_storage = registry_factory()
         if self.username and not self.is_machine:
             uid = get_uid_by_username(self.username)

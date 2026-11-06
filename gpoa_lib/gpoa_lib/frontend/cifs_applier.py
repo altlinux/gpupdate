@@ -196,12 +196,12 @@ class cifs_applier_user(DualContextApplier):
         self.username = username
         self.state_home_link = False
         self.state_home_link_user = False
-        self.dict_registry_machine = self.storage.get_dictionary_from_dconf_file_db()
+        self.dict_registry_machine = self.storage.get_policy_data()
         self.homedir = ''
         name_dir = self.__name_dir[1:]
 
         if username:
-            self.dict_registry_user = self.storage.get_dictionary_from_dconf_file_db(get_uid_by_username(username))
+            self.dict_registry_user = self.storage.get_policy_data(get_uid_by_username(username))
             self.home = self.__target_mountpoint_user + '/' + username
             self.state_home_link = _is_enabled(self.dict_registry_user.get(name_dir, {}).get('DriveMapsHome', 0))
             self.state_home_link_disable_net = _is_enabled(self.dict_registry_user.get(name_dir, {}).get(self.__key_link_prefix, 0))
