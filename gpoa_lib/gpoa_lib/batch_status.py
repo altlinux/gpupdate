@@ -27,7 +27,7 @@ def status_registration(entry):
 
 
 def execute_batch_status(catalog, keys, *, data, db_name, uid, timeout,
-                         plugin_dir, db_dir):
+                         plugin_dir, db_dir, db_path=None):
     started = time.monotonic()
     selected = None
     try:
@@ -74,6 +74,7 @@ def execute_batch_status(catalog, keys, *, data, db_name, uid, timeout,
                    'initial_items': [item.to_dict() for item in items],
                    'routes': routes, 'keys': list(selected),
                    'data': data, 'db_name': db_name, 'uid': uid,
+                   'db_path': db_path,
                    'plugin_dir': str(plugin_dir), 'db_dir': str(db_dir)}
         return _exchange(request, deadline, branches, list(selected))
     except (Exception, SystemExit) as exc:
@@ -92,7 +93,7 @@ def check_batch_in_worker(request, username, send):
     try:
         source = read_policy_data(
             request['data'], request['db_name'], request['uid'],
-            db_dir=Path(request['db_dir']))
+            db_dir=Path(request['db_dir']), db_path=request.get('db_path'))
         source_error = None
     except (Exception, SystemExit) as exc:
         source = None

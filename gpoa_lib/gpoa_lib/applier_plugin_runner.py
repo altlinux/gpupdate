@@ -42,7 +42,7 @@ from .plugin_registration import PluginRegistration
 from .handler_catalog import BuiltinHandler, HandlerCatalog
 from .storage.policy_source import (normalize_path as _path, within_branch as _within,
                                     read_policy_data, select_policy_data,
-                                    select_handler_data)
+                                    select_handler_data, validate_db_path)
 from .util.logging import log
 
 
@@ -80,7 +80,8 @@ class ApplierPluginRunner:
     """
 
     def __init__(self, db_name=None, uid=None, data=None, force=False,
-                 registrations=None):
+                 registrations=None, *, db_path=None):
+        self.db_path = validate_db_path(db_path, db_name, data)
         self.db_name = db_name
         self.uid = uid
         self._data = data
@@ -265,7 +266,8 @@ class ApplierPluginRunner:
             return Result.fail(str(exc))
 
     def _read_data(self):
-        return read_policy_data(self._data, self.db_name, self.uid, db_dir=DCONF_DB_DIR)
+        return read_policy_data(self._data, self.db_name, self.uid,
+                                db_dir=DCONF_DB_DIR, db_path=self.db_path)
 
     @staticmethod
     def _select_data(data, branches, selected):
@@ -298,7 +300,7 @@ class ApplierPluginRunner:
             return execute_batch_status(
                 self._catalog, keys, data=self._data, db_name=self.db_name,
                 uid=self.uid, timeout=timeout, plugin_dir=PLUGIN_DIR,
-                db_dir=DCONF_DB_DIR)
+                db_dir=DCONF_DB_DIR, db_path=self.db_path)
         try:
             entry = self._catalog.get(plugin_name)
         except ValueError:
@@ -316,7 +318,7 @@ class ApplierPluginRunner:
         return execute_status(entry, data=self._data, db_name=self.db_name, uid=self.uid,
                               registry_path=registry_path, keys=keys, timeout=timeout,
                               plugin_dir=PLUGIN_DIR, db_dir=DCONF_DB_DIR,
-                              builtin_name=builtin_name)
+                              builtin_name=builtin_name, db_path=self.db_path)
 
     def create(self, plugin_name, registry_path=None, keys=None):
         """Create one handler with detached, filtered data; return Result."""

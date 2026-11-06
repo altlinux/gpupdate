@@ -22,7 +22,8 @@ from .result import Result
 from .applier_result import ApplierResult
 from .util.logging import log
 from .execution_context import ExecutionContext
-from .storage.policy_source import read_policy_data, select_policy_data, normalize_path, within_branch
+from .storage.policy_source import (read_policy_data, select_policy_data,
+                                    normalize_path, within_branch, validate_db_path)
 from pathlib import Path
 
 
@@ -132,7 +133,9 @@ class ApplierRunner:
         runner.run('control', keys=['Software/X/key1', 'Software/X/key2'])
     '''
 
-    def __init__(self, db_name=None, uid=None, data=None, force=False, *, activation='policy'):
+    def __init__(self, db_name=None, uid=None, data=None, force=False, *,
+                 activation='policy', db_path=None):
+        self.db_path = validate_db_path(db_path, db_name, data)
         self.db_name = db_name
         self.uid = uid
         self._data = data
@@ -190,7 +193,8 @@ class ApplierRunner:
     def _create_explicit(self, name, prefix, keys):
         try:
             entry, spec, _ = self._explicit_spec(name, prefix, keys)
-            data = read_policy_data(self._data, self.db_name, self.uid, db_dir=DCONF_DB_DIR)
+            data = read_policy_data(self._data, self.db_name, self.uid,
+                                    db_dir=DCONF_DB_DIR, db_path=self.db_path)
             data = select_policy_data(data, spec['branches'], keys)
             data = spec['prepare_data'](data)
             storage = StorageAdapter.from_dict(data)
@@ -202,13 +206,13 @@ class ApplierRunner:
     def _get_storage(self, prefix=None, keys=None):
         if prefix:
             return StorageAdapter(db_name=self.db_name, uid=self.uid,
-                                  data=self._data, prefix=prefix)
+                                  data=self._data, prefix=prefix, db_path=self.db_path)
         elif keys:
             return StorageAdapter(db_name=self.db_name, uid=self.uid,
-                                  data=self._data, keys=keys)
+                                  data=self._data, keys=keys, db_path=self.db_path)
         else:
             return StorageAdapter(db_name=self.db_name, uid=self.uid,
-                                  data=self._data)
+                                  data=self._data, db_path=self.db_path)
 
     def _get_file_cache(self):
         if self._file_cache is None:

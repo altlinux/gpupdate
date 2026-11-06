@@ -129,7 +129,7 @@ def check_in_worker(request, username, send):
     try:
         data = select_policy_data(read_policy_data(
             request['data'], request['db_name'], request['uid'],
-            db_dir=Path(request['db_dir'])),
+            db_dir=Path(request['db_dir']), db_path=request.get('db_path')),
             request['branches'], request['keys'])
         keys = request['keys'] if request['keys'] is not None else [
             section + '/' + leaf for section, values in data.items()
@@ -320,7 +320,7 @@ def _exchange(request, deadline, branches, selected):
 def execute_status(entry, data=None, db_name=None, uid=None, registry_path=None,
                    keys=None, *, timeout=DEFAULT_TIMEOUT,
                    plugin_dir=Path('/usr/lib/gpoa/plugins'),
-                   db_dir=Path('/etc/dconf/db'), builtin_name=None):
+                   db_dir=Path('/etc/dconf/db'), builtin_name=None, db_path=None):
     """Private SDK boundary; all plugin code and blocking readers run in exec."""
     started = time.monotonic()
     selected = None
@@ -335,6 +335,7 @@ def execute_status(entry, data=None, db_name=None, uid=None, registry_path=None,
             return PluginStatusResult(entry.name, STATUS_NOT_IMPLEMENTED,
                                       detail='No read-only status factory is registered; source was not read')
         request = {'entry': asdict(entry), 'data': data, 'db_name': db_name,
+                   'db_path': db_path,
                    'uid': uid, 'branches': branches, 'keys': selected,
                    'plugin_dir': str(plugin_dir), 'db_dir': str(db_dir),
                    'builtin': builtin_name}
