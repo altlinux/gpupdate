@@ -252,7 +252,8 @@ checker обязан безопасно выбирать факты, пути, �
 ### Конструктор
 
 ```python
-StorageAdapter(db_name=None, uid=None, prefix=None, keys=None, data=None)
+StorageAdapter(db_name=None, uid=None, prefix=None, keys=None, data=None,
+               *, db_path=None)
 ```
 
 | Параметр  | Тип         | Описание |
@@ -262,9 +263,11 @@ StorageAdapter(db_name=None, uid=None, prefix=None, keys=None, data=None)
 | `prefix`  | `str` или `None` | Префикс пути реестра; сохраняются только ключи под этим префиксом. |
 | `keys`    | `list[str]` или `None` | Точные пути ключей реестра для извлечения. |
 | `data`    | `dict` или `None` | Словарь для использования напрямую (без доступа к dconf). |
+| `db_path` | `str`, `os.PathLike` или `None` | Абсолютный путь к бинарному файлу dconf; используется буквально, без суффикса UID. |
 
-Должен быть указан **только один** из параметров `db_name` или `data`.  Не более
-одного из `prefix` или `keys`.
+`db_path` передаётся только по имени и несовместим с `db_name` и `data`.
+Без него сохраняется прежний приоритет `data` над `db_name`. Следует указывать
+не более одного из `prefix` или `keys`.
 
 ### Фабричные методы
 
@@ -310,6 +313,22 @@ adapter = StorageAdapter.from_dconf_db('policy', uid=1000)
 - `from_dconf_db('policy')` → `/etc/dconf/db/policy`
 - `from_dconf_db('policy', uid=1000)` → `/etc/dconf/db/policy1000`
 - `from_dconf_db('local')` → `/etc/dconf/db/local`
+
+---
+
+#### `StorageAdapter.from_dconf_path(db_path, *, prefix=None, keys=None)`
+
+Читает бинарную базу по абсолютному пути, с необязательной выборкой по префиксу
+или точным ключам. Native-типы GVariant сохраняются. Отсутствующий, недоступный
+или повреждённый файл вызывает ошибку, а не чтение пустых данных или системной
+базы. Чтение не подключает базу к профилю dconf.
+
+```python
+adapter = StorageAdapter.from_dconf_path('/absolute/private/policy',
+    keys=['Software/Example/count'])
+```
+
+**Возвращает:** `StorageAdapter`
 
 ---
 
@@ -464,13 +483,19 @@ data = adapter.get_dict()
 ### Конструктор
 
 ```python
-StorageWriter(db_name, uid=None)
+StorageWriter(db_name=None, uid=None, *, db_path=None)
 ```
 
 | Параметр  | Тип    | Описание |
 |-----------|--------|----------|
 | `db_name` | `str`  | Имя базы данных в `/etc/dconf/db/`. Например, `'local'` записывает в `/etc/dconf/db/local.d/local.ini`. |
 | `uid`     | `int`  | Необязательный UID пользователя, добавляемый к `db_name` для всех операций записи. Пользовательскую базу с произвольным именем читайте по итоговому имени, например `StorageAdapter.from_dconf_db('local1007')`. |
+| `db_path` | `str`, `os.PathLike` или `None` | Абсолютный путь выходного бинарного файла, без суффикса UID. |
+
+Укажите либо `db_name`, либо именованный `db_path`, но не оба. Для `db_path`
+исходный файл — `<db_path>.d/<basename>.ini`; компилируется только эта база.
+Общий `dconf update` не запускается, файл не подключается к активному профилю.
+См. [пример временной базы](EXAMPLES.md#temporary-dconf-database-by-absolute-path).
 
 Каждый вызов `write()` или `write_keys()` **сливает** новые данные с
 существующим INI-файлом. Дублирующиеся секции никогда не создаются.
@@ -568,7 +593,8 @@ writer.clear().write({'Section': {'key': 'val'}}).compile()
 ### Конструктор
 
 ```text
-ApplierRunner(db_name=None, uid=None, data=None, force=False, *, activation='policy')
+ApplierRunner(db_name=None, uid=None, data=None, force=False, *,
+              activation='policy', db_path=None)
 ```
 
 | Параметр  | Тип         | Описание |
@@ -578,6 +604,7 @@ ApplierRunner(db_name=None, uid=None, data=None, force=False, *, activation='pol
 | `data`    | `dict` или `None` | Словарь; при указании доступ к dconf не выполняется. |
 | `force`   | `bool` | Если `True`, читать только из указанной базы (обход объединённого профиля) и повторно применять, даже если целевое состояние уже достигнуто. По умолчанию `False`. |
 | `activation` | `str` | `policy` сохраняет прежние условия включения. `explicit` разрешён только адаптированным компонентам; не является авторизацией или повышением привилегий. |
+| `db_path` | `str`, `os.PathLike` или `None` | Абсолютный путь бинарной базы в обоих режимах активации; несовместим с `db_name` и `data`. UID не меняет этот путь. |
 
 ### Активация policy и explicit
 
@@ -606,7 +633,7 @@ if not result:
     raise RuntimeError(result.error)
 ```
 
-Explicit строго читает переданный словарь (даже `{}`) или указанную базу с
+Explicit строго читает переданный словарь (даже `{}`), базу по имени или `db_path` с
 сохранением native-типов, без fallback к объединённому профилю; передаёт только
 заявленные ветки/выбранные точные ключи. Выборка должна содержать все зависимости.
 До команд создание проверяет операцию и необходимые бинарники: `Type=NTP`,
@@ -788,7 +815,7 @@ print(name)  # 'control'
 
 ```python
 ApplierPluginRunner(db_name=None, uid=None, data=None, force=False,
-                    registrations=None)
+                    registrations=None, *, db_path=None)
 PluginRegistration(name, module, branches, contexts=('machine',), file_cache=False,
                    activation_contract='independent', status_factory=None,
                    selection_mode='branch', required_keys=())
@@ -802,6 +829,10 @@ PluginRegistration(name, module, branches, contexts=('machine',), file_cache=Fal
   Для пользователя `policy` означает `policy{uid}`, остальные имена, например
   `local`, используются буквально. UID задаёт контекст исполнения, а не
   доказывает происхождение переданного вызывающим словаря.
+- `db_path` — именованный абсолютный путь бинарной базы (`str` или `os.PathLike`),
+  несовместимый с `db_name` и `data`. Применение, одиночный и batch-status читают
+  именно этот файл без суффикса UID. Ошибка чтения не подменяется системной базой
+  или пустым набором политик.
 - `uid=None` — машинный контекст с текущими привилегиями, без их повышения.
   Пользовательский контекст требует положительный целый UID, разрешение через
   NSS, заявленную поддержку User и запуск от root либо этого пользователя.
@@ -1015,6 +1046,10 @@ def create_status_checker(data, *, username=None, registry_path=None,
 группы; same-user сохраняет свои группы. Оба используют имя и HOME из NSS.
 Machine сохраняет текущую идентичность вызывающего без повышения привилегий.
 Status не использует `with_privileges()` и не запускает D-Bus session.
+
+При `db_path` User-status открывает файл только после настройки идентичности,
+без предварительного чтения от root. Пользователю нужен доступ на чтение файла
+и проход по родительским каталогам, в том числе по временному каталогу.
 
 Общий deadline по умолчанию — **5 секунд**; `timeout` должен быть положительным
 конечным числом. Он охватывает источник/identity/import/конструктор/проверку/сбор
@@ -1370,7 +1405,7 @@ plugin_manager(is_machine, username)
 | `get_key_values(keys)` | Прочитать несколько ключей. |
 | `get_matching_keys(path)` | Рекурсивно вывести список ключей под путём dconf. |
 | `get_dictionary_from_dconf_file_db(uid=None, path_bin=None, save_dconf_db=False)` | Прочитать бинарную базу GVdb в словарь. |
-| `dconf_update(uid=None, db_name=None)` | Скомпилировать базу dconf. Если задан `db_name`, компилируется `/etc/dconf/db/{db_name}`; иначе --- `policy` (или `policy{uid}`). |
+| `dconf_update(uid=None, db_name=None, strict=False, *, db_path=None)` | Компилирует только `db_path` из `<db_path>.d/` либо использует прежние правила базы по имени/policy. `db_path` и `db_name` несовместимы. `strict=True` передаёт ошибки компилятора вызывающему. |
 | `filter_entries(startswith, registry_dict=None)` | Фильтровать глобальный словарь реестра по префиксу. |
 | `apply_template(uid)` | Записать профиль dconf для пользователя. |
 | `set_info(key, data)` | Сохранить метаданные. |

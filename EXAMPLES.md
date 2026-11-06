@@ -32,6 +32,40 @@ print(compliance.to_dict())
 Whole-branch writers reject incomplete configured input. A plugin with no
 checker produces `not_implemented` for its keys, not a successful observation.
 
+## Temporary dconf database by absolute path
+
+This example creates only private input files and performs read-only status
+calls. It does not connect the database to an active dconf profile or apply the
+requested setting. Status needs the existing built-in control query tool.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from gpoa_lib import ApplierPluginRunner, ApplierRunner, StorageAdapter, StorageWriter
+
+key = 'Software/BaseALT/Policies/Control/sshd-gssapi-auth'
+with TemporaryDirectory(prefix='gpoa-policy-') as directory:
+    db_path = Path(directory).resolve() / 'policy'
+    writer = StorageWriter(db_path=db_path)
+    writer.write_keys({key: '1'}).compile()
+
+    storage = StorageAdapter.from_dconf_path(db_path, keys=[key])
+    print(storage.get_dict())
+    runner = ApplierPluginRunner(db_path=db_path)
+    print(runner.status('control', keys=[key]).to_dict())
+    print(runner.status(keys=[key]).to_dict())  # Batch uses the same path.
+    legacy_runner = ApplierRunner(db_path=db_path)
+    # runner.run(keys=[key])  # Applies to the real host; not a sandbox.
+```
+
+All writer inputs (`policy.d/`) and the compiled file stay in this directory.
+Keep it alive until all SDK calls finish. `db_path` accepts an absolute string
+or `os.PathLike`, conflicts with `db_name`/constructor `data`, and never gains a
+UID suffix. For User status, the selected user must be able to traverse the
+directory and read the file; a root-owned private directory will not suffice.
+Missing, unreadable or corrupt input is an error, never a system-DB fallback.
+The temporary database isolates policy input, **not application effects**.
+
 ## Control Applier Examples
 
 ### Method 1: ApplierRunner from dconf database

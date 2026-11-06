@@ -265,7 +265,8 @@ etc.).  Unlike `Dconf_registry`, it carries no global state.
 ### Constructor
 
 ```python
-StorageAdapter(db_name=None, uid=None, prefix=None, keys=None, data=None)
+StorageAdapter(db_name=None, uid=None, prefix=None, keys=None, data=None,
+               *, db_path=None)
 ```
 
 | Parameter  | Type        | Description |
@@ -275,9 +276,11 @@ StorageAdapter(db_name=None, uid=None, prefix=None, keys=None, data=None)
 | `prefix`   | `str` or `None` | Registry path prefix; only keys under this prefix are kept. |
 | `keys`     | `list[str]` or `None` | Exact registry key paths to extract. |
 | `data`     | `dict` or `None`  | Plain dict to use directly (no dconf access). |
+| `db_path`  | `str`, `os.PathLike` or `None` | Absolute path to a binary dconf file; used literally, without a UID suffix. |
 
-Only **one** of `db_name` or `data` should be supplied.  At most one of
-`prefix` or `keys` may be given.
+`db_path` is keyword-only and cannot be combined with `db_name` or `data`.
+Without it, legacy `data` precedence over `db_name` is preserved. At most one of
+`prefix` or `keys` should be given.
 
 ### Factory Methods
 
@@ -323,6 +326,22 @@ adapter = StorageAdapter.from_dconf_db('policy', uid=1000)
 - `from_dconf_db('policy')` → `/etc/dconf/db/policy`
 - `from_dconf_db('policy', uid=1000)` → `/etc/dconf/db/policy1000`
 - `from_dconf_db('local')` → `/etc/dconf/db/local`
+
+---
+
+#### `StorageAdapter.from_dconf_path(db_path, *, prefix=None, keys=None)`
+
+Read an absolute binary database path, optionally filtering by prefix or exact
+keys. Native GVariant types are preserved. A missing, unreadable or corrupt file
+raises an error; it is never replaced by empty data or a system database.
+Reading does not attach the database to a dconf profile.
+
+```python
+adapter = StorageAdapter.from_dconf_path('/absolute/private/policy',
+    keys=['Software/Example/count'])
+```
+
+**Returns:** `StorageAdapter`
 
 ---
 
@@ -477,13 +496,19 @@ Write policy data to an arbitrary dconf database and compile it.
 ### Constructor
 
 ```python
-StorageWriter(db_name, uid=None)
+StorageWriter(db_name=None, uid=None, *, db_path=None)
 ```
 
 | Parameter | Type   | Description |
 |----------|--------|-------------|
 | `db_name` | `str`  | Database name under `/etc/dconf/db/`. For example `'local'` writes to `/etc/dconf/db/local.d/local.ini`. |
 | `uid`     | `int`  | Optional user UID, appended to `db_name` for all writer operations. Read custom user databases by their resulting literal name, e.g. `StorageAdapter.from_dconf_db('local1007')`. |
+| `db_path` | `str`, `os.PathLike` or `None` | Absolute binary output path, without a UID suffix. |
+
+Supply either `db_name` or keyword-only `db_path`, never both. For `db_path`,
+the writer uses `<db_path>.d/<basename>.ini` and compiles only that database.
+It does not run global `dconf update` or attach the file to an active profile.
+See the [temporary database example](EXAMPLES.md#temporary-dconf-database-by-absolute-path).
 
 Each `write()` or `write_keys()` call **merges** new data with the existing INI
 file. Duplicate sections are never created. Use `clear()` to start fresh.
@@ -579,7 +604,8 @@ file_cache), and error logging.
 ### Constructor
 
 ```text
-ApplierRunner(db_name=None, uid=None, data=None, force=False, *, activation='policy')
+ApplierRunner(db_name=None, uid=None, data=None, force=False, *,
+              activation='policy', db_path=None)
 ```
 
 | Parameter | Type         | Description |
@@ -589,6 +615,7 @@ ApplierRunner(db_name=None, uid=None, data=None, force=False, *, activation='pol
 | `data`    | `dict` or `None` | Plain dict; when given, no dconf access is performed. |
 | `force`   | `bool` | If `True`, read from the specified database only (bypass merged profile) and re-apply even if target state is already reached. Default `False`. |
 | `activation` | `str` | `policy` preserves the legacy enablement gates. `explicit` requires a separately adapted component; it is not authorization or privilege elevation. |
+| `db_path` | `str`, `os.PathLike` or `None` | Absolute binary database path for either activation mode; mutually exclusive with `db_name` and `data`. UID never changes this path. |
 
 ### Policy and explicit activation
 
@@ -617,9 +644,9 @@ if not result:
     raise RuntimeError(result.error)
 ```
 
-Explicit inputs are read strictly from the supplied dictionary (even `{}`) or
-the named database, with native types, no merged-profile fallback, and only the
-declared branches/exact keys. Selected keys must include all dependencies.
+Explicit inputs are read strictly from the supplied dictionary (even `{}`),
+named database or `db_path`, with native types, no merged-profile fallback, and
+only the declared branches/exact keys. Selected keys must include all dependencies.
 Creation validates the selected NTP operation and required binaries before any
 commands: `Type=NTP`, exactly one client/server `Enabled`, integer/string `0/1`.
 Client `0/1` stops/starts the existing client configuration; server `0` selects
@@ -798,7 +825,7 @@ and domain `Plugins`/`PluginsList` behavior remain unchanged.
 
 ```python
 ApplierPluginRunner(db_name=None, uid=None, data=None, force=False,
-                    registrations=None)
+                    registrations=None, *, db_path=None)
 PluginRegistration(name, module, branches, contexts=('machine',), file_cache=False,
                    activation_contract='independent', status_factory=None,
                    selection_mode='branch', required_keys=())
@@ -811,6 +838,10 @@ PluginRegistration(name, module, branches, contexts=('machine',), file_cache=Fal
   gpupdate's dconf name escaping is decoded before branch/key selection.
   In user context, `policy` means `policy{uid}`; other names such as `local`
   are literal. Passing a UID binds execution, not ownership of caller-supplied data.
+- `db_path`: keyword-only absolute binary database path (`str` or `os.PathLike`),
+  mutually exclusive with `db_name` and `data`. It is read literally, without a
+  UID suffix, by application, named status and batch status. Read failures never
+  select a system database or empty policy.
 - `uid=None`: machine context using current privileges, without elevation.
   User context requires a positive integer UID, NSS resolution, declared user
   support, and execution as root or that same user. An unsupported user request
@@ -1025,6 +1056,10 @@ execution. Root sets the target UID, primary GID and supplementary groups; a
 same-user caller retains its groups. Both use the NSS username and HOME. Machine
 retains the caller's current identity without elevation. Status does not use
 `with_privileges()` or start a D-Bus session.
+
+With `db_path`, User status opens the file only after identity setup, not by
+preloading it as root. The target user needs read access to the file and search
+access to its parent directories; this also applies to temporary directories.
 
 The default **total** deadline is 5 seconds; `timeout` must be a positive finite
 number. It covers source/identity/import/construction/checking/report collection,
@@ -1381,7 +1416,7 @@ External consumers should prefer `StorageAdapter`.
 | `get_key_values(keys)` | Read multiple keys. |
 | `get_matching_keys(path)` | Recursively list keys under a dconf path. |
 | `get_dictionary_from_dconf_file_db(uid=None, path_bin=None, save_dconf_db=False)` | Read a GVdb binary database into a dict. |
-| `dconf_update(uid=None, db_name=None)` | Compile dconf database. If `db_name` is given, compiles `/etc/dconf/db/{db_name}`; otherwise compiles `policy` (or `policy{uid}`). |
+| `dconf_update(uid=None, db_name=None, strict=False, *, db_path=None)` | Compile only `db_path` from `<db_path>.d/`, or use the existing named/policy database rules. `db_path` and `db_name` are mutually exclusive. `strict=True` propagates compiler failures. |
 | `filter_entries(startswith, registry_dict=None)` | Filter the global registry dict by prefix. |
 | `apply_template(uid)` | Write dconf profile for a user. |
 | `set_info(key, data)` | Store metadata. |
