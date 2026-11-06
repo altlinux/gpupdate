@@ -54,14 +54,70 @@ and uses cached application automatically.
 \fB--noplugins\fP
 Don't run plugins.
 .TP
+\fB--registry-view=\fIMODE\fP
+Select registry inputs: \fBlegacy\fP (the default) or \fBprofile\fP.
+The command-line option overrides \fBregistry-view\fP in the \fB[gpoa]\fP
+section of \fB/etc/gpupdate/gpupdate.ini\fP. Without a command-line override,
+invalid configured modes are errors.
+See REGISTRY PROFILE MODE below for scope and safety constraints.
+.TP
 \fB--loglevel \fILOGLEVEL\fP
 Set logging verbosity from 0 to 5. The default is 4.
 .TP
 \fB--force\fP
 Force GPT download.
 .
+.SH "REGISTRY PROFILE MODE"
+Enable for one invocation with \fBgpoa --registry-view=profile\fP, or configure:
+.PP
+.nf
+[gpoa]
+registry-view = profile
+.fi
+.PP
+An explicit \fB--registry-view=legacy\fP restores legacy inputs for that
+invocation. Profile mode also works with \fB--noupdate\fP, which still applies
+settings and is not a dry-run.
+.PP
+Machine registry parameters use \fB/etc/dconf/profile/system\fP; user parameters
+use \fB/run/dconf/user/<UID>\fP. These profiles must already exist. Profile mode
+does not create or rewrite them, change layer order, or remove duplicate entries.
+Supported entries are \fBsystem-db:\fP and, for user profiles, an optional
+leading \fBuser-db:\fP. Native dconf resolves priorities and locks.
+.PP
+Registry values under \fB/Software/\fP and \fB/SOFTWARE/\fP retain their native
+types. They are captured once after successful compilation or cached-policy
+loading. Built-in appliers and plugins share these registry inputs through the
+final policy save; merged values do not replace the writable policy dictionary.
+.PP
+GPP/Preferences are not merged. The
+\fBSoftware/BaseALT/Policies/Preferences\fP and
+\fBSoftware/BaseALT/Policies/GpoPriority\fP branches, history, metadata and
+cross-target ownership/dependency reads keep their existing managed sources.
+Explicit SDK \fBdata\fP, \fBdb_name\fP and \fBdb_path\fP sources are unchanged.
+.PP
+User reads use the target UID, GID, supplementary groups, NSS home and normalized
+XDG paths without starting a session bus. For root, effective registry values
+from a profile containing \fBuser-db:\fP must equal native
+\fBdconf read -d\fP defaults. User overrides that change effective values are
+rejected; locked system values remain usable. Profiles and existing system
+layers must be regular files in trusted, non-group/world-writable locations
+and must be root-owned for root invocations.
+.PP
+Missing/invalid profiles, corrupt existing layers, diagnostics, timeouts and
+oversized input fail without legacy fallback. Missing optional system databases
+follow native dconf semantics. Capture limits are 30 seconds, 16 MiB of output
+per dconf command, 64 KiB of profile text and 64 MiB per validated system database.
+Root's user-override check runs one default read per effective registry key;
+large profiles can reach the deadline.
+.PP
+Compilation errors stop profile-mode execution before subsequent appliers or
+plugins. Failure of the final compilation does not roll back earlier applier
+changes.
+.
 .SH FILES
-\fB/etc/gpupdate/gpupdate.ini\fR selects the backend and local-policy template.
+\fB/etc/gpupdate/gpupdate.ini\fR selects the backend, local-policy template and
+optional registry view.
 The default template is \fB/usr/share/local-policy/default\fR; configured
 templates and \fB/etc/local-policy\fR provide local policy settings.
 .

@@ -128,6 +128,67 @@ sudo gpoa username
 gpupdate --force
 ```
 
+### Opt-in dconf Profile Registry View
+
+By default, `gpoa` keeps its existing registry inputs (`legacy`). To read
+current-target registry parameters and plugin inputs from the effective dconf
+profile instead:
+
+```bash
+sudo gpoa --registry-view=profile
+sudo gpoa username --registry-view=profile
+
+# Use cached GPO data without retrieving or saving a refreshed policy database.
+# This still applies settings; it is not a dry-run.
+sudo gpoa --noupdate --registry-view=profile
+```
+
+Alternatively, enable the mode in `/etc/gpupdate/gpupdate.ini`:
+
+```ini
+[gpoa]
+registry-view = profile
+```
+
+An explicit `--registry-view=legacy` overrides this setting. Only `legacy` and
+`profile` are accepted; without a CLI override, an invalid configured mode is an
+error.
+
+Profile mode uses the existing `/etc/dconf/profile/system` for machine policy
+and `/run/dconf/user/<UID>` for user policy. It does not create or rewrite these
+profiles, reorder layers, or remove duplicate entries. Machine profiles support
+`system-db:` entries; user profiles also support a leading `user-db:` entry.
+dconf itself resolves priorities and locks. Registry values under `/Software/`
+and `/SOFTWARE/` retain their native types. After successful compilation (or
+cached-policy loading), registry inputs are captured once and shared by built-in
+appliers and plugins, including after the final policy save. Profile values are
+not copied into the backend's writable policy dictionary.
+
+This is **not a merged GPP/Preferences mode**. The
+`Software/BaseALT/Policies/Preferences` and
+`Software/BaseALT/Policies/GpoPriority` branches, application history, metadata,
+and cross-target ownership/dependency reads keep their existing managed sources.
+Explicit SDK sources (`data`, `db_name`, and `db_path`) are unchanged and do not
+opt into profile mode through this configuration.
+
+User profile reads run with the target UID, primary GID and supplementary groups,
+using the account's NSS home and normalized XDG paths, without starting a session
+bus. Before a root invocation can use a profile containing `user-db:`, each
+effective registry value must equal its native `dconf read -d` default. A user
+override that changes an effective value is rejected; system values protected
+by locks remain usable. Profiles and existing system layers must be regular
+files in trusted, non-group/world-writable locations and, for root, root-owned.
+
+Missing or invalid profiles, corrupt existing layers, dconf diagnostics, timeouts,
+and oversized input fail without falling back to legacy mode. Absent optional
+system databases follow native dconf semantics. Profile capture is limited to
+30 seconds, 16 MiB of output per dconf command, 64 KiB of profile text and 64 MiB
+per validated system database. Root's user-override check runs one native default
+read per effective registry key; large profiles can reach the capture deadline.
+In profile mode, compilation failure stops the invocation rather than applying
+stale inputs. This does not roll back changes already made by earlier appliers
+if the final compilation fails.
+
 ### SSH Login Policy Updates
 
 User policy updates during SSH login are enabled by default. Administrators can
