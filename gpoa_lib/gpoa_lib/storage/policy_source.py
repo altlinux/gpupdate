@@ -19,6 +19,7 @@
 """Path rules shared by explicit administrative policy inputs."""
 
 import copy
+import os
 from pathlib import Path
 import re
 
@@ -37,17 +38,32 @@ def within_branch(path, branch):
     return path == branch or path.startswith(branch + '/')
 
 
-def read_policy_data(data=None, db_name=None, uid=None, *, db_dir=Path('/etc/dconf/db')):
+def validate_db_path(db_path, db_name=None, data=None):
+    """Keep explicit file paths separate from named and in-memory sources."""
+    if db_path is None:
+        return None
+    if db_name is not None or data is not None:
+        raise ValueError('db_path cannot be combined with db_name or data')
+    path = os.fspath(db_path)
+    if (not isinstance(path, str) or not Path(path).is_absolute() or
+            any(char in path for char in '\x00\r\n')):
+        raise ValueError('db_path must be an absolute filesystem path')
+    return str(Path(path))
+
+
+def read_policy_data(data=None, db_name=None, uid=None, *, db_dir=Path('/etc/dconf/db'),
+                     db_path=None):
     """Read a detached typed source; never fall back after a read failure."""
+    db_path = validate_db_path(db_path, db_name, data)
     if data is not None:
         return copy.deepcopy(data)
-    if (not isinstance(db_name, str) or
+    if db_path is None and (not isinstance(db_name, str) or
             not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', db_name) or
             db_name in ('.', '..')):
         raise ValueError('A policy dictionary or a valid dconf database name is required')
     if uid is not None and (type(uid) is not int or uid <= 0):
         raise ValueError('User context requires a positive integer UID')
-    if db_name == 'policy' and uid is not None:
+    if db_path is None and db_name == 'policy' and uid is not None:
         db_name += str(uid)
     import gi
     gi.require_version('GLib', '2.0')
@@ -55,9 +71,10 @@ def read_policy_data(data=None, db_name=None, uid=None, *, db_dir=Path('/etc/dco
     from gi.repository import GLib, Gvdb
     from .dconf_registry import decode_dconf_path, decode_dconf_segment
 
-    ok, contents = GLib.file_get_contents(str(Path(db_dir) / db_name))
+    path = db_path if db_path is not None else str(Path(db_dir) / db_name)
+    ok, contents = GLib.file_get_contents(path)
     if not ok:
-        raise OSError('Cannot read dconf database: ' + db_name)
+        raise OSError('Cannot read dconf database: ' + path)
     table = Gvdb.Table.new_from_bytes(GLib.Bytes.new(contents), True)
     result = {}
     for key in table.get_names():

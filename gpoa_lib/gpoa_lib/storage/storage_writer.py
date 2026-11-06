@@ -18,8 +18,10 @@
 
 import json
 import os
+from pathlib import Path
 
 from .dconf_registry import Dconf_registry, create_dconf_file_locks
+from .policy_source import validate_db_path
 from ..util.gpoa_ini_parsing import GpoaConfigObj
 from ..util.logging import log
 from ..util.paths import get_dconf_db_path, get_dconf_db_file
@@ -56,14 +58,23 @@ class StorageWriter:
         writer.clear().write({'Section': {'key': 'val'}}).compile()
     '''
 
-    def __init__(self, db_name, uid=None):
-        self.db_name = db_name + str(uid) if uid else db_name
+    def __init__(self, db_name=None, uid=None, *, db_path=None):
+        self.db_path = validate_db_path(db_path, db_name)
+        if self.db_path is not None and Path(self.db_path).is_dir():
+            raise IsADirectoryError(self.db_path)
+        if db_name is None and self.db_path is None:
+            raise ValueError('A database name or db_path is required')
+        self.db_name = db_name + str(uid) if uid and db_name is not None else db_name
         self.uid = uid
 
     def _get_ini_path(self):
+        if self.db_path is not None:
+            return os.path.join(self._get_ini_dir(), Path(self.db_path).name + '.ini')
         return get_dconf_db_file(self.db_name)
 
     def _get_ini_dir(self):
+        if self.db_path is not None:
+            return self.db_path + '.d/'
         return get_dconf_db_path(self.db_name)
 
     def write(self, data):
@@ -214,4 +225,7 @@ class StorageWriter:
         Raises subprocess errors on a nonzero exit or timeout, and OSError
         when the compiler cannot be started.
         '''
-        Dconf_registry.dconf_update(uid=self.uid, db_name=self.db_name, strict=True)
+        if self.db_path is not None:
+            Dconf_registry.dconf_update(db_path=self.db_path, strict=True)
+        else:
+            Dconf_registry.dconf_update(uid=self.uid, db_name=self.db_name, strict=True)

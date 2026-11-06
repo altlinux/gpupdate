@@ -18,6 +18,8 @@
 
 import copy
 
+from .policy_source import read_policy_data, validate_db_path
+
 from .dconf_registry import (
     PregDconf,
     convert_string_dconf,
@@ -80,8 +82,12 @@ class StorageAdapter:
         val = adapter.get_key_value('Software/BaseALT/Policies/Control/sshd-gssapi-auth')
     '''
 
-    def __init__(self, db_name=None, uid=None, prefix=None, keys=None, data=None):
-        if data is not None:
+    def __init__(self, db_name=None, uid=None, prefix=None, keys=None, data=None,
+                 *, db_path=None):
+        db_path = validate_db_path(db_path, db_name, data)
+        if db_path is not None:
+            self._data = read_policy_data(db_path=db_path, uid=uid)
+        elif data is not None:
             self._data = dict(data)
         elif db_name is not None:
             self._data = self._load_from_db(db_name, uid)
@@ -110,6 +116,11 @@ class StorageAdapter:
         StorageAdapter
         '''
         return cls(db_name=db_name, uid=uid)
+
+    @classmethod
+    def from_dconf_path(cls, db_path, *, prefix=None, keys=None):
+        """Read an exact binary database path without changing system profiles."""
+        return cls(db_path=db_path, prefix=prefix, keys=keys)
 
     @classmethod
     def from_dict(cls, data):

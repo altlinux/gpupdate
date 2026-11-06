@@ -36,6 +36,7 @@ _DCONF_NUMERIC_SEGMENT_PREFIX = 'gpupdate-numseg-'
 _DCONF_ESCAPED_SEGMENT_PREFIX = 'gpupdate-escseg-'
 
 from .dynamic_attributes import RegistryKeyMetadata
+from .policy_source import validate_db_path
 from ..util.constants import TRUE_STRINGS
 from ..util.browser_policy import is_browser_json_value
 from ..util.ini_writer import write_ini_sections
@@ -236,9 +237,13 @@ class Dconf_registry():
         return result
 
     @staticmethod
-    def dconf_update(uid=None, db_name=None, strict=False):
+    def dconf_update(uid=None, db_name=None, strict=False, *, db_path=None):
         logdata = {}
-        if db_name:
+        db_path = validate_db_path(db_path, db_name)
+        if db_path is not None:
+            path_dconf_config = db_path + '.d/'
+            db_file = db_path
+        elif db_name:
             path_dconf_config = f'/etc/dconf/db/{db_name}.d/'
             db_file = f'/etc/dconf/db/{db_name}'
         else:
