@@ -253,7 +253,7 @@ runner.run('control')
 # Auto-detect applier from key path
 runner.run_auto(['Software/BaseALT/Policies/Control/sshd-gssapi-auth'])
 
-# Force re-apply from a specific database
+# Legacy force hint; source selection is unchanged
 runner = ApplierRunner(db_name='policy', force=True)
 runner.run('control')
 

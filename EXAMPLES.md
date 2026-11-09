@@ -416,7 +416,11 @@ print(name)  # 'control'
 
 ## Force Application Examples
 
-### Force re-apply from specific database
+`force=True` is a legacy hint forwarded only to appliers with a `force` attribute.
+It does not change the data source, bypass policy enablement or guarantee
+reapplication. It is separate from `activation='explicit'`.
+
+### Legacy force flag with a specific database
 ```python
 from gpoa_lib import ApplierRunner
 
@@ -424,7 +428,7 @@ runner = ApplierRunner(db_name='policy', force=True)
 result = runner.run('control')
 ```
 
-### Force from dict with auto-resolve
+### Legacy force flag with dictionary input
 ```python
 from gpoa_lib import ApplierRunner
 

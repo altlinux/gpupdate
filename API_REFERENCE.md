@@ -613,7 +613,7 @@ ApplierRunner(db_name=None, uid=None, data=None, force=False, *,
 | `db_name` | `str` or `None` | Dconf database name (passed to `StorageAdapter`). |
 | `uid`     | `int` or `None` | User UID. |
 | `data`    | `dict` or `None` | Plain dict; when given, no dconf access is performed. |
-| `force`   | `bool` | If `True`, read from the specified database only (bypass merged profile) and re-apply even if target state is already reached. Default `False`. |
+| `force`   | `bool` | Legacy hint forwarded only to appliers exposing a `force` attribute. Does not select the data source, bypass policy gates or guarantee reapplication. Default `False`. |
 | `activation` | `str` | `policy` preserves the legacy enablement gates. `explicit` requires a separately adapted component; it is not authorization or privilege elevation. |
 | `db_path` | `str`, `os.PathLike` or `None` | Absolute binary database path for either activation mode; mutually exclusive with `db_name` and `data`. UID never changes this path. |
 
