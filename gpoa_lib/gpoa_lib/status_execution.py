@@ -206,7 +206,9 @@ def _exchange(request, deadline, branches, selected):
     try:
         environment = {key: os.environ[key] for key in ('HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL')
                        if key in os.environ}
-        environment.update(PATH='/usr/bin:/bin', PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1')
+        # Keep a fixed system PATH, including helpers used by control facilities.
+        environment.update(PATH='/usr/sbin:/usr/bin:/sbin:/bin',
+                           PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1')
         child = subprocess.Popen([sys.executable, '-I', '-B', str(Path(__file__).with_name('status_worker.py')),
                                   str(wfd)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, pass_fds=(wfd,), start_new_session=True,

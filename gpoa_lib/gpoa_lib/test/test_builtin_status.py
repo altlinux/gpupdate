@@ -2,10 +2,14 @@
 
 import json
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
+import gpoa_lib
 from gpoa_lib import ApplierPluginRunner, ExecutionContext, PluginRegistration
 from gpoa_lib.builtin_status import create_control_checker
 
@@ -100,3 +104,57 @@ class BuiltinStatusTests(unittest.TestCase):
         self.assertEqual(report.status, 'error')
         self.assertEqual([item.key for item in report.items],
                          [BRANCH + '/invalid'])
+
+    @unittest.skipUnless(shutil.which('bwrap'), 'bubblewrap is required for native PATH tests')
+    def test_status_finds_admin_helpers_without_inheriting_the_callers_path(self):
+        directory = Path(self.temp.name)
+        admin = directory / 'sbin'
+        admin.mkdir()
+        (directory / 'plugins').mkdir()
+        untrusted = directory / 'untrusted'
+        untrusted.mkdir()
+        commands = {
+            admin / 'control': (
+                'import subprocess, sys\n'
+                'assert len(sys.argv) == 2 or sys.argv[2:] == ["list"]\n'
+                'if len(sys.argv) == 3:\n'
+                '    print("public restricted")\n'
+                'else:\n'
+                '    try:\n'
+                '        subprocess.run(["gpoa-status-readback", sys.argv[1]], check=True)\n'
+                '    except FileNotFoundError:\n'
+                '        print("unknown")\n'),
+            admin / 'gpoa-status-readback': (
+                'import sys\n'
+                'print({"at": "public", "chage": "restricted"}[sys.argv[1]])\n'),
+            untrusted / 'gpoa-status-readback': 'print("untrusted state")\n',
+        }
+        for path, program in commands.items():
+            path.write_text('#!' + sys.executable + '\n' + program)
+            path.chmod(0o755)
+        sdk_parent = str(Path(gpoa_lib.__file__).resolve().parent.parent)
+        program = '''
+import sys
+sys.path.insert(0, __SDK_PARENT__)
+from pathlib import Path
+from unittest.mock import patch
+from gpoa_lib import ApplierPluginRunner
+branch = 'Software/BaseALT/Policies/Control'
+keys = [branch + '/at', branch + '/chage']
+with patch('gpoa_lib.applier_plugin_runner.PLUGIN_DIR', Path('/tmp/fixture/plugins')):
+    runner = ApplierPluginRunner(data={branch: {'at': 'public', 'chage': 'restricted'}})
+    for name in (None, 'control'):
+        report = runner.status(name, keys=keys)
+        assert report.is_compliant, report.to_dict()
+        assert [item.key for item in report.items] == keys
+        assert [item.data['observed'] for item in report.items] == ['public', 'restricted']
+'''.replace('__SDK_PARENT__', repr(sdk_parent))
+        command = ['bwrap', '--unshare-all', '--die-with-parent', '--ro-bind', '/', '/',
+                   '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--tmpfs', '/run',
+                   '--tmpfs', '/var/cache', '--ro-bind', str(directory), '/tmp/fixture',
+                   '--ro-bind', str(admin), '/usr/sbin',
+                   '--ro-bind', sdk_parent, sdk_parent, '--chdir', '/',
+                   '--setenv', 'PATH', '/tmp/fixture/untrusted',
+                   sys.executable, '-I', '-B', '-c', program]
+        done = subprocess.run(command, capture_output=True, text=True, timeout=20)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
