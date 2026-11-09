@@ -959,6 +959,37 @@ Machine/user factories are selected by context, with `create_plugin` as the
 common factory only when the context-specific function is absent. A factory
 returning `None` fails; the runner does not try another execution context.
 
+### Built-in application and status support
+
+These are the packaged Machine routes of `ApplierPluginRunner`, not the full
+set of modules in ordinary `gpoa`. Application support still requires suitable
+input, installed dependencies and sufficient privileges.
+
+| Handler | Application `run()` | Read-only `status()` |
+|---------|---------------------|----------------------|
+| `control` | Yes | Yes |
+| `systemd` | Yes | No |
+| `ntp` | Yes | No |
+| `firewall` | Yes | No |
+| `chromium` | Yes | No |
+| `firefox` | Yes | No |
+| `thunderbird` | Yes | No |
+| `yandex_browser` | Yes | No |
+| `kde` | Yes | No |
+| `polkit` | Yes | No |
+| `gsettings` | Yes | No |
+| `dm` | Yes | No |
+| `package` | No | No |
+
+For a valid status request, a known route without a checker returns
+`not_implemented`; an unknown route returns `error`. LAPS and `GPUpdate/Force`
+have no packaged SDK routes. LAPS remains available in ordinary `gpoa`;
+`Force` is a policy-processing flag, not an independently observed OS setting.
+Reading a value through `StorageAdapter` does not confirm its application.
+
+Installed plugins may add capabilities. Use `list_handlers(detailed=True)` to
+inspect the current catalog; a declared entrypoint is not proof of runtime success.
+
 ### Batch application by keys
 
 ```python

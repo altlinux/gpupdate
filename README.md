@@ -315,6 +315,11 @@ writer.compile()
 `ApplierPluginRunner` routes selected registry keys to built-in appliers and
 installed plugins. The SDK inspects Python branch/factory declarations without
 importing plugins; applications need no handler table or registration files.
+
+Only the packaged `control` handler currently implements read-only status.
+See the [SDK support table](API_REFERENCE.md#built-in-application-and-status-support)
+for the distinction between application and observation capabilities.
+
 Application and read-only
 compliance are separate capabilities:
 
