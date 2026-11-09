@@ -37,6 +37,30 @@ CLI entry points, backends and GPT parsers remain under `gpoa/`.
 
 ## Features
 
+### Changes since 0.16.4-alt1
+
+- **Standalone integration**: `ApplierPluginRunner` unifies built-in handlers and
+  installed plugins. Static Python discovery and catalog inspection do not import
+  plugins; explicit registrations remain optional.
+- **Selected-key batches**: route mixed keys after validating one source snapshot,
+  whole-branch requirements and dependencies. Reports retain routing and handler
+  results; preflight does not provide a transaction or automatic rollback.
+- **Independent status**: read-only OS observations are separate from configured
+  values and application results. Only packaged `control` has a checker;
+  unsupported checks are not successful compliance.
+- **Explicit database paths**: storage and runners accept an absolute `db_path`,
+  including temporary binary dconf databases, without changing active profiles.
+  Named calls, key batches and status use the same selected source.
+- **Opt-in profile inputs**: ordinary `gpoa --registry-view=profile` shares a fixed
+  registry snapshot across appliers and plugins, also with `--noupdate`. The
+  default remains `legacy`; GPP/Preferences and explicit SDK sources are unchanged.
+- **Failure reporting and safety**: retain application failure causes, reject
+  invalid user identities, and bound status execution and Control subprocesses.
+  Explicit activation is not authorization; `force` does not select a source.
+- **Practical fixes**: printer actions/endpoints, service preference decoding,
+  user-owned paths, UNC normalization, Windows macros/local SIDs, typed storage
+  writes, compilation errors, Polkit instance isolation and FreeIPA setup failures.
+
 ### Core Functionality
 - **Multi-backend Support**: Samba, FreeIPA, and no-domain backends
 - **Policy Types**: Registry settings, files, folders, environment variables, scripts, services, and more
