@@ -130,6 +130,8 @@ gpupdate --force
 
 ### Opt-in dconf Profile Registry View
 
+[Русское описание](doc/registry-profile_RU.md).
+
 By default, `gpoa` keeps its existing registry inputs (`legacy`). To read
 current-target registry parameters and plugin inputs from the effective dconf
 profile instead:

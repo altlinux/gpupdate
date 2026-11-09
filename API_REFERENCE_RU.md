@@ -811,6 +811,10 @@ print(name)  # 'control'
 метаданные; регистрации обработчиков в приложении не нужны. Поведение обычного
 `ApplierRunner`, `plugin_manager` и `Plugins`/`PluginsList` не меняется.
 
+Режим `registry-view=profile` относится к обычному `gpoa`, а не к источникам SDK.
+`data`, `db_name` и `db_path` сохраняют явный выбор источника; см.
+[описание режима профиля](doc/registry-profile_RU.md).
+
 ### Конструкторы
 
 ```python

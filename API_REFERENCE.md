@@ -821,6 +821,10 @@ The default catalog combines packaged routes with trusted installed metadata;
 callers need not register handlers. Ordinary `ApplierRunner`, `plugin_manager`
 and domain `Plugins`/`PluginsList` behavior remain unchanged.
 
+`registry-view=profile` configures ordinary `gpoa`, not this SDK's source.
+`data`, `db_name` and `db_path` remain explicit sources; see
+[ordinary gpoa profile mode](README.md#opt-in-dconf-profile-registry-view).
+
 ### Constructor
 
 ```python
