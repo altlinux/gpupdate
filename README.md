@@ -54,6 +54,8 @@ CLI entry points, backends and GPT parsers remain under `gpoa/`.
 - **Opt-in profile inputs**: ordinary `gpoa --registry-view=profile` shares a fixed
   registry snapshot across appliers and plugins, also with `--noupdate`. The
   default remains `legacy`; GPP/Preferences and explicit SDK sources are unchanged.
+  SDK runners opt in independently with `registry_profile=True`, capturing a
+  fresh effective profile per call and one shared snapshot per key batch.
 - **Failure reporting and safety**: retain application failure causes, reject
   invalid user identities, and bound status execution and Control subprocesses.
   Explicit activation is not authorization; `force` does not select a source.
@@ -195,7 +197,9 @@ This is **not a merged GPP/Preferences mode**. The
 `Software/BaseALT/Policies/GpoPriority` branches, application history, metadata,
 and cross-target ownership/dependency reads keep their existing managed sources.
 Explicit SDK sources (`data`, `db_name`, and `db_path`) are unchanged and do not
-opt into profile mode through this configuration.
+opt into profile mode through this configuration. SDK runners can separately
+select the effective profile with `registry_profile=True`; see the
+[SDK profile source](API_REFERENCE.md#effective-dconf-profile-source).
 
 User profile reads run with the target UID, primary GID and supplementary groups,
 using the account's NSS home and normalized XDG paths, without starting a session

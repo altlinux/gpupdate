@@ -58,7 +58,7 @@ def _identity(uid):
     return env, identity
 
 
-def _run_dconf(profile, arguments, deadline, env, identity):
+def _run_dconf(profile, arguments, deadline, env, identity, *, worker=False):
     env = dict(env, DCONF_PROFILE=str(profile))
     output = bytearray()
     diagnostic = False
@@ -66,7 +66,7 @@ def _run_dconf(profile, arguments, deadline, env, identity):
     failed = True
     with subprocess.Popen(['/usr/bin/dconf', *arguments], env=env,
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, start_new_session=True,
+                          stderr=subprocess.PIPE, start_new_session=not worker,
                           **identity) as process:
         try:
             with selectors.DefaultSelector() as selector:
@@ -95,7 +95,12 @@ def _run_dconf(profile, arguments, deadline, env, identity):
         finally:
             if failed or process.poll() is None:
                 try:
-                    os.killpg(process.pid, signal.SIGKILL)
+                    if worker:
+                        # The status parent owns the encompassing process group.
+                        # Do not escape it or kill the worker from this reader.
+                        process.kill()
+                    else:
+                        os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
                 process.wait()
@@ -152,12 +157,13 @@ def _profile_lines(profile, uid):
     return lines
 
 
-def _read_literals(profile, deadline, env, identity):
+def _read_literals(profile, deadline, env, identity, *, worker=False):
     from gi.repository import GLib
 
     result = {}
     for root in ('Software', 'SOFTWARE'):
-        text = _run_dconf(profile, ['dump', '/' + root + '/'], deadline, env, identity)
+        text = _run_dconf(profile, ['dump', '/' + root + '/'], deadline, env, identity,
+                          worker=worker)
         if not text:
             continue
         keyfile = GLib.KeyFile()
@@ -178,13 +184,13 @@ def _read_literals(profile, deadline, env, identity):
     return result
 
 
-def _read_profile(profile, uid, timeout):
+def _read_profile(profile, uid, timeout, *, worker=False):
     if type(timeout) not in (int, float) or timeout <= 0 or not math.isfinite(timeout):
         raise ValueError('Registry profile timeout must be positive and finite')
     env, identity = _identity(uid)
     deadline = time.monotonic() + timeout
     lines = _profile_lines(profile, uid)
-    literals = _read_literals(profile, deadline, env, identity)
+    literals = _read_literals(profile, deadline, env, identity, worker=worker)
     privileged = os.geteuid() == 0 and any(line.startswith('user-db:') for line in lines)
     from gi.repository import GLib
     result = {}
@@ -194,7 +200,8 @@ def _read_profile(profile, uid, timeout):
             if privileged:
                 # ALT's mandatory user profile can override DCONF_PROFILE. Read
                 # defaults through dconf itself rather than a derived profile.
-                default = _run_dconf(profile, ['read', '-d', native_path], deadline, env, identity)
+                default = _run_dconf(profile, ['read', '-d', native_path], deadline, env, identity,
+                                     worker=worker)
                 if not default.strip() or not variant.equal(
                         GLib.Variant.parse(None, default, None, None)):
                     raise PermissionError('User database overrides cannot feed privileged appliers')
@@ -204,14 +211,24 @@ def _read_profile(profile, uid, timeout):
     return result
 
 
+def read_registry_profile(uid=None, *, timeout=30, _worker=False):
+    """Capture registry parameters without consulting mutable GPO storage.
+
+    Status calls this only after establishing the worker's target identity.
+    Its subprocesses must remain in that worker's owned process group.
+    """
+    profile = (Path('/etc/dconf/profile/system') if uid is None
+               else Path('/run/dconf/user') / str(uid))
+    return _read_profile(profile, uid, timeout, worker=_worker)
+
+
 class RegistryProfileView:
     """Read registry values from a fixed profile view; delegate GPP/state unchanged."""
 
     def __init__(self, storage, uid=None, *, timeout=30):
         self._storage = storage
         self.uid = uid
-        self._registry = _read_profile(Path('/etc/dconf/profile/system') if uid is None
-            else Path('/run/dconf/user') / str(uid), uid, timeout)
+        self._registry = read_registry_profile(uid, timeout=timeout)
 
     def __getattr__(self, name):
         return getattr(self._storage, name)

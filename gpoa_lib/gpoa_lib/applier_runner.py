@@ -23,7 +23,8 @@ from .applier_result import ApplierResult
 from .util.logging import log
 from .execution_context import ExecutionContext
 from .storage.policy_source import (read_policy_data, select_policy_data,
-                                    normalize_path, within_branch, validate_db_path)
+                                    normalize_path, within_branch, validate_db_path,
+                                    validate_registry_profile)
 from pathlib import Path
 
 
@@ -134,8 +135,10 @@ class ApplierRunner:
     '''
 
     def __init__(self, db_name=None, uid=None, data=None, force=False, *,
-                 activation='policy', db_path=None):
+                 activation='policy', db_path=None, registry_profile=False):
         self.db_path = validate_db_path(db_path, db_name, data)
+        self.registry_profile = validate_registry_profile(
+            registry_profile, db_name, data, db_path)
         self.db_name = db_name
         self.uid = uid
         self._data = data
@@ -194,7 +197,8 @@ class ApplierRunner:
         try:
             entry, spec, _ = self._explicit_spec(name, prefix, keys)
             data = read_policy_data(self._data, self.db_name, self.uid,
-                                    db_dir=DCONF_DB_DIR, db_path=self.db_path)
+                                    db_dir=DCONF_DB_DIR, db_path=self.db_path,
+                                    registry_profile=self.registry_profile)
             data = select_policy_data(data, spec['branches'], keys)
             data = spec['prepare_data'](data)
             storage = StorageAdapter.from_dict(data)
@@ -204,6 +208,9 @@ class ApplierRunner:
             return Result.fail(str(exc))
 
     def _get_storage(self, prefix=None, keys=None):
+        if self.registry_profile:
+            data = read_policy_data(uid=self.uid, registry_profile=True)
+            return StorageAdapter(data=data, prefix=prefix, keys=keys)
         if prefix:
             return StorageAdapter(db_name=self.db_name, uid=self.uid,
                                   data=self._data, prefix=prefix, db_path=self.db_path)

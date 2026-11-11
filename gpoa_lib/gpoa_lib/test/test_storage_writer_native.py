@@ -32,7 +32,7 @@ import gpoa_lib
 @unittest.skipUnless(shutil.which('bwrap') and shutil.which('dconf'),
                      'bubblewrap and dconf are required for native storage tests')
 class StorageWriterNativeTests(unittest.TestCase):
-    def run_program(self, program):
+    def run_program(self, program, *, binds=()):
         sdk_parent = str(Path(gpoa_lib.__file__).resolve().parent.parent)
         source_root = str(Path(sdk_parent).parent)
         bootstrap = ('import sys\nsys.path.insert(0, {!r})\n'.format(sdk_parent)
@@ -74,7 +74,7 @@ class StorageWriterNativeTests(unittest.TestCase):
                        '--bind', str(config), '/etc/gpupdate',
                        '--dev', '/dev', '--tmpfs', '/tmp',
                        '--ro-bind', source_root, source_root,
-                       '--tmpfs', '/run', '--chdir', '/',
+                        '--tmpfs', '/run', *binds, '--chdir', '/',
                        sys.executable, '-I', '-B', '-c', bootstrap]
             done = subprocess.run(command, capture_output=True, text=True,
                                   timeout=30, env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1'))

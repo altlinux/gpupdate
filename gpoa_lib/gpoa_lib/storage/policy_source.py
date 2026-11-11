@@ -51,10 +51,24 @@ def validate_db_path(db_path, db_name=None, data=None):
     return str(Path(path))
 
 
+def validate_registry_profile(registry_profile, db_name=None, data=None, db_path=None):
+    """A profile is an explicit source, not a fallback for another source."""
+    if type(registry_profile) is not bool:
+        raise ValueError('registry_profile must be a boolean')
+    if registry_profile and any(value is not None for value in (db_name, data, db_path)):
+        raise ValueError('registry_profile cannot be combined with db_name, data or db_path')
+    return registry_profile
+
+
 def read_policy_data(data=None, db_name=None, uid=None, *, db_dir=Path('/etc/dconf/db'),
-                     db_path=None):
+                     db_path=None, registry_profile=False,
+                     profile_timeout=30, profile_worker=False):
     """Read a detached typed source; never fall back after a read failure."""
+    validate_registry_profile(registry_profile, db_name, data, db_path)
     db_path = validate_db_path(db_path, db_name, data)
+    if registry_profile:
+        from .registry_profile import read_registry_profile
+        return read_registry_profile(uid, timeout=profile_timeout, _worker=profile_worker)
     if data is not None:
         return copy.deepcopy(data)
     if db_path is None and (not isinstance(db_name, str) or

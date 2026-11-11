@@ -32,6 +32,31 @@ print(compliance.to_dict())
 Whole-branch writers reject incomplete configured input. A plugin with no
 checker produces `not_implemented` for its keys, not a successful observation.
 
+## Effective profile after compiling a local layer
+
+The backend has already written its fragment under `/etc/dconf/db/local.d`.
+Compilation publishes that layer; profile selection also considers other layers
+and locks. The system profile must already include the intended local layer.
+This example applies real settings, not a dry-run.
+
+```python
+from gpoa_lib import ApplierPluginRunner, StorageWriter
+
+StorageWriter('local').compile()
+keys = ['Software/BaseALT/Policies/Control/sshd-gssapi-auth']
+runner = ApplierPluginRunner(registry_profile=True)
+result = runner.run(keys=keys)
+print(result.data.to_dict())
+print(runner.status(keys=keys).to_dict())
+```
+
+Each call reads a fresh profile; a batch shares one snapshot across handlers.
+The final status compares OS state with effective policy, not necessarily the
+original local measure. To verify the measure's own values, use a separate
+`ApplierPluginRunner(data=measure_data).status(keys=keys)`. Unknown routes, whole
+branches and required application keys retain their normal preflight rules.
+See [the profile source contract](API_REFERENCE.md#effective-dconf-profile-source).
+
 ## Temporary dconf database by absolute path
 
 This example creates only private input files and performs read-only status

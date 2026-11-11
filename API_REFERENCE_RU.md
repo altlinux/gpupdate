@@ -594,7 +594,7 @@ writer.clear().write({'Section': {'key': 'val'}}).compile()
 
 ```text
 ApplierRunner(db_name=None, uid=None, data=None, force=False, *,
-              activation='policy', db_path=None)
+               activation='policy', db_path=None, registry_profile=False)
 ```
 
 | Параметр  | Тип         | Описание |
@@ -605,6 +605,7 @@ ApplierRunner(db_name=None, uid=None, data=None, force=False, *,
 | `force`   | `bool` | Legacy-флаг, передаваемый только применителям с атрибутом `force`. Не выбирает источник данных, не обходит условия включения и не гарантирует повторное применение. По умолчанию `False`. |
 | `activation` | `str` | `policy` сохраняет прежние условия включения. `explicit` разрешён только адаптированным компонентам; не является авторизацией или повышением привилегий. |
 | `db_path` | `str`, `os.PathLike` или `None` | Абсолютный путь бинарной базы в обоих режимах активации; несовместим с `db_name` и `data`. UID не меняет этот путь. |
+| `registry_profile` | `bool` | Явно читать эффективный профиль dconf целевой машины/пользователя; несовместим с `data`, `db_name` и `db_path`. Читается при каждом создании/запуске, без изменения активации. По умолчанию `False`. |
 
 ### Активация policy и explicit
 
@@ -633,8 +634,9 @@ if not result:
     raise RuntimeError(result.error)
 ```
 
-Explicit строго читает переданный словарь (даже `{}`), базу по имени или `db_path` с
-сохранением native-типов, без fallback к объединённому профилю; передаёт только
+Explicit строго читает переданный словарь (даже `{}`), базу по имени, `db_path`
+или явно выбранный `registry_profile` с сохранением native-типов, без fallback
+к другому источнику; передаёт только
 заявленные ветки/выбранные точные ключи. Выборка должна содержать все зависимости.
 До команд создание проверяет операцию и необходимые бинарники: `Type=NTP`,
 ровно один client/server `Enabled`, целое/строковое `0/1`. Client `0/1`
@@ -812,14 +814,15 @@ print(name)  # 'control'
 `ApplierRunner`, `plugin_manager` и `Plugins`/`PluginsList` не меняется.
 
 Режим `registry-view=profile` относится к обычному `gpoa`, а не к источникам SDK.
-`data`, `db_name` и `db_path` сохраняют явный выбор источника; см.
+SDK включается отдельно через `registry_profile=True`; поведение источников
+`data`, `db_name` и `db_path` сохраняется. См.
 [описание режима профиля](doc/registry-profile_RU.md).
 
 ### Конструкторы
 
 ```python
 ApplierPluginRunner(db_name=None, uid=None, data=None, force=False,
-                    registrations=None, *, db_path=None)
+                     registrations=None, *, db_path=None, registry_profile=False)
 PluginRegistration(name, module, branches, contexts=('machine',), file_cache=False,
                    activation_contract='independent', status_factory=None,
                    selection_mode='branch', required_keys=())
@@ -837,6 +840,9 @@ PluginRegistration(name, module, branches, contexts=('machine',), file_cache=Fal
   несовместимый с `db_name` и `data`. Применение, одиночный и batch-status читают
   именно этот файл без суффикса UID. Ошибка чтения не подменяется системной базой
   или пустым набором политик.
+- `registry_profile=False` — только явное `True` выбирает эффективный стандартный
+  профиль цели вместо `data`, `db_name` или `db_path`. Совмещение, включая пустой
+  словарь, ошибочно. Конструктор значения профиля не считывает.
 - `uid=None` — машинный контекст с текущими привилегиями, без их повышения.
   Пользовательский контекст требует положительный целый UID, разрешение через
   NSS, заявленную поддержку User и запуск от root либо этого пользователя.
@@ -882,6 +888,48 @@ PluginRegistration(name, module, branches, contexts=('machine',), file_cache=Fal
 с `**kwargs` новый keyword не добавляется без явно объявленного параметра.
 Регистрация `'context'` может принять его через `**kwargs`. Обычный GPO plugin manager
 по-прежнему использует policy по умолчанию.
+
+### Эффективный профиль dconf как источник
+
+После записи собственного фрагмента backend компилирует `local`, но для
+применения читает эффективный профиль, а не отдельную базу `local`:
+
+```python
+from gpoa_lib import ApplierPluginRunner, StorageWriter
+
+StorageWriter('local').compile()  # Backend уже записал свой фрагмент.
+runner = ApplierPluginRunner(registry_profile=True)
+keys = ['Software/BaseALT/Policies/Control/sshd-gssapi-auth']
+application = runner.run(keys=keys)  # Значения профиля могут переопределять local.
+compliance = runner.status(keys=keys)  # Сравнение ОС с текущим профилем.
+```
+
+Machine читает `/etc/dconf/profile/system`, User — `/run/dconf/user/<UID>`.
+Профили должны существовать. Приоритеты и locks разрешает native dconf; SDK
+не создаёт и не переписывает профили, не компилирует другие слои и не подменяет
+ошибку чтением `local`. Наличие нужного слоя обеспечивает backend.
+Preferences, GpoPriority, история и метаданные не входят в параметры профиля.
+Считываются только параметры реестра под `/Software/` и `/SOFTWARE/`;
+необходимы `/usr/bin/dconf` и bindings Gvdb.
+
+Каждый вызов применения читает свежие значения; один batch точных ключей
+разделяет единый снимок между всеми обработчиками. Отдельные именованные вызовы
+читают разные снимки даже на одном runner. Полные ветки и required keys
+проверяются по всему эффективному вводу: соседние ключи не скрываются и не
+добавляются в выборку молча. Атомарности с другими writers политик нет.
+
+Status передаёт описание источника, а не заранее прочитанный словарь профиля,
+свежему worker. Чтение выполняется после установки целевой identity, в пределах
+общего `timeout`, без session bus и компиляции. Без checker профиль не читается.
+Сохраняются проверки доверия и лимиты вывода профиля; применение ограничивает
+снятие снимка 30 секундами, status также соблюдает обычно меньший общий deadline.
+Применение от root отклоняет эффективные пользовательские подмены; User-status
+читает с правами целевого пользователя. Поддержка checker/User не расширяется.
+
+Успешное применение эффективного значения не доказывает выполнение исходной
+переопределённой меры. Для самой меры используйте отдельный
+`ApplierPluginRunner(data=measure_data).status(keys=keys)`. Отчёты не указывают,
+какой слой дал значение. Ошибка профиля означает отказ, не fallback источника.
 
 ### Обнаружение плагинов по Python-коду
 

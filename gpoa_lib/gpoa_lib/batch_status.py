@@ -27,7 +27,7 @@ def status_registration(entry):
 
 
 def execute_batch_status(catalog, keys, *, data, db_name, uid, timeout,
-                         plugin_dir, db_dir, db_path=None):
+                         plugin_dir, db_dir, db_path=None, registry_profile=False):
     started = time.monotonic()
     selected = None
     try:
@@ -75,6 +75,7 @@ def execute_batch_status(catalog, keys, *, data, db_name, uid, timeout,
                    'routes': routes, 'keys': list(selected),
                    'data': data, 'db_name': db_name, 'uid': uid,
                    'db_path': db_path,
+                   'registry_profile': registry_profile, 'profile_deadline': deadline,
                    'plugin_dir': str(plugin_dir), 'db_dir': str(db_dir)}
         return _exchange(request, deadline, branches, list(selected))
     except (Exception, SystemExit) as exc:
@@ -91,9 +92,13 @@ def check_batch_in_worker(request, username, send):
              for item in request['initial_items']]
     reports = request['initial_reports']
     try:
+        profile_timeout = (min(30, request['profile_deadline'] - time.monotonic())
+                           if request.get('registry_profile', False) else 30)
         source = read_policy_data(
             request['data'], request['db_name'], request['uid'],
-            db_dir=Path(request['db_dir']), db_path=request.get('db_path'))
+            db_dir=Path(request['db_dir']), db_path=request.get('db_path'),
+            registry_profile=request.get('registry_profile', False),
+            profile_timeout=profile_timeout, profile_worker=True)
         source_error = None
     except (Exception, SystemExit) as exc:
         source = None

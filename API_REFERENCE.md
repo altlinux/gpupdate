@@ -605,7 +605,7 @@ file_cache), and error logging.
 
 ```text
 ApplierRunner(db_name=None, uid=None, data=None, force=False, *,
-              activation='policy', db_path=None)
+               activation='policy', db_path=None, registry_profile=False)
 ```
 
 | Parameter | Type         | Description |
@@ -616,6 +616,7 @@ ApplierRunner(db_name=None, uid=None, data=None, force=False, *,
 | `force`   | `bool` | Legacy hint forwarded only to appliers exposing a `force` attribute. Does not select the data source, bypass policy gates or guarantee reapplication. Default `False`. |
 | `activation` | `str` | `policy` preserves the legacy enablement gates. `explicit` requires a separately adapted component; it is not authorization or privilege elevation. |
 | `db_path` | `str`, `os.PathLike` or `None` | Absolute binary database path for either activation mode; mutually exclusive with `db_name` and `data`. UID never changes this path. |
+| `registry_profile` | `bool` | Explicitly read the effective target dconf profile; mutually exclusive with `data`, `db_name` and `db_path`. Read lazily on each creation/run, without changing activation. Default `False`. |
 
 ### Policy and explicit activation
 
@@ -645,7 +646,8 @@ if not result:
 ```
 
 Explicit inputs are read strictly from the supplied dictionary (even `{}`),
-named database or `db_path`, with native types, no merged-profile fallback, and
+named database, `db_path` or explicitly selected `registry_profile`, with native
+types, no source fallback, and
 only the declared branches/exact keys. Selected keys must include all dependencies.
 Creation validates the selected NTP operation and required binaries before any
 commands: `Type=NTP`, exactly one client/server `Enabled`, integer/string `0/1`.
@@ -822,14 +824,15 @@ callers need not register handlers. Ordinary `ApplierRunner`, `plugin_manager`
 and domain `Plugins`/`PluginsList` behavior remain unchanged.
 
 `registry-view=profile` configures ordinary `gpoa`, not this SDK's source.
-`data`, `db_name` and `db_path` remain explicit sources; see
+The SDK opts in separately with `registry_profile=True`; existing `data`,
+`db_name` and `db_path` sources keep their behavior. See
 [ordinary gpoa profile mode](README.md#opt-in-dconf-profile-registry-view).
 
 ### Constructor
 
 ```python
 ApplierPluginRunner(db_name=None, uid=None, data=None, force=False,
-                    registrations=None, *, db_path=None)
+                     registrations=None, *, db_path=None, registry_profile=False)
 PluginRegistration(name, module, branches, contexts=('machine',), file_cache=False,
                    activation_contract='independent', status_factory=None,
                    selection_mode='branch', required_keys=())
@@ -846,6 +849,9 @@ PluginRegistration(name, module, branches, contexts=('machine',), file_cache=Fal
   mutually exclusive with `db_name` and `data`. It is read literally, without a
   UID suffix, by application, named status and batch status. Read failures never
   select a system database or empty policy.
+- `registry_profile=False`: set exactly `True` to select the effective standard
+  target profile instead of `data`, `db_name` or `db_path`; combinations, including
+  an empty dictionary, are errors. Construction does not capture profile values.
 - `uid=None`: machine context using current privileges, without elevation.
   User context requires a positive integer UID, NSS resolution, declared user
   support, and execution as root or that same user. An unsupported user request
@@ -889,6 +895,48 @@ Factories accepting `execution_context` receive it; older independent factories
 need no change. An independent legacy `**kwargs` factory receives no new context
 keyword unless it declares that parameter explicitly. A `'context'` registration
 may opt in through `**kwargs`. Normal GPO plugin-manager calls still default to policy mode.
+
+### Effective dconf profile source
+
+Compile the backend's prepared local fragments before application, then use the
+effective profile rather than reading the `local` database in isolation:
+
+```python
+from gpoa_lib import ApplierPluginRunner, StorageWriter
+
+StorageWriter('local').compile()  # The backend has already written its fragment.
+runner = ApplierPluginRunner(registry_profile=True)
+keys = ['Software/BaseALT/Policies/Control/sshd-gssapi-auth']
+application = runner.run(keys=keys)  # Applies effective values, which may override local.
+compliance = runner.status(keys=keys)  # Compares OS state with the current profile.
+```
+
+Machine inputs use `/etc/dconf/profile/system`; User inputs use
+`/run/dconf/user/<UID>`. Profiles must already exist. Native dconf resolves layer
+priorities and locks; the SDK does not create/rewrite profiles, compile other
+layers or fall back to `local`. The backend must ensure its intended layer is
+included. Registry inputs exclude Preferences, GpoPriority, history and metadata.
+Only registry parameters under `/Software/` and `/SOFTWARE/` are captured;
+`/usr/bin/dconf` and Gvdb bindings must be available.
+
+Each application call reads fresh values; one exact-key batch shares one detached
+snapshot across all handlers. Separate named calls read separate snapshots, even
+on the same runner. Complete-branch and required-key validation still uses the
+full effective input: omitted sibling keys are not hidden or silently selected.
+Capture is not an atomic transaction with unrelated policy writers.
+
+Status passes the source description, not a preloaded profile dictionary, to its
+fresh worker. It reads after target identity setup, within the total `timeout`,
+with no session bus or compilation. Requests without a checker do not read the
+profile. Existing profile trust/output limits apply; application capture has a
+30-second limit, while status also obeys its usually shorter total deadline.
+Root application rejects effective user-database overrides; User status reads
+with the target user's permissions. Checker/User capabilities do not expand.
+
+Successful application of effective values does not prove that an overridden
+measure's original value was applied. To check the measure itself, use a separate
+`ApplierPluginRunner(data=measure_data).status(keys=keys)`. Neither report identifies
+which layer supplied a value. Profile errors are failures, never source fallback.
 
 ### Plugin discovery from Python
 
