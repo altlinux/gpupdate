@@ -50,6 +50,8 @@ ApplierPluginRunner, PluginRegistration
     Explicit built-in/plugin routing, discovery and exact-key batch execution.
 BatchApplyResult, HandlerApplyResult
     Complete batch routing and original structured application reports.
+ProgressEvent
+    Immutable opt-in SDK application progress, without transport or policy data.
 Result
     Type-safe return wrapper for operations.
 ApplierResult, ItemStatus
@@ -82,3 +84,4 @@ from gpoa_lib.applier_runner import ApplierRunner
 from gpoa_lib.applier_plugin_runner import ApplierPluginRunner, PluginRegistration
 from gpoa_lib.execution_context import ExecutionContext
 from gpoa_lib.batch_result import BatchApplyResult, HandlerApplyResult
+from gpoa_lib.progress import ProgressEvent

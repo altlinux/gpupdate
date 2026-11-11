@@ -988,7 +988,7 @@ about declared entrypoints, not proof that a runtime operation will succeed.
 | `resolve(key_or_prefix)` | Registered name or `None`; raises `ValueError` for ambiguous routes. |
 | `check(plugin_name, registry_path=None, keys=None)` | `Result` with routing, context and factory-signature validation. Does not read policy data, construct a plugin, or call its handler. Importing trusted code is still executable activity. |
 | `create(plugin_name, registry_path=None, keys=None)` | `Result` containing one `plugin`/`FrontendPlugin`; constructors are executed, so this is not a dry-run. |
-| `run(plugin_name=None, registry_path=None, keys=None)` | Named call: `Result` with `ApplierResult`. Omit the name for an exact-key batch with `BatchApplyResult`. |
+| `run(plugin_name=None, registry_path=None, keys=None, *, progress=None)` | Named call: `Result` with `ApplierResult`. Omit the name for an exact-key batch with `BatchApplyResult`. Optional synchronous callback receives `ProgressEvent`. |
 | `status(plugin_name=None, registry_path=None, keys=None, *, timeout=5.0)` | Direct `PluginStatusResult`; omit the name to observe every selected key across handlers. |
 
 Registry paths accept a leading slash, backslashes and case-insensitive
@@ -1063,6 +1063,55 @@ Its `status` is `applied`, `partial`, `failed`, `skipped` or `not_implemented`;
 only confirmed complete application is truthy. Handler item identifiers may be
 files or services, not registry keys. Routes do not fabricate per-key application
 proof, and application success is not a fresh compliance observation.
+
+### Optional SDK progress
+
+`runner.run(..., progress=callback)` invokes a synchronous `callback(event)` for
+this call only. The keyword is optional; `None` allocates no observer or operation
+ID. It does not change source reads, activation, ordering, retries, return types
+or result truthiness. It is not available on `status()`, `create()`, legacy
+`ApplierRunner` or ordinary `gpoa`/`gpupdate` execution.
+
+`ProgressEvent` is exported from `gpoa_lib`. It is immutable, and `to_dict()`
+returns a detached dictionary of simple values:
+
+| Field | Meaning |
+|-------|---------|
+| `schema_version` | `1`. |
+| `operation_id`, `sequence` | One ID per observed call; sequence starts at 1. |
+| `kind` | `operation_started`, `plan_ready`, `handler_started`, `handler_finished`, `operation_finished`. |
+| `handler` | Canonical catalog name, or `None` for operation-wide events. |
+| `completed`, `total`, `unit` | Finished handler attempts, known total or `None`, and `'handlers'`. |
+| `ok`, `status` | On completion: the returned `Result.ok` and its standard reported status; otherwise `None`. Unknown report statuses are omitted as `None`. |
+
+For a batch, `plan_ready` follows successful existing preflight and the single
+source capture. Each handler then has one start/finish pair; child runners do
+not create nested operation events. A named call omits `plan_ready` and uses a
+total of 1 once processing of a known supported handler begins. Handler start
+includes construction, not proof that an OS command ran. Routing/preflight
+failure emits operation start/finish without inventing completed handlers.
+
+Failed, partial and skipped attempts still advance `completed`. Completion is
+not compliance or success: even reported `status='applied'` is not enough without
+`ok=True`. The original returned report is authoritative, not the event stream.
+Events contain no policy values, item details, exception text or live result
+objects. Percentages, localized messages and FD 3/D-Bus transport belong to the
+caller; there is no global reporter, environment switch or internal dispatcher.
+
+Callbacks must be fast, nonblocking trusted code and must not mutate the runner
+or recursively apply policy. They run in the SDK caller's process/thread, never
+in the User privilege worker. Return values do not cancel application. Ordinary
+callback errors, including `SystemExit`, disable observation for this call only;
+application continues with its real result. Only a generic DEBUG diagnostic is
+attempted, without callback/exception text. `KeyboardInterrupt` still propagates;
+there is no synthetic successful finish on cancellation or guaranteed delivery
+after observer failure/process termination.
+
+Non-callable and asynchronous callbacks raise `TypeError` before execution.
+A synchronous wrapper returning asynchronous work is disabled; a returned
+coroutine is closed, not awaited. The SDK starts no event loop, thread or queue
+and cannot forcibly time-limit a blocked callback. Use a nonblocking transport
+adapter. See [the progress example](EXAMPLES.md#sdk-application-progress).
 
 ### SecurityService integration boundary
 

@@ -28,7 +28,7 @@ def route_keys(catalog, keys):
     return selected, routes, groups, errors
 
 
-def run_batch(runner, keys):
+def run_batch(runner, keys, *, _progress=None):
     selected, routes, errors, prepared = (), {}, {}, []
     try:
         selected, routes, groups, errors = route_keys(runner._catalog, keys)
@@ -65,8 +65,12 @@ def run_batch(runner, keys):
         report = BatchApplyResult(selected, routes, errors=errors)
         return Result(False, data=report,
                       error='Batch preflight failed; no handler was executed')
+    if _progress is not None:
+        _progress.plan_ready(len(prepared))
     results = []
     for entry, group, data in prepared:
+        if _progress is not None:
+            _progress.handler_started(entry.name)
         # Detached runners share this catalog snapshot, not modules/data/cache
         # from another invocation. The existing named boundary catches errors.
         child = type(runner)(data=data, uid=runner.uid, force=runner.force,
@@ -76,6 +80,8 @@ def run_batch(runner, keys):
         child._discovered = runner._discovered
         result = child.run(entry.name, keys=list(group))
         results.append(HandlerApplyResult(entry.name, group, result))
+        if _progress is not None:
+            _progress.handler_finished(entry.name, result)
     report = BatchApplyResult(selected, routes, tuple(results))
     error = None if report else (
         'Batch did not confirm complete application: ' + report.status)

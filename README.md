@@ -380,6 +380,11 @@ factory. Unsupported checks and missing coverage are not a pass. Explicit
 and the [read-only example](EXAMPLES.md#read-only-compliance-with-the-reference-checker)
 for identity, authorization, lifecycle and trusted-code boundaries.
 
+SDK application can report per-handler progress with `run(..., progress=callback)`.
+The callback is optional and call-scoped; ordinary `gpoa`/`gpupdate`, applier
+factories and result contracts are unchanged. See
+[SDK progress](API_REFERENCE.md#optional-sdk-progress) for event and failure semantics.
+
 ### Running Plugins with Custom Data
 
 ```python

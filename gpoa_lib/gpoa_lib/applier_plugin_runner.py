@@ -369,12 +369,24 @@ class ApplierPluginRunner:
         except (Exception, SystemExit) as exc:
             return Result.fail(str(exc))
 
-    def run(self, plugin_name=None, registry_path=None, keys=None):
+    def run(self, plugin_name=None, registry_path=None, keys=None, *, progress=None):
         """Return successful Result only for confirmed structured application.
 
         Negative structured results retain their full ApplierResult in data.
         No retries, automatic rollback, elevation, or domain policy activation.
+        A synchronous progress callback observes this call only; its ordinary
+        failures disable observation without changing application outcomes.
         """
+        if progress is None:
+            return self._run_application(plugin_name, registry_path, keys)
+        from .progress import _ProgressEmitter
+        observer = _ProgressEmitter(progress)
+        observer.emit('operation_started')
+        result = self._run_application(plugin_name, registry_path, keys, _progress=observer)
+        observer.emit('operation_finished', result=result)
+        return result
+
+    def _run_application(self, plugin_name, registry_path, keys, *, _progress=None):
         if plugin_name is None:
             from .batch_execution import run_batch
             if registry_path is not None:
@@ -382,7 +394,10 @@ class ApplierPluginRunner:
                 error = 'Batch execution does not accept registry_path'
                 return Result(False, data=BatchApplyResult(
                     (), errors={'selection': error}), error=error)
-            return run_batch(self, keys)
+            if _progress is None:
+                return run_batch(self, keys)
+            return run_batch(self, keys, _progress=_progress)
+        started = None
         try:
             candidate = self._catalog.get(plugin_name)
             if (isinstance(candidate, BuiltinHandler) and
@@ -391,6 +406,9 @@ class ApplierPluginRunner:
                 report.error = ('Explicit input is not supported: ' +
                                 candidate.name)
                 return Result(False, data=report, error=report.error)
+            if _progress is not None:
+                started = candidate.name
+                _progress.handler_started(started)
             created = self.create(plugin_name, registry_path, keys)
             if not created:
                 raise RuntimeError(created.error)
@@ -413,7 +431,10 @@ class ApplierPluginRunner:
             log('I39', {'name': result.name, 'status': result.status,
                         'succeeded': result.applied_count, 'failed': result.failed_count,
                         'skipped': result.skipped_count, 'error': error})
-            return Result(ok, data=result, error=error)
+            outcome = Result(ok, data=result, error=error)
         except (Exception, SystemExit) as exc:
             error = str(exc) or type(exc).__name__
-            return Result(False, data=ApplierResult.failed(plugin_name, error), error=error)
+            outcome = Result(False, data=ApplierResult.failed(plugin_name, error), error=error)
+        if started is not None:
+            _progress.handler_finished(started, outcome)
+        return outcome

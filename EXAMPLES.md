@@ -32,6 +32,33 @@ print(compliance.to_dict())
 Whole-branch writers reject incomplete configured input. A plugin with no
 checker produces `not_implemented` for its keys, not a successful observation.
 
+## SDK application progress
+
+Progress observes only this SDK call. It does not enable a new `gpoa`/`gpupdate`
+mode, change activation or provide per-key application proof. This example still
+applies real settings; the profile and selected values must already exist.
+
+```python
+from gpoa_lib import ApplierPluginRunner
+
+events = []
+runner = ApplierPluginRunner(registry_profile=True)
+keys = ['Software/BaseALT/Policies/Control/sshd-gssapi-auth']
+result = runner.run(keys=keys, progress=events.append)
+for event in events:
+    print(event.to_dict())
+print(result.data.to_dict())
+```
+
+The callback runs during execution; collecting events here only illustrates
+their shape. A UI/backend should use a fast nonblocking adapter, not print to its
+API stdout or infer progress from logs. `completed == total` counts finished
+attempts, including failures, not successfully applied measures. Use `event.ok`
+and the original report, not the status label alone, to determine success.
+Observer errors disable further notifications without changing application.
+No background dispatcher or callback deadline is provided. See the
+[progress contract](API_REFERENCE.md#optional-sdk-progress).
+
 ## Effective profile after compiling a local layer
 
 The backend has already written its fragment under `/etc/dconf/db/local.d`.
