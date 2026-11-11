@@ -891,23 +891,27 @@ PluginRegistration(name, module, branches, contexts=('machine',), file_cache=Fal
 
 ### Эффективный профиль dconf как источник
 
-После записи собственного фрагмента backend компилирует `local`, но для
-применения читает эффективный профиль, а не отдельную базу `local`:
+После записи собственного фрагмента backend компилирует выбранную целевую БД.
+Цель записи определяется задачами приложения, а не выводится из профиля.
+Для применения читается эффективный профиль цели, а не отдельная записанная БД.
+Здесь `local` — только пример целевой базы:
 
 ```python
 from gpoa_lib import ApplierPluginRunner, StorageWriter
 
-StorageWriter('local').compile()  # Backend уже записал свой фрагмент.
+target_db = 'local'  # Только пример; базу записи выбирает backend.
+StorageWriter(target_db).compile()  # Backend уже записал свой фрагмент.
 runner = ApplierPluginRunner(registry_profile=True)
 keys = ['Software/BaseALT/Policies/Control/sshd-gssapi-auth']
-application = runner.run(keys=keys)  # Значения профиля могут переопределять local.
+application = runner.run(keys=keys)  # Применение эффективных значений текущего профиля.
 compliance = runner.status(keys=keys)  # Сравнение ОС с текущим профилем.
 ```
 
 Machine читает `/etc/dconf/profile/system`, User — `/run/dconf/user/<UID>`.
-Профили должны существовать. Приоритеты и locks разрешает native dconf; SDK
-не создаёт и не переписывает профили, не компилирует другие слои и не подменяет
-ошибку чтением `local`. Наличие нужного слоя обеспечивает backend.
+Профили должны существовать. Состав и порядок слоёв задаются текущим профилем
+и могут меняться. Приоритеты и locks разрешает native dconf; SDK runner
+не создаёт и не переписывает профили, не компилирует базы и не подменяет
+ошибку чтением отдельной БД. Наличие нужного слоя обеспечивает backend.
 Preferences, GpoPriority, история и метаданные не входят в параметры профиля.
 Считываются только параметры реестра под `/Software/` и `/SOFTWARE/`;
 необходимы `/usr/bin/dconf` и bindings Gvdb.

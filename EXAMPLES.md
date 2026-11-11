@@ -59,17 +59,21 @@ Observer errors disable further notifications without changing application.
 No background dispatcher or callback deadline is provided. See the
 [progress contract](API_REFERENCE.md#optional-sdk-progress).
 
-## Effective profile after compiling a local layer
+## Effective profile after compiling a target layer
 
-The backend has already written its fragment under `/etc/dconf/db/local.d`.
-Compilation publishes that layer; profile selection also considers other layers
-and locks. The system profile must already include the intended local layer.
-This example applies real settings, not a dry-run.
+The backend chooses its write database according to the application's purpose,
+not by inferring a write target from the profile. Here `local` is only an example.
+The backend has already written its fragment to that database's INI sources,
+and the target profile must already include the intended layer. Compilation
+publishes that layer; application reads the current profile's effective values
+with priorities and locks resolved by dconf. The layer stack can change between
+calls. This example applies real settings, not a dry-run.
 
 ```python
 from gpoa_lib import ApplierPluginRunner, StorageWriter
 
-StorageWriter('local').compile()
+target_db = 'local'  # Example only; the backend chooses its write database.
+StorageWriter(target_db).compile()
 keys = ['Software/BaseALT/Policies/Control/sshd-gssapi-auth']
 runner = ApplierPluginRunner(registry_profile=True)
 result = runner.run(keys=keys)
@@ -79,7 +83,7 @@ print(runner.status(keys=keys).to_dict())
 
 Each call reads a fresh profile; a batch shares one snapshot across handlers.
 The final status compares OS state with effective policy, not necessarily the
-original local measure. To verify the measure's own values, use a separate
+backend's original measure. To verify the measure's own values, use a separate
 `ApplierPluginRunner(data=measure_data).status(keys=keys)`. Unknown routes, whole
 branches and required application keys retain their normal preflight rules.
 See [the profile source contract](API_REFERENCE.md#effective-dconf-profile-source).

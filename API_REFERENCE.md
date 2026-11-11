@@ -898,24 +898,29 @@ may opt in through `**kwargs`. Normal GPO plugin-manager calls still default to 
 
 ### Effective dconf profile source
 
-Compile the backend's prepared local fragments before application, then use the
-effective profile rather than reading the `local` database in isolation:
+After writing its own fragment, the backend compiles its chosen target database.
+The write target is an application decision, not inferred from the profile.
+Application reads the effective target profile rather than that database in
+isolation. Here `local` is only an example target:
 
 ```python
 from gpoa_lib import ApplierPluginRunner, StorageWriter
 
-StorageWriter('local').compile()  # The backend has already written its fragment.
+target_db = 'local'  # Example only; the backend chooses its write database.
+StorageWriter(target_db).compile()  # The backend has already written its fragment.
 runner = ApplierPluginRunner(registry_profile=True)
 keys = ['Software/BaseALT/Policies/Control/sshd-gssapi-auth']
-application = runner.run(keys=keys)  # Applies effective values, which may override local.
+application = runner.run(keys=keys)  # Applies effective values from the current profile.
 compliance = runner.status(keys=keys)  # Compares OS state with the current profile.
 ```
 
 Machine inputs use `/etc/dconf/profile/system`; User inputs use
-`/run/dconf/user/<UID>`. Profiles must already exist. Native dconf resolves layer
-priorities and locks; the SDK does not create/rewrite profiles, compile other
-layers or fall back to `local`. The backend must ensure its intended layer is
-included. Registry inputs exclude Preferences, GpoPriority, history and metadata.
+`/run/dconf/user/<UID>`. Profiles must already exist. Layer membership and order
+come from the current profile and may change. Native dconf resolves priorities
+and locks; the SDK runners do not create/rewrite profiles, compile databases or
+fall back to an isolated database on errors. The backend must ensure its intended
+layer is included. Registry inputs exclude Preferences, GpoPriority, history and
+metadata.
 Only registry parameters under `/Software/` and `/SOFTWARE/` are captured;
 `/usr/bin/dconf` and Gvdb bindings must be available.
 
