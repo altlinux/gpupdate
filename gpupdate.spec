@@ -81,7 +81,7 @@
 
 
 Name: gpupdate
-Version: 0.16.4
+Version: 0.16.4.1
 Release: alt1
 
 Summary: GPT applier
@@ -295,6 +295,23 @@ fi
 %doc README.md PLUGIN_DEVELOPMENT_GUIDE.md PLUGIN_DEVELOPMENT_GUIDE_RU.md EXAMPLES.md
 
 %changelog
+* Thu Nov 12 2026 Valery Sinelnikov <greh@altlinux.org> 0.16.4.1-alt1
+- Added standalone execution APIs for registered plugins and NTP policies.
+- Added opt-in plugin compliance checks with structured reports and a
+  file-metadata reference checker.
+- Added Python handler discovery, mixed-key batches and Control readback.
+- Added explicit dconf paths and opt-in profile inputs for gpoa and SDK.
+- Added optional per-handler SDK progress callbacks.
+- Fixed typed dconf inputs and user-context validation in standalone APIs.
+- Fixed CUPS preference actions and printer connection settings.
+- Fixed local path checks, computer-name expansion and handling of
+  unsupported preference families during merging.
+- Fixed StorageWriter chaining, types, UID suffixes and compile errors.
+- Fixed Polkit state isolation and on-demand local SID lookup.
+- Fixed FreeIPA setup diagnostics and credential-cache isolation.
+- Hardened application result validation and status/Control process cleanup.
+- Updated API references, plugin development guides and examples.
+
 * Thu Oct 15 2026 Valery Sinelnikov <greh@altlinux.org> 0.16.4-alt1
 - Added:
   gpupdate-machine-run for commands with isolated machine Kerberos credentials
