@@ -1,0 +1,283 @@
+"""Capture actual OS state; dirty and disabled resources cannot become defaults."""
+
+import shutil
+import os
+import textwrap
+import unittest
+
+from gpoa_lib.test import test_storage_writer_native as native
+
+
+SETUP = '''
+from pathlib import Path
+from unittest.mock import patch
+from gi.repository import GLib
+from gpoa_lib.storage.original_state import OriginalStateStore, read_database
+from gpoa_lib.storage.registry_profile import RegistryProfileView
+from gpoa_lib.storage.dconf_registry import Dconf_registry
+from gpoa_lib.frontend.original_state import OriginalCapture, BROWSERS, GSETTINGS
+store = OriginalStateStore()
+store.remember_previous({})
+settings = 'Software/BaseALT/Policies/GPUpdate'
+flags = dict.fromkeys(('FirefoxApplier', 'ThunderbirdApplier', 'ChromiumApplier',
+    'YandexBrowserApplier', 'GSettingsApplier', 'GSettingsApplierUser', 'ControlApplier'), 0)
+def view(data):
+    StorageWriter('policy').clear().write(data).compile()
+    Path('/etc/dconf/profile/system').write_text('system-db:policy\\nsystem-db:default\\n'
+        'system-db:policy\\n')
+    Dconf_registry._gpt_read_flag = True
+    Dconf_registry.global_registry_dict = data
+    return RegistryProfileView(Dconf_registry)
+'''
+
+
+@unittest.skipUnless(shutil.which('bwrap') and shutil.which('dconf'),
+                     'bubblewrap and dconf are required')
+class OriginalCaptureTests(unittest.TestCase):
+    def run_program(self, program):
+        native.StorageWriterNativeTests.run_program(self, SETUP + textwrap.dedent(program))
+
+    def test_control_reads_actual_state_once_not_the_desired_policy(self):
+        self.run_program('''
+            branch = 'Software/BaseALT/Policies/Control'
+            flags['ControlApplier'] = 1
+            selected = view({settings: flags, branch: {'example': 'policy'}})
+            with patch('gpoa_lib.frontend.original_state.read_control', return_value=GLib.Variant('s', 'original')) as read:
+                assert OriginalCapture(selected, store).capture() == {}
+                assert OriginalCapture(selected, store).capture() == {}
+                assert read.call_count == 1
+            assert read_database('/etc/dconf/db/default')[branch + '/example'].unpack() == 'original'
+            restored = view({settings: flags})
+            assert restored.get_key_value(branch + '/example') == 'original'
+        ''')
+
+    def test_disabled_control_does_not_observe_or_capture_resources(self):
+        self.run_program('''
+            selected = view({settings: flags, 'Software/BaseALT/Policies/Control': {'example': 1}})
+            with patch('gpoa_lib.frontend.original_state.read_control', side_effect=AssertionError('disabled read')):
+                assert OriginalCapture(selected, store).capture() == {}
+            assert not read_database('/etc/dconf/db/default')
+        ''')
+
+    def test_numeric_control_state_restores_as_a_literal_not_a_state_index(self):
+        self.run_program('''
+            from gpoa_lib.frontend.original_state import read_control
+            from gpoa_lib.frontend.control_applier import control_applier
+            from gpoa_lib.storage.original_state import OriginalRequest
+            from gpoa_lib.builtin_status import create_control_checker
+            actions = []
+            def command(self, action=None, **options):
+                if action == 'list': return b'1 2\\n', ''
+                if action is None: return b'1\\n', ''
+                actions.append(action)
+                return b'', ''
+            branch = 'Software/BaseALT/Policies/Control'
+            flags['ControlApplier'] = 1
+            with patch('gpoa_lib.frontend.appliers.control.control._run_control', command):
+                original = read_control('example')
+                store.capture([OriginalRequest(branch + '/example', 'control:example', lambda: original)])
+                selected = view({settings: flags})
+                assert control_applier(selected).apply().status == 'applied'
+                assert actions == ['1'], actions
+            with patch('gpoa_lib.builtin_status._control_query', side_effect=
+                    lambda name, *args: '1 2' if args else '1'):
+                checker = create_control_checker({branch: {'example': original.unpack()}})
+                assert checker.status().status == 'compliant'
+        ''')
+
+    def test_multiple_control_aliases_are_blocked_before_observation_or_application(self):
+        self.run_program('''
+            flags['ControlApplier'] = 1
+            selected = view({settings: flags, 'Software/BaseALT/Policies/Control':
+                {'dvd_rw-format': 0, 'dvd+rw-format': 1}})
+            with patch('gpoa_lib.frontend.original_state.read_control', side_effect=AssertionError('ambiguous read')):
+                failures = OriginalCapture(selected, store).capture()
+            assert set(failures) == {'control'}
+            assert not read_database('/etc/dconf/db/default')
+        ''')
+
+    def test_capture_failure_is_scoped_to_the_handler_and_publishes_no_fake_default(self):
+        self.run_program('''
+            flags['ControlApplier'] = 1
+            selected = view({settings: flags, 'Software/BaseALT/Policies/Control': {'example': 1}})
+            with patch('gpoa_lib.frontend.original_state.read_control', side_effect=OSError('private detail')):
+                failures = OriginalCapture(selected, store).capture()
+            assert set(failures) == {'control'}
+            assert 'private detail' not in failures['control']
+            assert not read_database('/etc/dconf/db/default')
+        ''')
+
+    def test_all_four_browsers_keep_unrelated_json_types_and_restore_settings(self):
+        self.run_program('''
+            import json
+            import importlib
+            from gpoa_lib.util.util import get_machine_name
+            original = {'KeepString': '007', 'KeepObject': {'1': {'flag': False}},
+                'KeepList': [], 'KeepNull': None, 'KeepNumber': 42, 'Change': True}
+            for handler, (flag, branch, oldfiles) in BROWSERS.items():
+                flags.update(dict.fromkeys(flags, 0))
+                flags[flag] = 1
+                root = Path('/tmp') / handler
+                root.mkdir()
+                files = []
+                for index, (_, suffix) in enumerate(oldfiles):
+                    filename = root / ('file' + str(index) + '.json')
+                    payload = {'policies': original} if handler in ('firefox', 'thunderbird') else original
+                    filename.write_text(json.dumps(payload))
+                    files.append((str(filename), suffix))
+                with patch.dict(BROWSERS, {handler: (flag, branch, tuple(files))}):
+                    selected = view({settings: flags, branch: {'Change': 0}})
+                    assert OriginalCapture(selected, store).capture() == {}, handler
+                selected = RegistryProfileView(Dconf_registry)
+                module = importlib.import_module('gpoa_lib.frontend.' + handler + '_applier')
+                factory = getattr(module, handler + '_applier')
+                applier = factory(selected, get_machine_name())
+                prefix = '_' + factory.__name__
+                if handler in ('firefox', 'thunderbird'):
+                    setattr(applier, prefix + '__' + handler + '_policies', str(root))
+                    target = root / 'policies.json'
+                else:
+                    managed = root / 'managed'; managed.mkdir()
+                    recommended = root / 'recommended'; recommended.mkdir()
+                    setattr(applier, prefix + '__managed_policies_path', str(managed))
+                    setattr(applier, prefix + '__recommended_policies_path', str(recommended))
+                    target = managed / 'policies.json'
+                result = applier.apply()
+                assert result.status == 'applied', (handler, result)
+                actual = json.loads(target.read_text())
+                if handler in ('firefox', 'thunderbird'): actual = actual['policies']
+                expected = dict(original, Change=False)
+                assert actual == expected, (handler, actual)
+                selected = view({settings: flags})
+                applier = factory(selected, get_machine_name())
+                if handler in ('firefox', 'thunderbird'):
+                    setattr(applier, prefix + '__' + handler + '_policies', str(root))
+                else:
+                    setattr(applier, prefix + '__managed_policies_path', str(managed))
+                    setattr(applier, prefix + '__recommended_policies_path', str(recommended))
+                assert applier.apply().status == 'applied'
+                actual = json.loads(target.read_text())
+                if handler in ('firefox', 'thunderbird'): actual = actual['policies']
+                assert actual == original, (handler, actual)
+        ''')
+
+    def test_gsettings_user_absence_is_not_the_machine_effective_value(self):
+        self.run_program('''
+            flags['GSettingsApplierUser'] = 1
+            selected = view({settings: flags, GSETTINGS: {'org.example.Test.key': 'policy'}})
+            user_store = OriginalStateStore(1001)
+            with patch('gpoa_lib.frontend.original_state.read_gsetting', return_value=None) as reader:
+                capture = OriginalCapture(selected, user_store, uid=1001)
+                assert capture.capture() == {}
+                reader.assert_called_once_with('org.example.Test', 'key', 1001)
+            assert user_store.records()['gsettings:org.example.Test:key']['status'] == 'absent'
+            assert capture.user_resets(selected) == []
+            empty = view({settings: flags})
+            assert capture.user_resets(empty) == [('org.example.Test', 'key')]
+        ''')
+
+    def test_windows_alias_obeys_native_priority_over_saved_direct_value(self):
+        self.run_program('''
+            from gpoa_lib.storage.original_state import OriginalRequest
+            user_store = OriginalStateStore(1001)
+            canonical = GSETTINGS + '/org.mate.screensaver.idle-activation-enabled'
+            user_store.capture([OriginalRequest(canonical,
+                'gsettings:org.mate.screensaver:idle-activation-enabled', lambda: GLib.Variant('b', False))])
+            flags['GSettingsApplierUser'] = 1
+            windows = 'Software/Policies/Microsoft/Windows/Control Panel/Desktop'
+            view({settings: flags, windows: {'ScreenSaveActive': 1}})
+            profile = Path('/etc/dconf/profile/system')
+            profile.write_text('system-db:policy\\nsystem-db:default1001\\nsystem-db:default\\n')
+            selected = RegistryProfileView(Dconf_registry, contextual=True)
+            capture = OriginalCapture(selected, user_store, uid=1001)
+            assert capture.user_alias_conflict(selected) is None
+            assert selected.get_hkcu_entry(windows + '/ScreenSaveActive').data == 1
+            assert selected.get_hkcu_entry(canonical) is None
+            view({settings: flags})
+            profile.write_text('system-db:policy\\nsystem-db:default1001\\nsystem-db:default\\n')
+            assert capture.user_alias_conflict(RegistryProfileView(Dconf_registry, contextual=True)) is None
+        ''')
+
+    def test_native_gsettings_machine_reader_keeps_schema_types_and_ignores_root_user_value(self):
+        self.run_program('''
+            import os, subprocess
+            from gpoa_lib.frontend.original_state import read_gsetting
+            directory = Path('/tmp/schemas'); directory.mkdir()
+            (directory / 'org.example.Test.gschema.xml').write_text(
+                '<schemalist><schema id="org.example.Test" path="/org/example/test/">'
+                '<key name="items" type="as"><default>[]</default></key>'
+                '<key name="flag" type="b"><default>false</default></key>'
+                '</schema></schemalist>')
+            subprocess.run(['/usr/bin/glib-compile-schemas', str(directory)], check=True)
+            os.environ['GSETTINGS_SCHEMA_DIR'] = str(directory)
+            view({settings: flags})
+            assert read_gsetting('org.example.Test', 'items').equal(GLib.Variant('as', []))
+            assert read_gsetting('org.example.Test', 'flag').equal(GLib.Variant('b', False))
+        ''')
+
+    def test_gsettings_original_arrays_boxed_types_and_wallpaper_are_not_reinterpreted(self):
+        self.run_program('''
+            from unittest.mock import Mock
+            from gpoa_lib.storage.original_state import OriginalRequest
+            from gpoa_lib.frontend.gsettings_applier import gsettings_applier_user
+            from gpoa_lib.frontend.appliers.gsettings import glib_map
+            wallpaper = GSETTINGS + '/org.mate.background.picture-filename'
+            vino = GSETTINGS + '/org.gnome.Vino.authentication-methods'
+            values = {wallpaper: GLib.Variant('s', 'file:///missing-original.png'),
+                      vino: GLib.Variant('as', ['vnc'])}
+            store.capture([OriginalRequest(path, path, lambda value=value: value)
+                           for path, value in values.items()])
+            view({settings: flags})
+            selected = RegistryProfileView(Dconf_registry, contextual=True)
+            selected._original_values = {key.casefold(): value for key, value in
+                                          read_database('/etc/dconf/db/default').items()}
+            applier = gsettings_applier_user.__new__(gsettings_applier_user)
+            applier.gsettings_keys = selected.filter_hklm_entries(GSETTINGS)
+            applier.gsettings = Mock()
+            applier._gsettings_applier_user__windows_mapping_enabled = False
+            applier.run()
+            calls = {call.args[1]: call.args for call in applier.gsettings.append.call_args_list}
+            assert calls['authentication-methods'][2].equal(values[vino])
+            assert calls['picture-filename'][2].equal(values[wallpaper])
+            assert calls['picture-filename'][3] is None, 'original URI was sent through a cache transform'
+            applier.storage = selected
+            applier.file_cache = Mock()
+            applier.admin_context_apply()
+            applier.file_cache.store.assert_not_called()
+            boxed = GLib.Variant('a{sv}', {'count': GLib.Variant('u', 7), 'flag': GLib.Variant('b', False)})
+            assert glib_map(boxed, 'a{sv}').equal(boxed)
+        ''')
+
+    @unittest.skipUnless(os.geteuid() == 0, 'another UID requires real root')
+    def test_native_gsettings_user_reader_uses_own_value_and_preserves_unset(self):
+        self.run_program('''
+            import os, pwd, subprocess
+            from types import SimpleNamespace
+            from gpoa_lib.frontend.original_state import read_gsetting
+            account = pwd.getpwnam('nobody')
+            directory = Path('/tmp/schemas'); directory.mkdir()
+            (directory / 'org.example.Test.gschema.xml').write_text(
+                '<schemalist><schema id="org.example.Test" path="/org/example/test/">'
+                '<key name="items" type="as"><default>["machine"]</default></key>'
+                '<key name="flag" type="b"><default>false</default></key>'
+                '</schema></schemalist>')
+            subprocess.run(['/usr/bin/glib-compile-schemas', str(directory)], check=True)
+            os.environ['GSETTINGS_SCHEMA_DIR'] = str(directory)
+            home = Path('/tmp/target-home')
+            dbdir = home / '.config/dconf'; dbdir.mkdir(parents=True)
+            inputs = Path('/tmp/user.d'); inputs.mkdir()
+            (inputs / 'settings').write_text('[org/example/test]\\nflag=true\\n')
+            subprocess.run(['/usr/bin/dconf', 'compile', str(dbdir / 'user'), str(inputs)], check=True)
+            for path in (home, home / '.config', dbdir, dbdir / 'user'):
+                os.chown(path, account.pw_uid, account.pw_gid)
+                path.chmod(0o644 if path.is_file() else 0o755)
+            view({settings: flags})
+            profile = Path('/run/dconf/user') / str(account.pw_uid)
+            profile.parent.mkdir(parents=True)
+            profile.write_text('user-db:user\\nsystem-db:policy\\nsystem-db:default\\n')
+            selected = SimpleNamespace(pw_uid=account.pw_uid, pw_gid=account.pw_gid,
+                                       pw_name=account.pw_name, pw_dir=str(home))
+            with patch('gpoa_lib.storage.registry_profile.pwd.getpwuid', return_value=selected):
+                assert read_gsetting('org.example.Test', 'flag', account.pw_uid).equal(GLib.Variant('b', True))
+                assert read_gsetting('org.example.Test', 'items', account.pw_uid) is None
+        ''')
