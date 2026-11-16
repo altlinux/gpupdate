@@ -21,7 +21,7 @@ import os
 
 from ..util.logging import log
 from ..util.util import is_machine_name
-from ..util.browser_policy import browser_policy_values, is_json_object
+from ..util.browser_policy import browser_policy_values, is_json_object, saved_json_value
 from ..util.atomic_files import publish_files
 
 from .applier_frontend import applier_frontend, check_enabled
@@ -43,6 +43,7 @@ class chromium_applier(applier_frontend):
         self.chromium_keys = self.storage.filter_hklm_entries(self.__registry_branch)
 
         self.policies_json = {}
+        self.original_policies = {}
 
         self.__module_enabled = check_enabled(
               self.storage
@@ -60,10 +61,13 @@ class chromium_applier(applier_frontend):
 
         destfilerec = os.path.join(self.__recommended_policies_path, 'policies.json')
         managed = {key: value for key, value in self.policies_json.items() if key != 'Recommended'}
-        prepared = {
-            destfile: json.dumps(browser_policy_values(managed)).encode('utf-8'),
-            destfilerec: json.dumps(browser_policy_values(self.policies_json.get('Recommended', {}))).encode('utf-8'),
-        }
+        original = getattr(self, 'original_policies', {})
+        restored = {key: value for key, value in original.items() if key != 'Recommended'}
+        restored.update(browser_policy_values(managed))
+        recommended = dict(original.get('Recommended', {}))
+        recommended.update(browser_policy_values(self.policies_json.get('Recommended', {})))
+        prepared = {destfile: json.dumps(restored).encode('utf-8'),
+                    destfilerec: json.dumps(recommended).encode('utf-8')}
         publish_files(prepared)
         log('D97', {'destfile': destfile, 'destfilerec': destfilerec})
 
@@ -200,6 +204,7 @@ class chromium_applier(applier_frontend):
         Collect dictionaries from registry keys into a general dictionary
         '''
         counts = {}
+        originals = {}
         #getting the list of keys to read as an integer
         valuename_typeint = self.get_valuename_typeint()
         for it_data in chromium_keys:
@@ -209,6 +214,13 @@ class chromium_applier(applier_frontend):
                     it_data.data = it_data.data.decode(encoding='utf-16').replace('\x00','')
                 parts = self.get_parts(it_data.hive_key)
                 #creating a nested dictionary from elements
+                saved, original = saved_json_value(it_data.data)
+                if saved:
+                    branch = originals
+                    for part in parts[:-1]:
+                        branch = branch.setdefault(part, {})
+                    branch[parts[-1]] = original
+                    continue
                 for part in parts[:-1]:
                     branch = branch.setdefault(part, {})
                 #dictionary key value initialization
@@ -233,6 +245,7 @@ class chromium_applier(applier_frontend):
                 logdata['Exception'] = exc
                 logdata['keyname'] = it_data.keyname
                 log('D178', logdata)
+        self.original_policies = originals.get('', {})
         try:
             self.policies_json = counts['']
         except Exception as exc:
