@@ -17,6 +17,33 @@ Plugins allow adding support for new policy types and system settings without mo
 - **`plugin_manager`** - Loads and executes plugins from:
   - `/usr/lib/gpoa/plugins/` - system plugins
 
+### Execution phases and Packages prerequisites
+
+Existing plugins keep `execution_phase='after_appliers'`. An early prerequisite
+declares literal module attribute `execution_phase='before_packages'`;
+phase inspection never executes unrelated late modules. Early apply factories
+must return a plugin whose application returns a complete `ApplierResult`.
+Failure blocks Packages, not independent built-in handlers or late plugins.
+
+`RequiredPluginsBeforePackages` in `Software/BaseALT/Policies/GPUpdate` is a
+list of **module names** (for example `source_applier`), separate from the
+class-name activation list `PluginsList`. Missing, disabled or incomplete
+requirements fail closed, including with `--noplugins`. An early applied result
+may explicitly set `metadata['packages_ready']=False` for an unmet prerequisite.
+Configuration-only plugins may instead report `configuration_ready`; neither
+field exempts Packages from refreshing authenticated APT indexes before actions.
+
+A required Machine-only plugin is never applied in a User pass. Declare a
+separate `create_status_checker` to opt into bounded, read-only Machine readiness
+observation. It receives the Machine snapshot, not User overrides. Machine and
+User activation switches must both allow the plugin; no elevation is performed.
+The status result must cover every selected key as `compliant` and explicitly
+contain boolean `metadata['configuration_ready']=True` or legacy
+`metadata['packages_ready']=True`. An explicit `packages_ready` takes precedence.
+Missing metadata, integer `1`, pending work or errors do not confirm readiness.
+Configuration compliance alone does not prove index or package readiness. Observation
+must not capture state, apply settings, refresh indexes or create file caches.
+
 ### Naming Convention
 
 Use the `gpoa-plugin-<name>` format for the RPM package and repository name.

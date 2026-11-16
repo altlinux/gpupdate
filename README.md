@@ -154,52 +154,69 @@ sudo gpoa username
 gpupdate --force
 ```
 
-### Opt-in dconf Profile Registry View
+### dconf Registry Views and Original Settings
 
 [Русское описание](doc/registry-profile_RU.md).
 
-By default, `gpoa` keeps its existing registry inputs (`legacy`). To read
-current-target registry parameters and plugin inputs from the effective dconf
-profile instead:
+By default, `gpoa` reads registry parameters and plugin inputs from the effective
+dconf profile. Native dconf resolves layer priority, repeated entries and locks.
 
 ```bash
 sudo gpoa --registry-view=profile
 sudo gpoa username --registry-view=profile
+
+# Machine: policy only. User: policy + policy<UID>, without other layers.
+sudo gpoa --registry-view=policy
+sudo gpoa username --registry-view=policy
 
 # Use cached GPO data without retrieving or saving a refreshed policy database.
 # This still applies settings; it is not a dry-run.
 sudo gpoa --noupdate --registry-view=profile
 ```
 
-Alternatively, enable the mode in `/etc/gpupdate/gpupdate.ini`:
+The default can also be stated explicitly in `/etc/gpupdate/gpupdate.ini`:
 
 ```ini
 [gpoa]
 registry-view = profile
 ```
 
-An explicit `--registry-view=legacy` overrides this setting. Only `legacy` and
-`profile` are accepted; without a CLI override, an invalid configured mode is an
-error.
+An explicit `--registry-view=legacy` retains the previous input/application path,
+without the new original-state capture. Accepted modes are `profile`, `policy`
+and `legacy`; a CLI option overrides the configuration. Invalid modes and failed
+profile reads are errors, never reasons to switch sources silently.
 
 Profile mode uses the existing `/etc/dconf/profile/system` for machine policy
-and `/run/dconf/user/<UID>` for user policy. It does not create or rewrite these
-profiles, reorder layers, or remove duplicate entries. Machine profiles support
+and `/run/dconf/user/<UID>` for user policy. Root uses the existing template
+generator to create/migrate the standard UID stack, adding `default<UID>` around
+`default`. Unknown custom runtime profiles require explicit migration. It does
+not rewrite the system profile or deduplicate entries. Machine profiles support
 `system-db:` entries; user profiles also support a leading `user-db:` entry.
 dconf itself resolves priorities and locks. Registry values under `/Software/`
 and `/SOFTWARE/` retain their native types. After successful compilation (or
-cached-policy loading), registry inputs are captured once and shared by built-in
+cached-policy loading) and original-state publication, registry inputs are shared by built-in
 appliers and plugins, including after the final policy save. Profile values are
 not copied into the backend's writable policy dictionary.
 
 This is **not a merged GPP/Preferences mode**. The
 `Software/BaseALT/Policies/Preferences` and
 `Software/BaseALT/Policies/GpoPriority` branches, application history, metadata,
-and cross-target ownership/dependency reads keep their existing managed sources.
+retain their managed sources. Contextual Machine registry dependencies (including
+User Polkit/CIFS) use a separate snapshot from the selected registry view.
 Explicit SDK sources (`data`, `db_name`, and `db_path`) are unchanged and do not
 opt into profile mode through this configuration. SDK runners can separately
 select the effective profile with `registry_profile=True`; see the
 [SDK profile source](API_REFERENCE.md#effective-dconf-profile-source).
+
+Before supported handlers change OS settings, missing originals are saved once
+to `default.d/gpupdate.ini` or `default<UID>.d/gpupdate.ini`. Previous management
+is quarantined in `dirty_gpoa` / `dirty_gpoa<UID>`; these databases **never belong
+in a profile**. Capture failure blocks the affected handler, not independent
+handlers. Clean defaults are active recurring fallback inputs, not passive
+backups. Policy-only execution never reads them as registry inputs.
+
+See [original-state semantics and coverage](doc/original-state.md), including
+upgrade/history limitations and the outstanding Source release gate.
 
 User profile reads run with the target UID, primary GID and supplementary groups,
 using the account's NSS home and normalized XDG paths, without starting a session
@@ -208,6 +225,10 @@ effective registry value must equal its native `dconf read -d` default. A user
 override that changes an effective value is rejected; system values protected
 by locks remain usable. Profiles and existing system layers must be regular
 files in trusted, non-group/world-writable locations and, for root, root-owned.
+
+An isolated policy-only view is verified by a native probe. If an ALT mandatory
+profile prevents an unprivileged caller from selecting it, the invocation fails
+and must be run as an administrator; it never reads the full profile instead.
 
 Missing or invalid profiles, corrupt existing layers, dconf diagnostics, timeouts,
 and oversized input fail without falling back to legacy mode. Absent optional

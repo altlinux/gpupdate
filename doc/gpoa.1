@@ -55,7 +55,9 @@ and uses cached application automatically.
 Don't run plugins.
 .TP
 \fB--registry-view=\fIMODE\fP
-Select registry inputs: \fBlegacy\fP (the default) or \fBprofile\fP.
+Select registry inputs: \fBprofile\fP (the default), \fBpolicy\fP, or \fBlegacy\fP.
+Policy mode reads only policy for Machine, and policy plus policy<UID> for User.
+It excludes user, local, distr, default and dirty databases.
 The command-line option overrides \fBregistry-view\fP in the \fB[gpoa]\fP
 section of \fB/etc/gpupdate/gpupdate.ini\fP. Without a command-line override,
 invalid configured modes are errors.
@@ -68,7 +70,7 @@ Set logging verbosity from 0 to 5. The default is 4.
 Force GPT download.
 .
 .SH "REGISTRY PROFILE MODE"
-Enable for one invocation with \fBgpoa --registry-view=profile\fP, or configure:
+Profile mode is the default. It may also be stated explicitly:
 .PP
 .nf
 [gpoa]
@@ -80,20 +82,23 @@ invocation. Profile mode also works with \fB--noupdate\fP, which still applies
 settings and is not a dry-run.
 .PP
 Machine registry parameters use \fB/etc/dconf/profile/system\fP; user parameters
-use \fB/run/dconf/user/<UID>\fP. These profiles must already exist. Profile mode
-does not create or rewrite them, change layer order, or remove duplicate entries.
+use \fB/run/dconf/user/<UID>\fP. The system profile must already exist. Root uses
+the existing template generator to create/migrate standard user profiles, adding
+default<UID> before and after default. Custom runtime profiles are not silently
+replaced. Other layer order and repeated entries are preserved.
 Supported entries are \fBsystem-db:\fP and, for user profiles, an optional
 leading \fBuser-db:\fP. Native dconf resolves priorities and locks.
 .PP
 Registry values under \fB/Software/\fP and \fB/SOFTWARE/\fP retain their native
-types. They are captured once after successful compilation or cached-policy
-loading. Built-in appliers and plugins share these registry inputs through the
+types. After compilation/cached-policy loading and original-state publication,
+built-in appliers and plugins share the final registry snapshot through the
 final policy save; merged values do not replace the writable policy dictionary.
 .PP
 GPP/Preferences are not merged. The
 \fBSoftware/BaseALT/Policies/Preferences\fP and
 \fBSoftware/BaseALT/Policies/GpoPriority\fP branches, history, metadata and
-cross-target ownership/dependency reads keep their existing managed sources.
+ownership data keep their existing managed sources. Contextual Machine registry
+dependencies use a distinct snapshot from the selected registry view.
 Explicit SDK \fBdata\fP, \fBdb_name\fP and \fBdb_path\fP sources are unchanged.
 .PP
 User reads use the target UID, GID, supplementary groups, NSS home and normalized
@@ -114,6 +119,30 @@ large profiles can reach the deadline.
 Compilation errors stop profile-mode execution before subsequent appliers or
 plugins. Failure of the final compilation does not roll back earlier applier
 changes.
+.
+.SH "ORIGINAL SETTINGS"
+Supported CLI handlers save missing OS originals once to
+\fB/etc/dconf/db/default.d/gpupdate.ini\fP or
+\fB/etc/dconf/db/default<UID>.d/gpupdate.ini\fP. Existing keys are not replaced.
+Previously managed keys without clean originals are retained in
+\fBdirty_gpoa\fP or \fBdirty_gpoa<UID>\fP, never included in a profile.
+Old policy/Previous history is frozen before replacement. It is not a complete
+historical journal and cannot reconstruct settings managed before retained history.
+.PP
+Capture failure prevents changes by the affected handler while independent
+handlers continue. Clean originals are active recurring profile fallback inputs,
+not passive backups; they can replace later manual changes after policy removal.
+Explicit policy-only execution does not apply them. Legacy execution and
+standalone SDK defaults do not implicitly enable this capture mechanism.
+.PP
+New readers cover Control, GSettings Machine/User, Firefox, Thunderbird,
+Chromium and Yandex Browser. Other handlers retain their existing lifecycle;
+universal reversible application is not provided. First capture into root-owned
+databases requires an administrator.
+.PP
+If an ALT mandatory profile prevents an unprivileged isolated policy-only view,
+the invocation fails and must be run as an administrator. It never falls back
+to the full profile.
 .
 .SH FILES
 \fB/etc/gpupdate/gpupdate.ini\fR selects the backend, local-policy template and

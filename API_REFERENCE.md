@@ -826,7 +826,7 @@ and domain `Plugins`/`PluginsList` behavior remain unchanged.
 `registry-view=profile` configures ordinary `gpoa`, not this SDK's source.
 The SDK opts in separately with `registry_profile=True`; existing `data`,
 `db_name` and `db_path` sources keep their behavior. See
-[ordinary gpoa profile mode](README.md#opt-in-dconf-profile-registry-view).
+[ordinary gpoa profile mode](README.md#dconf-registry-views-and-original-settings).
 
 ### Constructor
 
