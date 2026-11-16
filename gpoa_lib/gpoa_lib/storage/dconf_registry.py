@@ -283,7 +283,7 @@ class Dconf_registry():
         cls.global_registry_dict.update(dict_with_previous)
 
     @classmethod
-    def apply_template(cls, uid):
+    def apply_template(cls, uid, *, preserve_existing=False):
         logdata = {}
         if uid and cls.check_profile_template():
             with open(cls.__template_file, "r") as f:
@@ -307,11 +307,35 @@ class Dconf_registry():
             log('W24', logdata)
             return
 
-        user_mandatory = f'/run/dconf/user/{uid}'
-        touch_file(user_mandatory)
+        original = content
+        lines = content.splitlines()
+        if any(line.strip().startswith('system-db:dirty_gpoa') for line in lines):
+            raise ValueError('dirty_gpoa must never be included in a dconf profile')
+        uid_layer = f'system-db:default{uid}'
+        if uid_layer not in [line.strip() for line in lines]:
+            positions = [i for i, line in enumerate(lines) if line.strip() == 'system-db:default']
+            if len(positions) != 1:
+                raise ValueError('User profile requires an unambiguous default layer')
+            position = positions[0]
+            lines[position:position + 1] = [uid_layer, lines[position], uid_layer]
+            content = '\n'.join(lines) + '\n'
 
-        with open(user_mandatory, "w") as f:
-            f.write(content)
+        user_mandatory = f'/run/dconf/user/{uid}'
+        target = Path(user_mandatory)
+        if target.is_symlink():
+            raise ValueError('User profile must not be a symlink')
+        if target.exists():
+            existing = target.read_text()
+            if existing == content:
+                return
+            legacy = (f'user-db:user\nsystem-db:distr\nsystem-db:policy\n'
+                      f'system-db:policy{uid}\nsystem-db:local\nsystem-db:default\n'
+                      f'system-db:local\nsystem-db:policy{uid}\nsystem-db:policy\nsystem-db:distr\n')
+            if preserve_existing and existing not in (original, legacy):
+                raise ValueError('Custom user profile requires an explicit migration')
+        touch_file(user_mandatory)
+        from ..util.atomic_files import publish_files
+        publish_files({target: content.encode('utf-8')})
 
 
     @classmethod
