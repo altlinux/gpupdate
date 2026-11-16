@@ -45,9 +45,9 @@ class GPConfig:
 
     def get_registry_view(self):
         """Select CLI registry inputs without changing explicit SDK sources."""
-        value = self.full_config.get('gpoa', 'registry-view', fallback='legacy')
-        if value not in ('legacy', 'profile'):
-            raise ValueError('registry-view must be legacy or profile')
+        value = self.full_config.get('gpoa', 'registry-view', fallback='profile')
+        if value not in ('legacy', 'profile', 'policy'):
+            raise ValueError('registry-view must be legacy, profile or policy')
         return value
 
     def set_backend(self, backend_name='local'):

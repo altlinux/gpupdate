@@ -30,7 +30,7 @@ if _gpoa_parent not in sys.path:
     sys.path.insert(0, _gpoa_parent)
 
 from backend import backend_factory, save_dconf, save_dconf_without_previous
-from frontend.frontend_manager import frontend_manager, determine_username
+from frontend.frontend_manager import frontend_manager, determine_username, ApplicationPreflightError
 from gpoa.plugin import plugin_manager
 from gpoa_lib.util.timing import TimedExecution
 from messages import message_with_code
@@ -70,9 +70,9 @@ def parse_arguments():
         action='store_true',
         help='Don\'t start plugins')
     arguments.add_argument('--registry-view',
-        choices=('legacy', 'profile'),
+        choices=('legacy', 'profile', 'policy'),
         default=None,
-        help='Read registry parameters from legacy GPO inputs or the dconf profile')
+        help='Registry inputs: full profile (default), policy layers only, or legacy')
     arguments.add_argument('--list-backends',
             action='store_true',
             help='Show list of available backends')
@@ -151,22 +151,31 @@ class gpoa_controller:
         Function to start update of settings storage
         '''
         dc = self.__args.dc
+        self._frontend_error = None
         self.policy_uid = get_policy_uid(self.username, self.is_machine)
+        if self.noupdate and not is_root() and (self.is_machine or self.policy_uid != os.getuid()):
+            raise PermissionError('Cached policy target does not match current user')
+        self.prepare_original_history()
         if self.noupdate:
-            if not is_root() and (self.is_machine or self.policy_uid != os.getuid()):
-                raise PermissionError('Cached policy target does not match current user')
             from gpt.cached import load_cached_policy
             load_cached_policy(self.username, self.policy_uid, self.is_machine)
             self.prepare_registry_view()
+            self.prepare_originals()
             self.start_frontend()
             self.start_plugins(self.is_machine, self.username)
+            if self._frontend_error is not None:
+                raise self._frontend_error
             return
         nodomain = False
         if self.__args.nodomain:
             nodomain = True
         save_options = {'uid': self.policy_uid}
-        if getattr(self, 'registry_view_mode', 'legacy') == 'profile':
+        save_nodomain = nodomain
+        if getattr(self, 'registry_view_mode', 'legacy') in ('profile', 'policy'):
             save_options.update(strict=True, update_profile=False)
+            # These modes consume the accepted policy snapshot. Appending a
+            # local-only update would retain removed keys above default forever.
+            save_nodomain = False
 
         if not self.noupdate:
             if is_root():
@@ -180,6 +189,9 @@ class gpoa_controller:
                     raise
                 if back:
                     try:
+                        if (getattr(self, 'registry_view_mode', 'legacy') in ('profile', 'policy')
+                                and hasattr(type(back), 'strict_policy_retrieval')):
+                            back.strict_policy_retrieval = True
                         phase_timings = {}
 
                         with TimedExecution('retrieve_and_store') as t:
@@ -187,22 +199,25 @@ class gpoa_controller:
                         phase_timings['retrieve_and_store'] = round(t.elapsed, 3)
 
                         with TimedExecution('save_dconf') as t:
-                            save_dconf(self.username, self.is_machine, nodomain, **save_options)
+                            save_dconf(self.username, self.is_machine, save_nodomain, **save_options)
                         phase_timings['save_dconf'] = round(t.elapsed, 3)
                         self.prepare_registry_view()
+                        self.prepare_originals()
 
                         with TimedExecution('frontend') as t:
                             self.start_frontend()
                         phase_timings['frontend'] = round(t.elapsed, 3)
 
                         with TimedExecution('save_dconf_without_previous') as t:
-                            save_dconf_without_previous(self.username, self.is_machine, nodomain,
+                            save_dconf_without_previous(self.username, self.is_machine, save_nodomain,
                                                         **save_options)
                         phase_timings['save_dconf_without_previous'] = round(t.elapsed, 3)
 
                         log('I42', phase_timings)
                         with TimedExecution('plugins') as t:
                             self.start_plugins(self.is_machine, self.username)
+                        if self._frontend_error is not None:
+                            raise self._frontend_error
                         log('D333', {'elapsed': round(t.elapsed, 3)})
                     except Exception as exc:
                         logdata = dict({'message': str(exc)})
@@ -225,7 +240,77 @@ class gpoa_controller:
         self._registry_view = None
         if getattr(self, 'registry_view_mode', 'legacy') == 'profile':
             from gpoa_lib.storage.registry_profile import RegistryProfileView
-            self._registry_view = RegistryProfileView(Dconf_registry, self.policy_uid)
+            self._registry_view = RegistryProfileView(Dconf_registry, self.policy_uid, contextual=True)
+        elif getattr(self, 'registry_view_mode', 'legacy') == 'policy':
+            from gpoa_lib.storage.registry_profile import RegistryPolicyView
+            self._registry_view = RegistryPolicyView(Dconf_registry, self.policy_uid, contextual=True)
+
+    def prepare_original_history(self):
+        self._original_store = None
+        self._original_failures = {}
+        self._original_resets = []
+        self._historical_gsettings = []
+        if getattr(self, 'registry_view_mode', 'legacy') == 'legacy':
+            return
+        from pathlib import Path
+        from gpoa_lib.storage.original_state import OriginalStateStore, read_database
+        self._original_store = OriginalStateStore(self.policy_uid)
+        suffix = '' if self.policy_uid is None else str(self.policy_uid)
+        # Freeze history before the backend replaces policy or cached loading
+        # discards Previous. All GVariant types count as existing keys.
+        previous = read_database(Path('/etc/dconf/db/policy' + suffix), missing_ok=True)
+        self._original_previous = {}
+        for path, value in previous.items():
+            path = path.removeprefix('Previous/')
+            folded = path.casefold()
+            if (folded.startswith('software/') and not folded.startswith(
+                    ('software/basealt/policies/preferences/', 'software/basealt/policies/gpopriority/'))):
+                self._original_previous.setdefault(path, value)
+        if is_root():
+            try:
+                self._original_store.remember_previous(self._original_previous)
+                if self.policy_uid is not None:
+                    OriginalStateStore().remember_previous({})
+            except Exception as exc:
+                from gpoa_lib.frontend.original_state import SUPPORTED_HANDLERS
+                self._original_failures = dict.fromkeys(
+                    SUPPORTED_HANDLERS, 'Original-state storage unavailable: ' + type(exc).__name__)
+            if self.policy_uid is not None and self.registry_view_mode == 'profile':
+                Dconf_registry.apply_template(self.policy_uid, preserve_existing=True)
+
+    def prepare_originals(self):
+        store = getattr(self, '_original_store', None)
+        if store is None:
+            return
+        from gpoa_lib.frontend.original_state import OriginalCapture
+        if self._original_failures:
+            from gpoa_lib.frontend.original_state import BROWSERS
+            from gpoa_lib.frontend.applier_frontend import check_enabled
+            flags = {'gsettings': 'GSettingsApplierUser' if self.policy_uid is not None else 'GSettingsApplier'}
+            if self.policy_uid is None:
+                flags.update(control='ControlApplier')
+                flags.update({name: entry[0] for name, entry in BROWSERS.items()})
+            self._original_failures = {name: error for name, error in self._original_failures.items()
+                                       if name in flags and check_enabled(self._registry_view, flags[name], False)}
+            return
+        capture = OriginalCapture(self._registry_view, store, uid=self.policy_uid,
+                                  previous=self._original_previous)
+        self._original_failures = capture.capture()
+        # New clean originals can supply whole-file writers with unrelated
+        # existing settings. Take the final common applier/plugin snapshot now.
+        self.prepare_registry_view()
+        try:
+            self._original_failures.update(capture.prepare_aliases(self._registry_view))
+            if self.registry_view_mode == 'profile':
+                from gpoa_lib.storage.original_state import read_database
+                self._registry_view._original_values = {
+                    path.casefold(): value for path, value in
+                    read_database(store.directory / store.names[0], missing_ok=True).items()}
+                self._original_resets = capture.user_resets(self._registry_view)
+            if self.policy_uid is None:
+                self._historical_gsettings = capture.historical_gsettings_paths()
+        except Exception as exc:
+            self._original_failures['gsettings'] = 'Original-state preparation failed: ' + type(exc).__name__
 
     def start_frontend(self):
         '''
@@ -233,16 +318,26 @@ class gpoa_controller:
         '''
         view = getattr(self, '_registry_view', None)
         options = {'registry_view': view} if view is not None else {}
+        if self.__args.noplugins:
+            options['plugins_disabled'] = True
+        if getattr(self, '_original_failures', None):
+            options['blocked_appliers'] = self._original_failures
+        if getattr(self, '_original_resets', None):
+            options['gsettings_resets'] = self._original_resets
+        if getattr(self, '_original_store', None) is not None:
+            options['historical_gsettings'] = self._historical_gsettings
         try:
             appl = frontend_manager(self.username, self.is_machine, **options)
             appl.apply_parameters()
+        except ApplicationPreflightError as exc:
+            self._frontend_error = exc
+            log('E4', {'message': str(exc)})
         except Exception as exc:
             logdata = dict({'message': str(exc)})
             einfo = geterr()
             logdata.update(einfo)
             log('E4', logdata)
-            if view is not None:
-                raise
+            raise
 
     def start_plugins(self, is_machine, username):
         '''
