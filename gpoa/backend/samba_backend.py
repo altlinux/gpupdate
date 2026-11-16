@@ -39,6 +39,7 @@ from .applier_backend import applier_backend
 
 
 class samba_backend(applier_backend):
+    strict_policy_retrieval = False
     __user_policy_mode_key = '/SOFTWARE/Policies/Microsoft/Windows/System/UserPolicyMode'
     __user_policy_mode_key_win = '/Software/Policies/Microsoft/Windows/System/UserPolicyMode'
 
@@ -130,11 +131,16 @@ class samba_backend(applier_backend):
         if self._is_machine:
             for gptobj in machine_gpts:
                 try:
-                    gptobj.merge_machine()
+                    if self.strict_policy_retrieval:
+                        gptobj.merge_machine(strict=True)
+                    else:
+                        gptobj.merge_machine()
                 except Exception as exc:
                     logdata = {}
                     logdata['msg'] = str(exc)
                     log('E26', logdata)
+                    if self.strict_policy_retrieval:
+                        raise
 
         # Load user GPT values in case user's name specified
         else:
@@ -153,9 +159,14 @@ class samba_backend(applier_backend):
 
             for gptobj in effective_user_gpts(user_gpts, machine_gpts, policy_mode):
                 try:
-                    gptobj.merge_user()
+                    if self.strict_policy_retrieval:
+                        gptobj.merge_user(strict=True)
+                    else:
+                        gptobj.merge_user()
                 except Exception as exc:
                     log('E27', {'msg': str(exc)})
+                    if self.strict_policy_retrieval:
+                        raise
 
     def _check_sysvol_present(self, gpo):
         '''
@@ -207,6 +218,8 @@ class samba_backend(applier_backend):
             else:
                 if 'Local Policy' == gpo.name:
                     gpts.append(get_local_gpt())
+                elif self.strict_policy_retrieval:
+                    raise ValueError('Policy has no usable source')
 
         return gpts
 
