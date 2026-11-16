@@ -47,7 +47,10 @@ class PolkitNativeTests(unittest.TestCase):
             root = Path(directory)
             (root / 'db').mkdir()
             (root / 'rules').mkdir()
-            command = ['bwrap', '--unshare-all', '--die-with-parent', '--ro-bind', '/', '/',
+            isolation = (['--unshare-all'] if os.geteuid() else
+                         ['--unshare-pid', '--unshare-net', '--unshare-ipc', '--unshare-uts',
+                          '--cap-add', 'CAP_SETUID', '--cap-add', 'CAP_SETGID', '--cap-add', 'CAP_CHOWN'])
+            command = ['bwrap', *isolation, '--die-with-parent', '--ro-bind', '/', '/',
                        '--bind', str(root / 'db'), '/etc/dconf/db',
                        '--bind', str(root / 'rules'), '/etc/polkit-1/rules.d',
                        '--dev', '/dev', '--tmpfs', '/tmp', '--tmpfs', '/run', '--chdir', '/',
