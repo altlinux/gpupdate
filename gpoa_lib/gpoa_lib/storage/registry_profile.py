@@ -14,9 +14,11 @@ import selectors
 import signal
 import stat
 import subprocess
+import tempfile
 import time
+import uuid
 
-from .dconf_registry import (decode_dconf_path, decode_dconf_segment,
+from .dconf_registry import (PregDconf, find_preg_type, decode_dconf_path, decode_dconf_segment,
                              filter_dict_keys, flatten_dictionary, gplist)
 from .policy_source import normalize_path, within_branch
 from .storage_adapter import StorageAdapter
@@ -141,6 +143,8 @@ def _profile_lines(profile, uid):
                 name in ('.', '..') or kind not in ('system-db', 'user-db') or
                 (kind == 'user-db' and (uid is None or lines))):
             raise ValueError('Invalid or unsupported registry profile entry')
+        if kind == 'system-db' and re.fullmatch(r'dirty_gpoa[0-9]*', name):
+            raise ValueError('Dirty original-state databases must not enter a profile')
         lines.append(line)
         if kind == 'system-db' and name not in checked:
             checked.add(name)
@@ -184,12 +188,15 @@ def _read_literals(profile, deadline, env, identity, *, worker=False):
     return result
 
 
-def _read_profile(profile, uid, timeout, *, worker=False):
+def _read_profile(profile, uid, timeout, *, worker=False, _variants=None, _layers=None):
     if type(timeout) not in (int, float) or timeout <= 0 or not math.isfinite(timeout):
         raise ValueError('Registry profile timeout must be positive and finite')
     env, identity = _identity(uid)
     deadline = time.monotonic() + timeout
     lines = _profile_lines(profile, uid)
+    if _layers is not None:
+        from .registry_aliases import capture_layers
+        snapshot = capture_layers(lines, uid, env, identity, deadline)
     literals = _read_literals(profile, deadline, env, identity, worker=worker)
     privileged = os.geteuid() == 0 and any(line.startswith('user-db:') for line in lines)
     from gi.repository import GLib
@@ -206,12 +213,19 @@ def _read_profile(profile, uid, timeout, *, worker=False):
                         GLib.Variant.parse(None, default, None, None)):
                     raise PermissionError('User database overrides cannot feed privileged appliers')
             result.setdefault(section, {})[key] = variant.unpack()
+            if _variants is not None:
+                _variants[section + '/' + key] = variant
     except GLib.Error:
         raise ValueError('Invalid registry profile value') from None
+    if _layers is not None:
+        if (lines != _profile_lines(profile, uid) or
+                not snapshot.matches(capture_layers(lines, uid, env, identity, deadline))):
+            raise ValueError('Registry layers changed while capturing the profile')
+        _layers.append(snapshot)
     return result
 
 
-def read_registry_profile(uid=None, *, timeout=30, _worker=False):
+def read_registry_profile(uid=None, *, timeout=30, _worker=False, _variants=None, _layers=None):
     """Capture registry parameters without consulting mutable GPO storage.
 
     Status calls this only after establishing the worker's target identity.
@@ -219,16 +233,112 @@ def read_registry_profile(uid=None, *, timeout=30, _worker=False):
     """
     profile = (Path('/etc/dconf/profile/system') if uid is None
                else Path('/run/dconf/user') / str(uid))
-    return _read_profile(profile, uid, timeout, worker=_worker)
+    return _read_profile(profile, uid, timeout, worker=_worker, _variants=_variants, _layers=_layers)
+
+
+def read_policy_layers(uid=None, *, timeout=30, _variants=None, _layers=None):
+    """Resolve only trusted policy layers using dconf, including native locks.
+
+    No user database or session profile is changed. A probe detects ALT mandatory
+    profiles which prevent an unprivileged caller from selecting this view.
+    """
+    if type(timeout) not in (int, float) or timeout <= 0 or not math.isfinite(timeout):
+        raise ValueError('Registry policy timeout must be positive and finite')
+    if uid is not None and (type(uid) is not int or uid <= 0):
+        raise ValueError('Policy view requires a positive user UID')
+    env, identity = _identity(None)
+    deadline = time.monotonic() + timeout
+    names = ['policy'] if uid is None else ['policy', 'policy' + str(uid),
+                                          'policy' + str(uid), 'policy']
+    layers = []
+    for name in names:
+        path = Path('/etc/dconf/db') / name
+        if path.exists() or path.is_symlink():
+            _read_file(path, 64 * 1024 * 1024)
+            # Validate every value/type as well as the GVDB header.
+            from .original_state import read_database
+            read_database(path)
+            layers.append('file-db:' + str(path))
+    if _layers is not None:
+        from .registry_aliases import capture_layers
+        lines = ['system-db:' + name for name in names]
+        snapshot = capture_layers(lines, None, env, identity, deadline)
+        layers = ['file-db:' + str(Path('/etc/dconf/db') / name) for name in names
+                  if snapshot.sources['system-db', name] is not None]
+    with tempfile.TemporaryDirectory(prefix='gpoa-policy-',
+                                     dir='/run' if os.geteuid() == 0 else None) as temporary:
+        root = Path(temporary)
+        inputs = root / 'probe.d'
+        inputs.mkdir()
+        token = uuid.uuid4().hex
+        (inputs / 'probe').write_text('[gpoa-policy-view]\nprobe=\'' + token + "'\n")
+        probe = root / 'probe'
+        subprocess.run(['/usr/bin/dconf', 'compile', str(probe), str(inputs)],
+                       stdin=subprocess.DEVNULL, capture_output=True, check=True,
+                       timeout=max(0.001, deadline - time.monotonic()))
+        profile = root / 'profile'
+        profile.write_text('\n'.join([*layers, 'file-db:' + str(probe)]) + '\n')
+        actual = _run_dconf(profile, ['read', '/gpoa-policy-view/probe'], deadline, env, identity)
+        from gi.repository import GLib
+        if not actual.strip() or GLib.Variant.parse(None, actual, None, None).unpack() != token:
+            raise PermissionError('Mandatory profile prevents an isolated policy view; use an administrator')
+        literals = _read_literals(profile, deadline, env, identity)
+        result = {}
+        for (section, key), (_, literal) in literals.items():
+            variant = GLib.Variant.parse(None, literal, None, None)
+            result.setdefault(section, {})[key] = variant.unpack()
+            if _variants is not None:
+                _variants[section + '/' + key] = variant
+        if _layers is not None:
+            if not snapshot.matches(capture_layers(lines, None, env, identity, deadline)):
+                raise ValueError('Registry layers changed while capturing the policy view')
+            _layers.append(snapshot)
+        return result
 
 
 class RegistryProfileView:
     """Read registry values from a fixed profile view; delegate GPP/state unchanged."""
 
-    def __init__(self, storage, uid=None, *, timeout=30):
+    def __init__(self, storage, uid=None, *, timeout=30, contextual=False):
         self._storage = storage
         self.uid = uid
-        self._registry = read_registry_profile(uid, timeout=timeout)
+        self._variants = {}
+        self._original_values = {}
+        self._layers = []
+        self._alias_choices = {}
+        self._alias_values = {}
+        self._timeout = timeout
+        self._registry = (self._read(uid, timeout=timeout, _variants=self._variants, _layers=self._layers)
+                          if contextual else self._read(uid, timeout=timeout))
+        self._contextual = contextual
+        self._machine_registry = (self._read(None, timeout=timeout)
+                                  if contextual and uid is not None else None)
+
+    @staticmethod
+    def _read(uid, *, timeout, _variants=None, _layers=None):
+        options = {'_variants': _variants} if _variants is not None else {}
+        if _layers is not None:
+            options['_layers'] = _layers
+        return read_registry_profile(uid, timeout=timeout, **options)
+
+    def resolve_aliases(self, groups):
+        """Select one assignment per OS resource without changing plugin inputs."""
+        if not self._contextual:
+            raise ValueError('Resource aliases require a contextual registry view')
+        from .registry_aliases import resolve_aliases
+        selected = resolve_aliases(self._layers[0], groups, timeout=self._timeout)
+        for resource, (paths, _) in groups.items():
+            choice = selected[resource]
+            for path in paths:
+                self._alias_choices[path.casefold()] = None if choice is None else choice.path.casefold()
+                self._alias_values.pop(path.casefold(), None)
+            if choice is not None:
+                self._alias_values[choice.path.casefold()] = choice.value
+        return selected
+
+    def assignment_active(self, path):
+        path = path.replace('\\', '/').strip('/').casefold()
+        return self._alias_choices.get(path, path) == path
 
     def __getattr__(self, name):
         return getattr(self._storage, name)
@@ -238,15 +348,22 @@ class RegistryProfileView:
             return copy.deepcopy(dictionary)
         return self._overlay(self._storage.get_storage())
 
-    def _overlay(self, managed):
+    def _overlay(self, managed, registry=None):
         data = {section: copy.deepcopy(values)
                 for section, values in managed.items()
                 if not _registry_section(section)}
-        data.update(copy.deepcopy(self._registry))
+        data.update(copy.deepcopy(self._registry if registry is None else registry))
         return data
 
     def get_policy_data(self, uid=None):
         if uid != self.uid:
+            if self._contextual:
+                if uid is not None:
+                    raise ValueError('Registry view cannot read another user target')
+                path = Path('/etc/dconf/db/policy')
+                managed = (self._storage.get_dictionary_from_dconf_file_db(strict=True)
+                           if path.exists() or path.is_symlink() else {})
+                return self._overlay(managed, self._machine_registry)
             # Cross-target GPP/ownership dependencies retain their legacy source.
             return self._storage.get_policy_data(uid)
         managed = self._storage.get_dictionary_from_dconf_file_db(uid, strict=True)
@@ -261,12 +378,49 @@ class RegistryProfileView:
                                 flatten_dictionary(self.get_storage(registry_dict)))
 
     def filter_hklm_entries(self, startswith):
-        return gplist(StorageAdapter(data=self.get_storage()).filter_hklm_entries(startswith))
+        # A native array/dictionary is one value, not legacy PReg list entries.
+        flat = {section.rstrip('/') + '/' + key: value
+                for section, values in self.get_storage().items()
+                for key, value in values.items()}
+        selected = filter_dict_keys(startswith.rstrip('%/\\'), flat)
+        result = gplist()
+        for path, value in selected.items():
+            if not self.assignment_active(path):
+                continue
+            variant = self._alias_values.get(path.casefold())
+            if variant is not None:
+                value = variant.unpack()
+            entry = PregDconf(path.rpartition('/')[0], path.rpartition('/')[2],
+                              find_preg_type(value), copy.deepcopy(value))
+            self._decorate_entry(entry, path)
+            result.append(entry)
+        return result
+
+    def _decorate_entry(self, entry, path):
+        variant = self._alias_values.get(path.casefold())
+        if variant is None:
+            variant = self._variants.get(path)
+        if variant is not None and entry is not None:
+            entry.native_variant = variant
+            original = self._original_values.get(path.casefold())
+            entry.original_value = original is not None and original.equal(variant)
 
     filter_hkcu_entries = filter_hklm_entries
 
     def get_entry(self, path, dictionary=None, preg=True):
-        return StorageAdapter(data=self.get_storage(dictionary)).get_entry(path, preg=preg)
+        normalized = path.replace('\\', '/').strip('/')
+        if dictionary is None and not self.assignment_active(normalized):
+            return None
+        variant = self._alias_values.get(normalized.casefold()) if dictionary is None else None
+        if variant is not None:
+            value = variant.unpack()
+            entry = (PregDconf(normalized.rpartition('/')[0], normalized.rpartition('/')[2],
+                               find_preg_type(value), value) if preg else value)
+        else:
+            entry = StorageAdapter(data=self.get_storage(dictionary)).get_entry(path, preg=preg)
+        if preg and dictionary is None:
+            self._decorate_entry(entry, normalized)
+        return entry
 
     def get_hklm_entry(self, path, dictionary=None):
         return self.get_entry(path, dictionary)
@@ -278,3 +432,11 @@ class RegistryProfileView:
 
     def check_enable_key(self, path):
         return StorageAdapter(data=self.get_storage()).check_enable_key(path)
+
+
+class RegistryPolicyView(RegistryProfileView):
+    """CLI-only policy/policyUID view; standalone SDK defaults are unchanged."""
+
+    @staticmethod
+    def _read(uid, *, timeout, _variants=None, _layers=None):
+        return read_policy_layers(uid, timeout=timeout, _variants=_variants, _layers=_layers)
