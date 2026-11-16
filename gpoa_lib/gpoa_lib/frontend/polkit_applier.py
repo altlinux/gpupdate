@@ -211,7 +211,9 @@ class polkit_applier_user(DualContextApplier):
         '''
         actions = set()
         try:
-            machine_dict = Dconf_registry.get_dictionary_from_dconf_file_db()
+            machine_dict = (self.storage.get_policy_data()
+                            if getattr(self.storage, '_contextual', False) is True else
+                            Dconf_registry.get_dictionary_from_dconf_file_db())
             entries = Dconf_registry.filter_entries(
                 self.__registry_branch.replace('\\', '/') + '/', machine_dict)
             for key in entries:
@@ -219,6 +221,8 @@ class polkit_applier_user(DualContextApplier):
                 if parts:
                     actions.add(parts[-1])
         except Exception as exc:
+            if getattr(self.storage, '_contextual', False) is True:
+                raise
             logdata = {'exc': str(exc)}
             log('D334', logdata)
         return actions
@@ -228,11 +232,15 @@ class polkit_applier_user(DualContextApplier):
         Check whether machine-scoped policy defines the Deny_All flag.
         '''
         try:
-            machine_dict = Dconf_registry.get_dictionary_from_dconf_file_db()
+            machine_dict = (self.storage.get_policy_data()
+                            if getattr(self.storage, '_contextual', False) is True else
+                            Dconf_registry.get_dictionary_from_dconf_file_db())
             entries = Dconf_registry.filter_entries(
                 self.__deny_all_win.replace('\\', '/') + '/', machine_dict)
             return bool(entries)
         except Exception as exc:
+            if getattr(self.storage, '_contextual', False) is True:
+                raise
             logdata = {'exc': str(exc)}
             log('D334', logdata)
             return False
