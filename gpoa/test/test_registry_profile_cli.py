@@ -12,12 +12,14 @@ from gpoa_lib.test import test_storage_writer_native as native
 
 
 class RegistryViewConfigTests(unittest.TestCase):
-    def test_registry_view_defaults_to_legacy_and_rejects_invalid_values(self):
+    def test_registry_view_defaults_to_profile_and_rejects_invalid_values(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'gpupdate.ini'
-            self.assertEqual(GPConfig(str(path)).get_registry_view(), 'legacy')
+            self.assertEqual(GPConfig(str(path)).get_registry_view(), 'profile')
             path.write_text('[gpoa]\nregistry-view = profile\n')
             self.assertEqual(GPConfig(str(path)).get_registry_view(), 'profile')
+            path.write_text('[gpoa]\nregistry-view = policy\n')
+            self.assertEqual(GPConfig(str(path)).get_registry_view(), 'policy')
             path.write_text('[gpoa]\nregistry-view = typo\n')
             with self.assertRaises(ValueError):
                 GPConfig(str(path)).get_registry_view()
@@ -113,12 +115,12 @@ class RegistryProfileCliTests(unittest.TestCase):
         native.StorageWriterNativeTests.run_program(self,
             'from pathlib import Path\n' + BOOTSTRAP + textwrap.dedent(program))
 
-    def test_help_exposes_the_opt_in_registry_view_mode(self):
+    def test_help_exposes_all_registry_view_modes(self):
         self.run_program('''
             done = run_cli('--help')
             assert done.returncode == 0, done.stderr
             assert '--registry-view' in done.stdout, done.stdout
-            assert '{legacy,profile}' in done.stdout, done.stdout
+            assert '{legacy,profile,policy}' in done.stdout, done.stdout
         ''')
 
     def test_profile_saves_preserve_user_profiles_without_generating_fallbacks(self):
@@ -217,7 +219,7 @@ assert json.loads(marker.read_text())[branch] == {'Setting': 'policy'}
 config.write_text('[gpoa]\\nregistry-view = typo\\n')
 done = run_cli('--noupdate')
 assert done.returncode != 0, done.stdout + done.stderr
-assert 'registry-view must be legacy or profile' in done.stderr
+assert 'registry-view must be legacy, profile or policy' in done.stderr
 assert not marker.exists(), 'a plugin ran with invalid mode configuration'
 ''')
 
