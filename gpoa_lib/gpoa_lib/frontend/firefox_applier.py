@@ -30,6 +30,7 @@ import os
 
 from ..util.logging import log
 from ..util.util import is_machine_name, try_dict_to_literal_eval
+from ..util.browser_policy import saved_json_value
 
 from .applier_frontend import applier_frontend, check_enabled
 from ..applier_result import ApplierResult, ItemStatus, STATUS_APPLIED, STATUS_PARTIAL, RESULT_SUCCESS, RESULT_FAILED
@@ -130,9 +131,18 @@ def create_dict(firefox_keys, registry_branch, excp=None):
     get_boolean = lambda data: data in ['1', 'true', 'True', True, 1] if isinstance(data, (str, int)) else False
     get_parts = lambda hivekey, registry: hivekey.replace(registry, '').split('/')
     counts = {}
+    originals = {}
     for it_data in firefox_keys:
         branch = counts
         try:
+            saved, original = saved_json_value(it_data.data)
+            if saved:
+                parts = get_parts(it_data.hive_key, registry_branch)
+                branch = originals
+                for part in parts[:-1]:
+                    branch = branch.setdefault(part, {})
+                branch[parts[-1]] = original
+                continue
             if type(it_data.data) is bytes:
                 it_data.data = it_data.data.decode(encoding='utf-16').replace('\x00','')
             json_data = try_dict_to_literal_eval(it_data.data)
@@ -176,4 +186,6 @@ def create_dict(firefox_keys, registry_branch, excp=None):
             logdata = {'Exception': exc, 'keyname': it_data.keyname}
             log('W14', logdata)
 
-    return {'policies': dict_item_to_list(counts)}
+    restored = originals.get('', {})
+    restored.update(dict_item_to_list(counts))
+    return {'policies': restored}
