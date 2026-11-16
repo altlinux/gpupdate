@@ -1,0 +1,85 @@
+"""A partial GPO read is not trustworthy policy removal/restoration input."""
+
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from backend.samba_backend import samba_backend
+from backend.nodomain_backend import nodomain_backend
+from test import test_backend_cleanup as cleanup
+
+
+class StrictRetrievalTests(unittest.TestCase):
+    def backend(self, machine=True, strict=True):
+        back = samba_backend.__new__(samba_backend)
+        back._is_machine = machine
+        back.username = 'fixture-user'
+        back.strict_policy_retrieval = strict
+        back.get_policy_mode = lambda: 0
+        policy = Mock(path='/fixture-policy')
+        back._get_gpts = lambda *args: [policy]
+        return back, policy
+
+    def test_machine_and_user_merge_failures_propagate_in_strict_mode(self):
+        for machine, method in ((True, 'merge_machine'), (False, 'merge_user')):
+            with self.subTest(machine=machine):
+                back, policy = self.backend(machine)
+                getattr(policy, method).side_effect = OSError('unreadable GPO')
+                with patch('backend.samba_backend.Dconf_registry.get_dictionary_from_dconf_file_db'), \
+                        patch('backend.samba_backend.get_uid_by_username', return_value=1001):
+                    with self.assertRaises(OSError):
+                        back.retrieve_and_store()
+                getattr(policy, method).assert_called_once_with(strict=True)
+
+    def test_legacy_samba_keeps_its_existing_merge_contract(self):
+        back, policy = self.backend(strict=False)
+        policy.merge_machine.side_effect = OSError('legacy merge failure')
+        with patch('backend.samba_backend.Dconf_registry.get_dictionary_from_dconf_file_db'):
+            back.retrieve_and_store()
+        policy.merge_machine.assert_called_once_with()
+
+    def test_unavailable_nonlocal_gpo_is_not_silently_dropped(self):
+        back, _ = self.backend()
+        del back._get_gpts
+        back.sambacreds = Mock()
+        back.sambacreds.update_gpos.return_value = [SimpleNamespace(name='domain-policy')]
+        back._check_sysvol_present = lambda policy: False
+        with self.assertRaisesRegex(ValueError, 'no usable source'):
+            back._get_gpts('fixture-user')
+
+    def test_local_backend_uses_strict_merges_without_changing_factory_arguments(self):
+        back = nodomain_backend.__new__(nodomain_backend)
+        back.storage = Mock()
+        back.strict_policy_retrieval = True
+        policy = Mock()
+        with patch('backend.nodomain_backend.Dconf_registry.get_dictionary_from_dconf_file_db'), \
+                patch('backend.nodomain_backend.get_local_gpt', return_value=policy):
+            back.retrieve_and_store()
+        policy.merge_machine.assert_called_once_with(strict=True)
+        policy.merge_user.assert_called_once_with(strict=True)
+
+    def test_controller_never_saves_or_applies_a_failed_strict_snapshot(self):
+        class Backend:
+            strict_policy_retrieval = False
+            def retrieve_and_store(self):
+                if not self.strict_policy_retrieval:
+                    raise AssertionError('controller did not enable strict retrieval')
+                raise OSError('GPO cannot be read')
+        for mode in ('profile', 'policy'):
+            module, controller = cleanup.BackendCleanupTest()._controller()
+            controller.registry_view_mode = mode
+            controller.prepare_original_history = Mock()
+            controller.start_frontend = Mock()
+            controller.start_plugins = Mock()
+            backend = Backend()
+            backend.close = Mock()
+            with patch.object(module, 'get_policy_uid', return_value=None), \
+                    patch.object(module, 'is_root', return_value=True), \
+                    patch.object(module, 'backend_factory', return_value=backend), \
+                    patch.object(module, 'save_dconf') as save:
+                with self.assertRaises(OSError):
+                    controller.start_backend()
+            save.assert_not_called()
+            controller.start_frontend.assert_not_called()
+            controller.start_plugins.assert_not_called()
+            backend.close.assert_called_once_with()
