@@ -25,6 +25,10 @@ from .applier_frontend import applier_frontend, DualContextApplier, check_enable
 from ..applier_result import ApplierResult
 
 
+def _count(settings):
+    return len(settings) if isinstance(settings, (list, tuple)) else settings.count()
+
+
 class package_applier(applier_frontend):
     __module_name = 'PackagesApplier'
     __module_experimental = False
@@ -57,28 +61,34 @@ class package_applier(applier_frontend):
         )
     def run(self):
         for flag in self.sync_packages_setting:
-            self.flagSync = bool(flag.data)
+            self.flagSync = str(flag.data).lower() in ('1', 'true')
 
-        if 0 < self.install_packages_setting.count() or 0 < self.remove_packages_setting.count():
+        if _count(self.install_packages_setting) or _count(self.remove_packages_setting):
             if self.flagSync:
                 try:
                     subprocess.check_call(self.fulcmd, timeout=300)
                 except Exception as exc:
                     logdata = {'msg': str(exc)}
                     log('E55', logdata)
+                    return ApplierResult.failed('package', 'Packages helper failed')
+                return ApplierResult.applied('package')
             else:
                 try:
                     subprocess.Popen(self.fulcmd, close_fds=True)
                 except Exception as exc:
                     logdata = {'msg': str(exc)}
                     log('E61', logdata)
+                    return ApplierResult.failed('package', 'Packages helper could not start')
+                result = ApplierResult.not_implemented('package')
+                result.metadata['asynchronous'] = True
+                return result
+        return ApplierResult.skipped('package', 'No package operations configured')
 
     def apply(self):
         if self.__module_enabled:
             log('I23')
             log('D138')
-            self.run()
-            return ApplierResult.not_implemented('package')
+            return self.run()
         else:
             log('D139')
             return ApplierResult.skipped('package')
@@ -126,26 +136,31 @@ class package_applier_user(DualContextApplier):
             if flag.data:
                 self.flagSync = bool(int(flag.data))
 
-        if 0 < self.install_packages_setting.count() or 0 < self.remove_packages_setting.count():
+        if _count(self.install_packages_setting) or _count(self.remove_packages_setting):
             if self.flagSync:
                 try:
                     subprocess.check_call(self.fulcmd, timeout=300)
                 except Exception as exc:
                     logdata = {'msg': str(exc)}
                     log('E60', logdata)
+                    return ApplierResult.failed('package_user', 'Packages helper failed')
+                return ApplierResult.applied('package_user')
             else:
                 try:
                     subprocess.Popen(self.fulcmd, close_fds=True)
                 except Exception as exc:
                     logdata = {'msg': str(exc)}
                     log('E62', logdata)
+                    return ApplierResult.failed('package_user', 'Packages helper could not start')
+                result = ApplierResult.not_implemented('package_user')
+                result.metadata['asynchronous'] = True
+                return result
+        return ApplierResult.skipped('package_user', 'No package operations configured')
 
     def admin_context_apply(self):
         if self.__module_enabled:
             log('D140')
-            self.run()
-            return ApplierResult.not_implemented('package_user')
+            return self.run()
         else:
             log('D141')
             return ApplierResult.skipped('package_user')
-

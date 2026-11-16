@@ -20,6 +20,7 @@
 import rpm
 import subprocess
 import sys
+import tempfile
 
 import os
 _gpoa_dir = os.path.dirname(os.path.realpath(__file__))
@@ -81,24 +82,29 @@ class Pkcon_applier:
 
     def apply(self):
         log('D142')
-        self.update()
+        if not self.update():
+            return False
+        succeeded = True
         for package in self.remove_packages:
             logdata = {'name': package}
             try:
                 log('D149', logdata)
                 self.remove_pkg(package)
             except Exception as exc:
+                succeeded = False
                 logdata['exc'] = exc
                 log('E58', logdata)
 
         for package in self.install_packages:
-           logdata = {'name': package}
-           try:
+            logdata = {'name': package}
+            try:
                 log('D148', logdata)
                 self.install_pkg(package)
-           except Exception as exc:
+            except Exception as exc:
+                succeeded = False
                 logdata['exc'] = exc
                 log('E57', logdata)
+        return succeeded
 
 
     def install_pkg(self, package_name):
@@ -119,17 +125,23 @@ class Pkcon_applier:
         Update APT-RPM database.
         '''
         try:
-            res =  subprocess.check_output(['/usr/bin/apt-get', 'update'], encoding='utf-8')
-            msg =  str(res).split('\n')
-            logdata = {}
-            for mslog in msg:
-                ms =  str(mslog).split(' ')
-                if ms:
-                    logdata = {ms[0]: ms[1:-1]}
-                log('D143', logdata)
+            # APT can keep old indexes and emit a warning with exit 0. Do not
+            # install against that ambiguous result. Keep diagnostics private:
+            # administrator source URLs may contain credentials. Limit time,
+            # not helper file sizes (repository indexes routinely exceed 4 MiB).
+            with tempfile.TemporaryFile() as errors:
+                result = subprocess.run(['/usr/bin/apt-get', 'update'],
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                        stderr=errors, timeout=240)
+                errors.seek(0)
+                if result.returncode or errors.read(1):
+                    raise RuntimeError('APT refresh did not complete without diagnostics')
+            log('D143', {'updated': True})
+            return True
         except Exception as exc:
-            logdata = {'msg': exc}
+            logdata = {'msg': type(exc).__name__}
             log('E56',logdata)
+            return False
 
 if __name__ == '__main__':
     locale.bindtextdomain('gpoa', '/usr/lib/python3/site-packages/gpoa/locale')
@@ -146,5 +158,4 @@ if __name__ == '__main__':
         applier = Pkcon_applier(args.user)
     else:
         applier = Pkcon_applier()
-    applier.apply()
-
+    sys.exit(0 if applier.apply() else 1)
