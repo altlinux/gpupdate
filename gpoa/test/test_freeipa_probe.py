@@ -1,0 +1,69 @@
+import importlib.util
+from pathlib import Path
+import sys
+import types
+import unittest
+from unittest.mock import Mock, patch
+
+
+def load_probe():
+    path = Path(__file__).resolve().parents[1] / 'util' / 'freeipa_probe.py'
+    spec = importlib.util.spec_from_file_location('freeipa_probe_under_test', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class FreeIPAProbeTests(unittest.TestCase):
+    def setUp(self):
+        self.probe = load_probe()
+        self.rpcclient = Mock()
+        self.commands = types.SimpleNamespace(
+            gpmaster_show_pdc=Mock(return_value={
+                'result': {'pdc_emulator': 'ipa.example.test'}}),
+        )
+        self.api = types.SimpleNamespace(
+            isdone=lambda _step: False,
+            bootstrap=Mock(), finalize=Mock(),
+            Backend=types.SimpleNamespace(rpcclient=self.rpcclient),
+            Command=self.commands,
+        )
+        self.ipalib = patch.dict(sys.modules, {
+            'ipalib': types.SimpleNamespace(api=self.api)})
+        self.ipalib.start()
+        self.addCleanup(self.ipalib.stop)
+
+    def test_configured_master_is_ready(self):
+        self.assertEqual(self.probe.check_policy_server(),
+                         'ipa.example.test')
+        self.rpcclient.connect.assert_called_once_with()
+        self.rpcclient.disconnect.assert_called_once_with()
+
+    def test_missing_api_or_master_fails(self):
+        for failure in ('missing command', 'missing master', 'empty master'):
+            with self.subTest(failure=failure):
+                self.commands.gpmaster_show_pdc.return_value = {
+                    'result': {'pdc_emulator': 'ipa.example.test'}}
+                if failure == 'missing command':
+                    del self.commands.gpmaster_show_pdc
+                elif failure == 'missing master':
+                    self.commands.gpmaster_show_pdc.return_value = {
+                        'result': {'pdc_emulator': 'Not configured'}}
+                else:
+                    self.commands.gpmaster_show_pdc.return_value = {
+                        'result': {'pdc_emulator': ''}}
+                with self.assertRaises(RuntimeError):
+                    self.probe.check_policy_server()
+                self.rpcclient.disconnect.assert_called()
+                if failure == 'missing command':
+                    self.commands.gpmaster_show_pdc = Mock()
+
+    def test_rpc_failure_is_reported_and_disconnected(self):
+        self.commands.gpmaster_show_pdc.side_effect = RuntimeError('server unavailable')
+        with self.assertRaisesRegex(RuntimeError, 'server unavailable'):
+            self.probe.check_policy_server()
+        self.rpcclient.disconnect.assert_called_once_with()
+
+
+if __name__ == '__main__':
+    unittest.main()

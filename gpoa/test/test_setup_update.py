@@ -30,6 +30,7 @@ class SetupUpdateTests(unittest.TestCase):
                     patch.object(module, 'get_default_policy_name', return_value='default'), \
                     patch.object(module.os.path, 'isdir', return_value=True), \
                     patch.object(module, 'validate_policy_name', return_value=True), \
+                    patch.object(module, 'verify_freeipa_server'), \
                     patch.object(module, 'run_checked', side_effect=RuntimeError('stop')), \
                     patch.object(module, 'disable_gp'):
                 with self.assertRaisesRegex(RuntimeError, 'stop'):
