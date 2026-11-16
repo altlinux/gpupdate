@@ -12,8 +12,12 @@ _gpoa()
             COMPREPLY=($(compgen -W '0 1 2 3 4 5' -- "$cur"))
             return
             ;;
+        --registry-view)
+            COMPREPLY=($(compgen -W 'profile policy legacy' -- "$cur"))
+            return
+            ;;
         *)
-            COMPREPLY=($(compgen -W '--dc --nodomain --noupdate --noplugins --list-backends --loglevel --help --force' -- "$cur"))
+            COMPREPLY=($(compgen -W '--dc --nodomain --noupdate --noplugins --registry-view --list-backends --loglevel --help --force' -- "$cur"))
             return
             ;;
     esac
