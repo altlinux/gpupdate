@@ -9,6 +9,7 @@ import ast
 from dataclasses import dataclass
 
 from .plugin_registration import PluginRegistration
+from .plugin_phase import declared_execution_phase
 from .plugin_source import (DYNAMIC, DeclarationError, class_declarations,
                             declarations, nested_assignments)
 from .storage.policy_source import normalize_path
@@ -191,5 +192,6 @@ def inspect_plugin(source, module):
         activation_contract=option('activation_contract', 'independent'),
         status_factory=status_name,
         selection_mode=option('selection_mode', 'branch'),
-        required_keys=option('required_keys', ()))
+        required_keys=option('required_keys', ()),
+        execution_phase=declared_execution_phase(source))
     return PluginDescription(entry, factories, entities)

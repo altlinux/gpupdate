@@ -44,6 +44,7 @@ class PluginRegistration:
     status_factory: str = None
     selection_mode: str = 'branch'
     required_keys: tuple = ()
+    execution_phase: str = 'after_appliers'
 
     def __post_init__(self):
         for value in (self.name, self.module):
@@ -63,6 +64,8 @@ class PluginRegistration:
             raise ValueError('status_factory must be a simple factory name or None')
         if self.selection_mode not in ('exact', 'branch'):
             raise ValueError('selection_mode must be exact or branch')
+        if self.execution_phase not in ('before_packages', 'after_appliers'):
+            raise ValueError('Invalid plugin execution phase')
         object.__setattr__(self, 'branches', tuple(normalize_path(b) for b in self.branches))
         object.__setattr__(self, 'contexts', tuple(self.contexts))
         if type(self.required_keys) not in (list, tuple):
