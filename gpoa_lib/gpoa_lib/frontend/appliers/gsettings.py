@@ -42,6 +42,8 @@ class system_gsetting:
 
         value = self.value
         if self.helper_function:
+            if _is_variant(value):
+                value = value.unpack()
             value = self.helper_function(self.schema, self.path, value)
         result = glib_value(self.schema, self.path, value, settings)
         config.set(self.schema, self.path, str(result))
@@ -75,6 +77,7 @@ class system_gsettings:
     def apply(self):
         config = configparser.ConfigParser()
         self.locks = []
+        touched = set(getattr(self, 'historical_paths', ()))
 
         for gsetting in self.gsettings:
             logdata = {}
@@ -83,6 +86,7 @@ class system_gsettings:
             logdata['gsetting.value'] = gsetting.value
             logdata['gsetting.lock'] = gsetting.lock
             settings = Gio.Settings(schema=gsetting.schema)
+            touched.add(dconf_path(settings, gsetting.path))
             log('D89', logdata)
             gsetting.apply(settings, config, self.locks)
 
@@ -98,6 +102,9 @@ class system_gsettings:
                 previous = file_locks.read()
         except FileNotFoundError:
             previous = None
+        if getattr(self, 'preserve_unrelated_locks', False) and previous:
+            retained = [line for line in previous.splitlines() if line not in touched]
+            lock_data = ''.join(line + '\n' for line in sorted(set(retained + self.locks)))
         self.locks_changed = previous != lock_data
         if self.locks_changed:
             with open(self.__path_locks, 'w') as file_locks:
@@ -106,7 +113,16 @@ class system_gsettings:
         with open(self.__path_profile ,'w') as profile:
             profile.write(self.__profile_data)
 
+def _is_variant(value):
+    variant_type = getattr(GLib, 'Variant', None)
+    return isinstance(variant_type, type) and isinstance(value, variant_type)
+
+
 def glib_map(value, glib_type):
+    if _is_variant(value):
+        if value.get_type_string() == glib_type:
+            return value
+        value = value.unpack()
     result_value = value
 
     if glib_type == 'i' or glib_type == 'b' or glib_type == 'q':
@@ -172,6 +188,8 @@ class user_gsetting:
         # Update result with helper function
         value = self.value
         if self.helper_function:
+            if _is_variant(value):
+                value = value.unpack()
             value = self.helper_function(self.schema, self.path, value)
         # Get typed value by schema
         result = glib_value(self.schema, self.path, value, settings)

@@ -128,10 +128,15 @@ class gsettings_applier(applier_frontend):
             data = setting.data
             lock = bool(self.locks[valuename]) if valuename in self.locks else None
             if setting.hive_key.lower() == self.__wallpaper_entry.lower():
-                self.update_file_cache(setting.data)
-                helper = self.uri_fetch_helper
+                if not getattr(setting, 'original_value', False):
+                    self.update_file_cache(setting.data)
+                    helper = self.uri_fetch_helper
             elif setting.hive_key.lower() == self.__vino_authentication_methods_entry.lower():
-                data = [setting.data]
+                if isinstance(data, str):
+                    data = [data]
+            if not (setting.hive_key.lower() == self.__vino_authentication_methods_entry.lower()
+                    and isinstance(setting.data, str)):
+                data = getattr(setting, 'native_variant', data)
             self.gsettings.append(schema, path, data, lock, helper)
 
         fd, tmp_path = tempfile.mkstemp()
@@ -289,6 +294,11 @@ class gsettings_applier_user(DualContextApplier):
         else:
             log('D84')
 
+        for schema, key in getattr(self, 'original_resets', ()):
+            settings = Gio.Settings(schema=schema)
+            settings.reset(key)
+            settings.sync()
+
         # Calculate all configured gsettings
         for setting in self.gsettings_keys:
             valuename = setting.hive_key.rpartition('/')[2]
@@ -297,8 +307,14 @@ class gsettings_applier_user(DualContextApplier):
             path = rp[2]
             data = setting.data
             helper = self.uri_fetch_helper if setting.hive_key.lower() == self.__wallpaper_entry.lower() else None
+            if getattr(setting, 'original_value', False):
+                helper = None
             if setting.hive_key.lower() == self.__vino_authentication_methods_entry.lower():
-                data = [setting.data]
+                if isinstance(data, str):
+                    data = [data]
+            if not (setting.hive_key.lower() == self.__vino_authentication_methods_entry.lower()
+                    and isinstance(setting.data, str)):
+                data = getattr(setting, 'native_variant', data)
             self.gsettings.append(schema, path, data, helper)
 
         # Create GSettings policy with highest available priority
@@ -326,7 +342,8 @@ class gsettings_applier_user(DualContextApplier):
         try:
             entry = self.__wallpaper_entry
             filter_result = self.storage.get_hkcu_entry(entry)
-            if filter_result and filter_result.data:
+            if (filter_result and filter_result.data and
+                    not getattr(filter_result, 'original_value', False)):
                 self.file_cache.store(filter_result.data)
         except NotUNCPathError:
             ...
