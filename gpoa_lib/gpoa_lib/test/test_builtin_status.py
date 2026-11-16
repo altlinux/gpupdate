@@ -1,6 +1,7 @@
 """Real control readback protocol, with no control setter or apply factory."""
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -149,8 +150,11 @@ with patch('gpoa_lib.applier_plugin_runner.PLUGIN_DIR', Path('/tmp/fixture/plugi
         assert [item.key for item in report.items] == keys
         assert [item.data['observed'] for item in report.items] == ['public', 'restricted']
 '''.replace('__SDK_PARENT__', repr(sdk_parent))
-        command = ['bwrap', '--unshare-all', '--die-with-parent', '--ro-bind', '/', '/',
-                   '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--tmpfs', '/run',
+        isolation = (['--unshare-all', '--proc', '/proc'] if os.geteuid() else
+                     ['--unshare-pid', '--unshare-net', '--unshare-ipc', '--unshare-uts',
+                      '--cap-add', 'CAP_SETUID', '--cap-add', 'CAP_SETGID', '--cap-add', 'CAP_CHOWN'])
+        command = ['bwrap', *isolation, '--die-with-parent', '--ro-bind', '/', '/',
+                   '--dev', '/dev', '--tmpfs', '/tmp', '--tmpfs', '/run',
                    '--tmpfs', '/var/cache', '--ro-bind', str(directory), '/tmp/fixture',
                    '--ro-bind', str(admin), '/usr/sbin',
                    '--ro-bind', sdk_parent, sdk_parent, '--chdir', '/',
