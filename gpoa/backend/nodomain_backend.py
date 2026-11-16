@@ -25,6 +25,7 @@ from .applier_backend import applier_backend
 
 
 class nodomain_backend(applier_backend):
+    strict_policy_retrieval = False
 
     def __init__(self):
         self.storage = registry_factory()
@@ -45,6 +46,9 @@ class nodomain_backend(applier_backend):
         # Get policies for machine at first.
         self.storage.wipe_hklm()
         local_policy = get_local_gpt()
-        local_policy.merge_machine()
-        local_policy.merge_user()
-
+        if self.strict_policy_retrieval:
+            local_policy.merge_machine(strict=True)
+            local_policy.merge_user(strict=True)
+        else:
+            local_policy.merge_machine()
+            local_policy.merge_user()
