@@ -1,0 +1,47 @@
+"""Capture failure prevents construction/writes but not independent handlers."""
+
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from frontend.frontend_manager import frontend_manager
+from gpoa_lib.applier_result import ApplierResult
+
+
+class OriginalPreflightTests(TestCase):
+    def test_failed_capture_does_not_construct_handler_and_independent_handler_runs(self):
+        independent = Mock()
+        independent.apply.return_value = ApplierResult.applied('independent')
+        factory = Mock(side_effect=AssertionError('blocked handler constructed'))
+        def initialize(manager):
+            manager.machine_appliers = {
+                'control': manager._construct('control', factory, manager.storage),
+                'independent': independent}
+        early = Mock(packages_ready=True, results=[])
+        with patch('frontend.frontend_manager.determine_username', return_value='fixture'), \
+                patch('frontend.frontend_manager.fs_file_cache'), \
+                patch.object(frontend_manager, '_init_machine_appliers', initialize), \
+                patch('frontend.frontend_manager.is_root', return_value=True), \
+                patch('frontend.frontend_manager.plugin_manager', return_value=early):
+            manager = frontend_manager(None, True, registry_view=Mock(),
+                                       blocked_appliers={'control': 'capture failed'})
+            with self.assertRaisesRegex(RuntimeError, 'Original-state capture failed'):
+                manager.apply_parameters()
+        factory.assert_not_called()
+        independent.apply.assert_called_once_with()
+        self.assertEqual([r.status for r in manager.results], ['failed', 'applied'])
+
+    def test_early_infrastructure_failure_blocks_only_packages(self):
+        independent, packages = Mock(), Mock()
+        independent.apply.return_value = ApplierResult.applied('independent')
+        def initialize(manager):
+            manager.machine_appliers = {'independent': independent, 'package': packages}
+        with patch('frontend.frontend_manager.determine_username', return_value='fixture'), \
+                patch('frontend.frontend_manager.fs_file_cache'), \
+                patch.object(frontend_manager, '_init_machine_appliers', initialize), \
+                patch('frontend.frontend_manager.is_root', return_value=True), \
+                patch('frontend.frontend_manager.plugin_manager', side_effect=OSError('early infrastructure')):
+            manager = frontend_manager(None, True, registry_view=Mock())
+            with self.assertRaisesRegex(RuntimeError, 'Packages blocked'):
+                manager.apply_parameters()
+        independent.apply.assert_called_once_with()
+        packages.apply.assert_not_called()
