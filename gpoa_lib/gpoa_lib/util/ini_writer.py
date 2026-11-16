@@ -57,6 +57,10 @@ def write_ini_sections(file_obj, data):
                     continue
                 if isinstance(value, int):
                     file_obj.write(f'{encoded_key} = {value}\n')
+                elif isinstance(value, (list, tuple)) and all(type(item) is str for item in value):
+                    from gi.repository import GLib
+                    literal = GLib.Variant('as', list(value)).print_(True)
+                    file_obj.write(f'{encoded_key} = {literal}\n')
                 elif is_browser_json_value(section, value):
                     # Quote for GVariant, not by changing the JSON itself.
                     literal = json.dumps(value, ensure_ascii=False)

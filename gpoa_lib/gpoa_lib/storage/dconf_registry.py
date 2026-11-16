@@ -32,6 +32,11 @@ DCONF_DB_DIR_SUFFIX = '.d/'
 INI_EXTENSION = '.ini'
 POL_EXTENSION = '.pol'
 
+
+class _MultiString(list):
+    """One ordered registry value, not a mergeable legacy ADMX list."""
+
+
 _DCONF_NUMERIC_SEGMENT_PREFIX = 'gpupdate-numseg-'
 _DCONF_ESCAPED_SEGMENT_PREFIX = 'gpupdate-escseg-'
 
@@ -389,6 +394,9 @@ class Dconf_registry():
                     elif value.is_of_type(GLib.VariantType('i')):
                         part = output_dict.setdefault(section, {})
                         part[keyname] = value.get_int32()
+                    elif value.is_of_type(GLib.VariantType('as')):
+                        part = output_dict.setdefault(section, {})
+                        part[keyname] = value.unpack()
         except Exception as exc:
             logdata['exc'] = exc
             logdata['path_bin'] = path_bin
@@ -815,7 +823,9 @@ def update_dict(dict1, dict2, save_key=None):
             if isinstance(dict1[key], dict) and isinstance(value, dict):
                 save_key = key
                 update_dict(dict1[key], value, save_key)
-            # If the value in dict1 is a list, extend it with unique values from value
+            elif isinstance(dict1[key], _MultiString) or isinstance(value, _MultiString):
+                dict1[key] = value
+            # Legacy ADMX lists retain their existing additive semantics.
             elif isinstance(dict1[key], list):
                 dict1[key].extend(set(value) - set(dict1[key]))
             else:
@@ -1016,11 +1026,34 @@ def get_keys_dconf_locks(data):
 def check_data(data, t_data, keyname=''):
     if t_data == REG_SZ and is_browser_json_value(keyname, data):
         return data
-    if isinstance(data, bytes):
-        if t_data == REG_MULTI_SZ:
-            return clean_data(data.decode('utf-16').replace('\x00',''))
+    if t_data == REG_MULTI_SZ:
+        if isinstance(data, bytes):
+            encoding = 'utf-16' if data.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-16-le'
+            data = data.decode(encoding)
+        if isinstance(data, str):
+            # Registry.pol is length-delimited. Existing producers also emit
+            # empty data or one terminal NUL; keep these readable without
+            # losing boundaries between the actual strings.
+            if data and not data.endswith('\x00'):
+                raise ValueError('REG_MULTI_SZ requires a terminator')
+            text = data[:-2] if data.endswith('\x00\x00') else data[:-1]
+            items = text.split('\x00') if text else []
+        elif isinstance(data, (list, tuple)):
+            items = list(data)
         else:
-            return None
+            raise ValueError('Invalid REG_MULTI_SZ data')
+        if any(type(item) is not str or not item or '\x00' in item for item in items):
+            raise ValueError('Invalid REG_MULTI_SZ item')
+        # Mozilla's existing multiText policies carry JSON text, not a list
+        # policy. Preserve their legacy reader contract while introducing real
+        # ordered arrays for other branches (including SourceList).
+        branch = keyname.replace('\\', '/').strip('/').casefold()
+        if branch in ('software/policies/mozilla/firefox',
+                      'software/policies/mozilla/thunderbird'):
+            return clean_data(''.join(items))
+        return _MultiString(items)
+    if isinstance(data, bytes):
+        return None
     elif t_data == REG_DWORD:
         return data
     return clean_data(data)

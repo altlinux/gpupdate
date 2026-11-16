@@ -19,12 +19,20 @@
 import json
 import os
 from pathlib import Path
+import re
 
 from .dconf_registry import Dconf_registry, create_dconf_file_locks
 from .policy_source import validate_db_path
 from ..util.gpoa_ini_parsing import GpoaConfigObj
 from ..util.logging import log
 from ..util.paths import get_dconf_db_path, get_dconf_db_file
+
+
+def _read_config(content):
+    # GVariant needs an explicit type for an empty array; ConfigObj's literal
+    # reader does not understand that annotation. Keep scalar strings intact.
+    content = re.sub(r'(?m)^(\s*[^=\n]+\s*=\s*)@as \[\]\s*$', r'\g<1>[]', content)
+    return GpoaConfigObj(content.split('\n'), unrepr=True)
 
 
 class StorageWriter:
@@ -86,7 +94,7 @@ class StorageWriter:
         if os.path.exists(ini_path):
             with open(ini_path, 'r') as f:
                 content = f.read()
-            config = GpoaConfigObj(content.split('\n'), unrepr=True)
+            config = _read_config(content)
         else:
             config = GpoaConfigObj([])
 
@@ -110,6 +118,9 @@ class StorageWriter:
                             continue
                         if isinstance(value, int):
                             f.write(f'{key} = {value}\n')
+                        elif isinstance(value, (list, tuple)) and all(type(item) is str for item in value):
+                            from gi.repository import GLib
+                            f.write(f'{key} = {GLib.Variant("as", list(value)).print_(True)}\n')
                         else:
                             f.write(f'{key} = {json.dumps(str(value), ensure_ascii=False)}\n')
                 f.write('\n')
@@ -165,7 +176,7 @@ class StorageWriter:
         with open(ini_path, 'r') as f:
             content = f.read()
 
-        config = GpoaConfigObj(content.split('\n'), unrepr=True)
+        config = _read_config(content)
 
         for section_key in list(config.keys()):
             section_norm = section_key.replace('\\', '/').lstrip('/')
@@ -189,6 +200,9 @@ class StorageWriter:
                             continue
                         if isinstance(value, int):
                             f.write(f'{key} = {value}\n')
+                        elif isinstance(value, (list, tuple)) and all(type(item) is str for item in value):
+                            from gi.repository import GLib
+                            f.write(f'{key} = {GLib.Variant("as", list(value)).print_(True)}\n')
                         else:
                             f.write(f'{key} = {json.dumps(str(value), ensure_ascii=False)}\n')
                 f.write('\n')

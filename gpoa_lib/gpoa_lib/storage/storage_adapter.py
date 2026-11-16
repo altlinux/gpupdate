@@ -209,6 +209,9 @@ class StorageAdapter:
                     elif value.is_of_type(GLib.VariantType('i')):
                         part = output_dict.setdefault('/'.join(list_path[1:-1]), {})
                         part[list_path[-1]] = value.get_int32()
+                    elif value.is_of_type(GLib.VariantType('as')):
+                        part = output_dict.setdefault('/'.join(list_path[1:-1]), {})
+                        part[list_path[-1]] = value.unpack()
             return output_dict
         except Exception as exc:
             logdata = {'exc': str(exc), 'db_name': db_name}
