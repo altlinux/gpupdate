@@ -28,6 +28,7 @@ from util.users import (
 
 from gpoa_lib.applier_result import ApplierResult
 from gpoa_lib.util.timing import TimedExecution
+from gpoa_lib.plugin.plugin_manager import plugin_manager
 
 from .chromium_applier import chromium_applier
 from .cifs_applier import cifs_applier, cifs_applier_user
@@ -99,13 +100,34 @@ def apply_user_context(user_appliers):
     return [marker for applier in user_appliers.values()
             for marker in getattr(getattr(applier, 'state_manager', None), 'applied_markers', [])]
 
+class ApplicationPreflightError(RuntimeError):
+    """Independent phases may finish, but the invocation must report failure."""
+
+
+class _BlockedApplier:
+    def __init__(self, name, detail):
+        self.name, self.detail = name, detail
+
+    def apply(self):
+        return ApplierResult.failed(self.name, self.detail)
+
+    admin_context_apply = apply
+    user_context_apply = apply
+
+
 class frontend_manager:
     '''
     The frontend_manager class decides when and how to run appliers
     for machine and user parts of policies.
     '''
 
-    def __init__(self, username, is_machine, *, registry_view=None):
+    def __init__(self, username, is_machine, *, registry_view=None,
+                 plugins_disabled=False, blocked_appliers=None, gsettings_resets=(),
+                 historical_gsettings=None):
+        self.plugins_disabled = plugins_disabled
+        self._registry_view = registry_view
+        self.blocked_appliers = dict(blocked_appliers or {})
+        self._packages_ready = True
         self.username = determine_username(username)
         self.storage = (registry_view if registry_view is not None else
                         registry_factory('dconf', username=self.username))
@@ -120,18 +142,30 @@ class frontend_manager:
             self._init_machine_appliers()
         else:
             self._init_user_appliers()
+        settings = (self.machine_appliers if is_machine else self.user_appliers).get('gsettings')
+        if settings is not None and not isinstance(settings, _BlockedApplier):
+            if is_machine and historical_gsettings is not None:
+                settings.gsettings.preserve_unrelated_locks = True
+                settings.gsettings.historical_paths = historical_gsettings
+            elif not is_machine:
+                settings.original_resets = tuple(gsettings_resets)
+
+    def _construct(self, name, factory, *arguments):
+        if name in self.blocked_appliers:
+            return _BlockedApplier(name, self.blocked_appliers[name])
+        return factory(*arguments)
 
     def _init_machine_appliers(self):
         self.machine_appliers['laps_applier'] = laps_applier(self.storage)
-        self.machine_appliers['control'] = control_applier(self.storage)
+        self.machine_appliers['control'] = self._construct('control', control_applier, self.storage)
         self.machine_appliers['polkit'] = polkit_applier(self.storage)
         self.machine_appliers['systemd'] = systemd_applier(self.storage)
-        self.machine_appliers['firefox'] = firefox_applier(self.storage, self.username)
-        self.machine_appliers['thunderbird'] = thunderbird_applier(self.storage, self.username)
-        self.machine_appliers['chromium'] = chromium_applier(self.storage, self.username)
-        self.machine_appliers['yandex_browser'] = yandex_browser_applier(self.storage, self.username)
+        self.machine_appliers['firefox'] = self._construct('firefox', firefox_applier, self.storage, self.username)
+        self.machine_appliers['thunderbird'] = self._construct('thunderbird', thunderbird_applier, self.storage, self.username)
+        self.machine_appliers['chromium'] = self._construct('chromium', chromium_applier, self.storage, self.username)
+        self.machine_appliers['yandex_browser'] = self._construct('yandex_browser', yandex_browser_applier, self.storage, self.username)
         self.machine_appliers['shortcuts'] = shortcut_applier(self.storage)
-        self.machine_appliers['gsettings'] = gsettings_applier(self.storage, self.file_cache)
+        self.machine_appliers['gsettings'] = self._construct('gsettings', gsettings_applier, self.storage, self.file_cache)
         try:
             self.machine_appliers['cifs'] = cifs_applier(self.storage)
         except Exception as exc:
@@ -154,7 +188,7 @@ class frontend_manager:
         # files and settings, mostly in $HOME.
         self.user_appliers['shortcuts'] = shortcut_applier_user(self.storage, self.username)
         self.user_appliers['folders'] = folder_applier_user(self.storage, self.username)
-        self.user_appliers['gsettings'] = gsettings_applier_user(self.storage, self.file_cache, self.username)
+        self.user_appliers['gsettings'] = self._construct('gsettings', gsettings_applier_user, self.storage, self.file_cache, self.username)
         try:
             self.user_appliers['cifs'] = cifs_applier_user(self.storage, self.username)
         except Exception as exc:
@@ -214,6 +248,10 @@ class frontend_manager:
         log('D16')
 
         for applier_name, applier_object in self.machine_appliers.items():
+            if applier_name == 'package' and not self._packages_ready:
+                self._collect_result(applier_name, ApplierResult.failed(
+                    'package', 'Early plugin prerequisites are not ready'))
+                continue
             try:
                 with TimedExecution(applier_name) as t:
                     result = applier_object.apply()
@@ -231,6 +269,10 @@ class frontend_manager:
         '''
         if is_root():
             for applier_name, applier_object in self.user_appliers.items():
+                if applier_name == 'package' and not self._packages_ready:
+                    self._collect_result(applier_name, ApplierResult.failed(
+                        'package', 'Early plugin prerequisites are not ready'))
+                    continue
                 try:
                     with TimedExecution(applier_name) as t:
                         result = applier_object.admin_context_apply()
@@ -244,7 +286,9 @@ class frontend_manager:
             try:
                 log('D331', {'username': self.username})
                 with TimedExecution('fork_user_context') as ft:
-                    markers = with_privileges(self.username, lambda: apply_user_context(self.user_appliers))
+                    user_appliers = {name: applier for name, applier in self.user_appliers.items()
+                                     if name != 'package' or self._packages_ready}
+                    markers = with_privileges(self.username, lambda: apply_user_context(user_appliers))
                 from gpoa_lib.storage.gpp_state import merge_applied_markers
                 merge_applied_markers(markers)
                 log('D332', {'username': self.username, 'elapsed': round(ft.elapsed, 3)})
@@ -253,6 +297,10 @@ class frontend_manager:
                 log('E30', logdata)
         else:
             for applier_name, applier_object in self.user_appliers.items():
+                if applier_name == 'package' and not self._packages_ready:
+                    self._collect_result(applier_name, ApplierResult.failed(
+                        'package', 'Early plugin prerequisites are not ready'))
+                    continue
                 try:
                     with TimedExecution(applier_name) as t:
                         result = applier_object.user_context_apply()
@@ -268,7 +316,24 @@ class frontend_manager:
         '''
         Decide which appliers to run.
         '''
+        try:
+            options = ({'registry_view': self._registry_view}
+                       if getattr(self, '_registry_view', None) is not None else {})
+            early = plugin_manager(self.is_machine, self.username,
+                                   phase='before_packages',
+                                   plugins_disabled=getattr(self, 'plugins_disabled', False), **options)
+            early.run()
+            self.results.extend(early.results)
+            self._packages_ready = early.packages_ready
+        except Exception as exc:
+            self._packages_ready = False
+            self._collect_result('plugin_prerequisites', ApplierResult.failed(
+                'plugin_prerequisites', 'Early plugin infrastructure failed: ' + type(exc).__name__))
         if self.is_machine:
             self.machine_apply()
         else:
             self.user_apply()
+        if not self._packages_ready:
+            raise ApplicationPreflightError('Early plugin prerequisites are not ready; Packages blocked')
+        if self.blocked_appliers:
+            raise ApplicationPreflightError('Original-state capture failed; affected handlers were not applied')
