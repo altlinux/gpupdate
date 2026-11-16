@@ -20,10 +20,15 @@ import importlib.util
 import inspect
 import os
 from pathlib import Path
+import re
+import stat
 
 from ..util.logging import log
 from ..util.util import string_to_literal_eval
 from ..applier_result import ApplierResult
+from ..plugin_phase import EXECUTION_PHASES, declared_execution_phase
+from ..plugin_inspection import inspect_plugin
+from ..plugin_discovery import trusted_file
 
 from .plugin import plugin
 from ..storage import registry_factory
@@ -32,39 +37,74 @@ from ..util.util import get_uid_by_username
 
 
 class plugin_manager:
-    def __init__(self, is_machine, username, *, registry_view=None):
+    def __init__(self, is_machine, username, *, registry_view=None,
+                 phase='after_appliers', plugin_dirs=None, plugins_disabled=False):
+        if phase not in EXECUTION_PHASES:
+            raise ValueError('Invalid plugin execution phase')
+        self.phase = phase
+        self.plugin_dirs = (tuple(map(Path, plugin_dirs)) if plugin_dirs is not None
+                            else (Path('/usr/lib/gpoa/plugins'),))
+        self.plugins_disabled = plugins_disabled
         self.is_machine = is_machine
         self.username = username
-        self.file_cache = fs_file_cache('file_cache', self.username)
+        self.file_cache = (fs_file_cache('file_cache', self.username)
+                           if phase == 'after_appliers' else None)
         self.list_plugins = []
         self.results = []
+        self._ran = False
+        self._early_outcomes = {}
+        self._machine_prerequisites = {}
+        self._modules = {}
         self._registry_view = registry_view
         self.dict_dconf_db = self.get_dict_dconf_db()
         self.filling_settings()
         self.plugins = self.load_plugins()
         log('D3')
 
+    @property
+    def packages_ready(self):
+        def ready(result):
+            return (result.status == 'applied' and not result.error and
+                    not result.failed_count and not result.skipped_count and
+                    result.metadata.get('packages_ready',
+                                        result.metadata.get('configuration_ready', True)) is True)
+        return (self._ran and not self._requirements_invalid and
+                all(name in self._early_outcomes and ready(self._early_outcomes[name])
+                    for name in self.required_before_packages) and
+                all(ready(result) for result in self.results if result.status != 'skipped'))
+
     def get_dict_dconf_db(self):
         if self._registry_view is not None:
             return self._registry_view.get_policy_data(self._registry_view.uid)
         dconf_storage = registry_factory()
+        options = {'strict': True} if self.phase == 'before_packages' else {}
         if self.username and not self.is_machine:
             uid = get_uid_by_username(self.username)
-            dict_dconf_db = dconf_storage.get_dictionary_from_dconf_file_db(uid)
+            if self.phase == 'before_packages' and (uid is None or uid <= 0):
+                raise ValueError('Early user plugins require a validated non-root UID')
+            dict_dconf_db = dconf_storage.get_dictionary_from_dconf_file_db(uid, **options)
         else:
-            dict_dconf_db = dconf_storage.get_dictionary_from_dconf_file_db()
+            dict_dconf_db = dconf_storage.get_dictionary_from_dconf_file_db(**options)
         return dict_dconf_db
 
     def filling_settings(self):
         """Filling in settings"""
         dict_gpupdate_key = string_to_literal_eval(
             self.dict_dconf_db.get('Software/BaseALT/Policies/GPUpdate',{}))
-        self.plugins_enable = dict_gpupdate_key.get('Plugins')
+        self.plugins_enable = string_to_literal_eval(dict_gpupdate_key.get('Plugins'))
         self.plugins_list = string_to_literal_eval(dict_gpupdate_key.get('PluginsList'))
+        required = string_to_literal_eval(dict_gpupdate_key.get('RequiredPluginsBeforePackages', []))
+        self._requirements_invalid = (
+            type(required) is not list or len(required) > 256 or
+            any(type(name) is not str or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', name)
+                for name in required))
+        self.required_before_packages = () if self._requirements_invalid else tuple(sorted(set(required)))
 
     def check_enabled_plugin(self, plugin_name):
         """Check if the plugin is enabled"""
         if not self.plugins_enable:
+            return False
+        if getattr(self, 'plugins_disabled', False):
             return False
 
         if isinstance(self.plugins_list, list):
@@ -74,18 +114,43 @@ class plugin_manager:
 
     def run(self):
         """Run the plugins with appropriate privileges"""
+        if getattr(self, 'phase', 'after_appliers') == 'before_packages' and self._ran:
+            return
+        self._ran = True
+        if not hasattr(self, '_early_outcomes'):
+            self._early_outcomes = {}
         for plugin_obj in self.plugins:
             try:
                 result = self._run_plugin(plugin_obj)
+                if (getattr(self, 'phase', 'after_appliers') == 'before_packages'
+                        and not isinstance(result, ApplierResult)):
+                    result = ApplierResult.failed(
+                        plugin_obj.plugin_name, 'Early plugin must return ApplierResult')
             except Exception as exc:
                 name = getattr(plugin_obj, 'plugin_name', type(plugin_obj).__name__)
                 result = ApplierResult.failed(name, str(exc))
                 log('W46', {'plugin_name': name, 'username': self.username, 'error': str(exc)})
             if isinstance(result, ApplierResult):
                 self.results.append(result)
+                self._early_outcomes[getattr(self, '_modules', {}).get(id(plugin_obj), result.name)] = result
                 log('I39', {'name': result.name, 'status': result.status,
                             'succeeded': result.applied_count, 'failed': result.failed_count,
                             'skipped': result.skipped_count})
+        if getattr(self, 'phase', 'after_appliers') == 'before_packages':
+            for name, (path, description) in self._machine_prerequisites.items():
+                result = self._observe_machine_prerequisite(name, path, description)
+                self.results.append(result)
+                self._early_outcomes[name] = result
+            if self._requirements_invalid:
+                self.results.append(ApplierResult.failed(
+                    'plugin_prerequisites', 'Invalid RequiredPluginsBeforePackages'))
+            for name in self.required_before_packages:
+                if name not in self._early_outcomes:
+                    self.results.append(ApplierResult.failed(
+                        name, 'Required early plugin is missing, disabled or unavailable'))
+                elif self._early_outcomes[name].status != 'applied':
+                    self.results.append(ApplierResult.failed(
+                        name, 'Required early plugin did not confirm readiness'))
         if self.results:
             total = len(self.results)
             applied = sum(1 for r in self.results if r.status == 'applied')
@@ -93,6 +158,44 @@ class plugin_manager:
             failed = sum(1 for r in self.results if r.status == 'failed')
             skipped = sum(1 for r in self.results if r.status == 'skipped')
             log('I40', {'total': total, 'succeeded': applied, 'partial': partial, 'failed': failed, 'skipped': skipped})
+
+    def _observe_machine_prerequisite(self, name, path, description):
+        """Observe Machine readiness, never construct a Machine apply factory.
+
+        Compliance alone is not a prerequisite receipt. The checker must
+        explicitly confirm configuration readiness or legacy package readiness.
+        Packages still verifies fresh authenticated indexes before installation.
+        No privilege elevation or User-source fallback is permitted here.
+        """
+        result = ApplierResult.failed(name, 'Machine prerequisite did not confirm Packages readiness')
+        result.metadata.update(readiness_context='machine', read_only=True, packages_ready=False)
+        try:
+            from ..status_execution import execute_status
+            from ..storage.policy_source import select_policy_data
+
+            machine = (self._registry_view.get_policy_data() if self._registry_view is not None else
+                       registry_factory().get_dictionary_from_dconf_file_db(strict=True))
+            flags = string_to_literal_eval(machine.get('Software/BaseALT/Policies/GPUpdate', {}))
+            enabled = string_to_literal_eval(flags.get('Plugins'))
+            selected = string_to_literal_eval(flags.get('PluginsList'))
+            names = description.entities.get('machine', ())
+            if (self.plugins_disabled or not enabled or not names or
+                    isinstance(selected, list) and any(entity not in selected for entity in names)):
+                return result
+            entry = description.registration
+            report = execute_status(entry, data=select_policy_data(machine, entry.branches, None),
+                                    plugin_dir=path.parent)
+            result.metadata['readiness_status'] = report.status
+            field = ('packages_ready' if 'packages_ready' in report.metadata else
+                     'configuration_ready')
+            if report.status == 'compliant' and report.metadata.get(field) is True:
+                result = ApplierResult.applied(name)
+                result.metadata.update(readiness_context='machine', read_only=True,
+                                       readiness_status=report.status)
+                result.metadata[field] = True
+        except Exception:
+            pass  # Do not leak policy values, private paths or backend diagnostics.
+        return result
 
     def _run_plugin(self, plugin_obj):
         if not self.is_valid_api_object(plugin_obj):
@@ -119,9 +222,10 @@ class plugin_manager:
         """Load plugins from multiple directories"""
         plugins = []
 
-        plugin_dirs = [
-            Path("/usr/lib/gpoa/plugins")
-        ]
+        if (getattr(self, 'phase', 'after_appliers') == 'before_packages' and
+                (self.plugins_disabled or not self.plugins_enable)):
+            return plugins
+        plugin_dirs = getattr(self, 'plugin_dirs', (Path('/usr/lib/gpoa/plugins'),))
 
         for plugin_dir in plugin_dirs:
             if plugin_dir.exists() and plugin_dir.is_dir():
@@ -129,7 +233,8 @@ class plugin_manager:
 
         # External replacements take precedence over the packaged implementation.
         # Import by package name: built-in plugins use relative imports.
-        if (self.is_machine and 'dm_applier' not in self.list_plugins
+        if (getattr(self, 'phase', 'after_appliers') == 'after_appliers'
+                and self.is_machine and 'dm_applier' not in self.list_plugins
                 and not any(getattr(obj, 'plugin_name', None) == 'DMApplier'
                             for obj in plugins)):
             try:
@@ -151,10 +256,15 @@ class plugin_manager:
                 continue
 
             try:
+                self._loading_early = False
                 plugin_obj = self._load_plugin_from_file(file_path)
                 if plugin_obj:
                     plugins.append(plugin_obj)
             except Exception as exc:
+                if (getattr(self, 'phase', 'after_appliers') == 'before_packages'
+                        and self._loading_early):
+                    self.results.append(ApplierResult.failed(
+                        file_path.stem, 'Early plugin could not be loaded: ' + type(exc).__name__))
                 log('W45', {'plugin_file': file_path.name, 'error': str(exc)})
 
         return plugins
@@ -162,6 +272,50 @@ class plugin_manager:
     def _load_plugin_from_file(self, file_path):
         """Load a single plugin from a Python file"""
         module_name = file_path.stem
+
+        fd = os.open(file_path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                return None
+            if info.st_size > 1024 * 1024:
+                raise ValueError('Plugin exceeds inspection limit')
+            source = stream.read(1024 * 1024 + 1)
+        if len(source) > 1024 * 1024:
+            raise ValueError('Plugin exceeds inspection limit')
+        try:
+            declared_phase = declared_execution_phase(source)
+        except (SyntaxError, ValueError):
+            if getattr(self, 'phase', 'after_appliers') == 'before_packages':
+                return None  # Required uninspectable modules fail the missing check.
+            raise
+        if declared_phase != getattr(self, 'phase', 'after_appliers'):
+            return None
+        if declared_phase == 'before_packages':
+            self._loading_early = True
+            description = inspect_plugin(source, module_name)
+            context = 'machine' if self.is_machine else 'user'
+            if description is None:
+                return None
+            if context not in description.registration.contexts:
+                if (not self.is_machine and module_name in self.required_before_packages and
+                        description.registration.contexts == ('machine',) and
+                        description.registration.status_factory is not None and
+                        all(self.check_enabled_plugin(name)
+                            for name in description.entities.get('machine', ()))):
+                    trusted_file(file_path.parent, directory=True)
+                    trusted_file(file_path)
+                    if module_name in self._machine_prerequisites:
+                        raise ValueError('Ambiguous Machine prerequisite module')
+                    self._machine_prerequisites[module_name] = (file_path, description)
+                return None
+            names = description.entities.get(context, ())
+            if not names or not all(self.check_enabled_plugin(name) for name in names):
+                return None
+            trusted_file(file_path.parent, directory=True)
+            trusted_file(file_path)
+            if description.registration.file_cache and self.file_cache is None:
+                self.file_cache = fs_file_cache('file_cache', self.username)
 
         # Load the module
         spec = importlib.util.spec_from_file_location(module_name, file_path)
@@ -183,10 +337,9 @@ class plugin_manager:
         else:
             target_factory_names = ['create_user_applier', 'create_plugin']
 
-        for name, obj in inspect.getmembers(module):
-            if (inspect.isfunction(obj) and
-                name in target_factory_names and
-                callable(obj)):
+        for name in target_factory_names:
+            obj = getattr(module, name, None)
+            if inspect.isfunction(obj):
                 factory_funcs.append(obj)
 
         if not factory_funcs:
@@ -198,6 +351,9 @@ class plugin_manager:
 
         # Save the list of names to prevent repetition (only after successful load)
         self.list_plugins.append(module_name)
+        if not hasattr(self, '_modules'):
+            self._modules = {}
+        self._modules[id(plugin_instance)] = module_name
 
         # Auto-detect locale directory for this plugin and initialize/update logger
         if hasattr(plugin_instance, '_init_plugin_log'):
