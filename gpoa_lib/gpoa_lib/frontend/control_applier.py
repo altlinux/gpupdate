@@ -19,7 +19,7 @@
 from ..util.logging import log
 
 from .applier_frontend import applier_frontend, check_enabled
-from .appliers.control import control
+from .appliers.control import control, decode_control_state
 from ..applier_result import (
     ApplierResult, ItemStatus, STATUS_APPLIED, STATUS_PARTIAL, STATUS_FAILED,
     RESULT_SUCCESS, RESULT_FAILED,
@@ -47,13 +47,14 @@ class control_applier(applier_frontend):
         items = []
         for setting in self.control_settings:
             valuename = setting.hive_key.rpartition('/')[2]
+            literal, value = decode_control_state(setting.data)
             try:
-                self.controls.append(control(valuename, int(setting.data)))
+                self.controls.append(control(valuename, value if literal else int(value)))
                 logdata = {'control': valuename, 'value': setting.data}
                 log('I3', logdata)
             except ValueError as exc:
                 try:
-                    ctl = control(valuename, setting.data)
+                    ctl = control(valuename, value)
                 except Exception as exc:
                     logdata = {'Exception': exc}
                     log('I3', logdata)

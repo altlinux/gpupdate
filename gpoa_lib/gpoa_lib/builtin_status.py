@@ -35,32 +35,36 @@ class ControlChecker(FrontendPlugin):
         raise NotImplementedError('A control checker never applies settings')
 
     def status(self):
-        from .frontend.appliers.control import control_subst
+        from .frontend.appliers.control import control_subst, decode_control_state
 
         items = []
         for section, values in self.dict_dconf_db.items():
             for leaf, desired in values.items():
                 key = section + '/' + leaf
                 try:
+                    literal, state = decode_control_state(desired)
                     if (section.casefold() !=
                             'software/basealt/policies/control' or
                             not re.fullmatch(
                                 r'[A-Za-z0-9_][A-Za-z0-9_.+\-]*', leaf) or
-                            type(desired) not in (str, int)):
+                            (not literal and type(desired) not in (str, int))):
                         raise ValueError('Invalid control assignment')
                     name = control_subst(leaf)
                     lines = _control_query(name, 'list').splitlines()
                     available = lines[0].split() if lines else []
                     if not available:
                         raise ValueError('Control states unavailable')
-                    try:
-                        index = int(desired)
-                    except ValueError:
-                        expected = desired
+                    if literal:
+                        expected = state
                     else:
-                        if not 0 <= index < len(available):
-                            raise ValueError('Control state index out of range')
-                        expected = available[index]
+                        try:
+                            index = int(desired)
+                        except ValueError:
+                            expected = desired
+                        else:
+                            if not 0 <= index < len(available):
+                                raise ValueError('Control state index out of range')
+                            expected = available[index]
                     if expected not in available:
                         raise ValueError('Unsupported control state')
                     observed = _control_query(name)

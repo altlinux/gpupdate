@@ -26,6 +26,22 @@ from ...util.logging import log
 CONTROL_TIMEOUT = 30
 MAX_CONTROL_OUTPUT = 64 * 1024
 MAX_CONTROL_ERROR = 4096
+_SAVED_STATE = 'gpoa-control-state-v1'
+
+
+def encode_control_state(value):
+    try:
+        int(value)
+    except ValueError:
+        return value
+    return _SAVED_STATE, value
+
+
+def decode_control_state(value):
+    if (isinstance(value, (tuple, list)) and len(value) == 2 and
+            value[0] == _SAVED_STATE and isinstance(value[1], str)):
+        return True, value[1]
+    return False, value
 
 def control_subst(preg_name):
     '''
@@ -69,14 +85,17 @@ class control:
             raise ValueError('Control {} did not report any available states'.format(self.control_name))
         return values[0].split()
 
-    def _run_control(self, action):
-        command = ['/usr/sbin/control', self.control_name, action]
+    def _run_control(self, action=None, *, timeout=None):
+        command = ['/usr/sbin/control', self.control_name]
+        if action is not None:
+            command.append(action)
+        timeout = CONTROL_TIMEOUT if timeout is None else timeout
         timed_out = False
         # File-backed capture avoids pipe deadlocks and unbounded memory use.
         with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
             with subprocess.Popen(command, stdout=stdout, stderr=stderr, start_new_session=True) as proc:
                 try:
-                    proc.wait(timeout=CONTROL_TIMEOUT)
+                    proc.wait(timeout=timeout)
                 except subprocess.TimeoutExpired:
                     # A control shell may be waiting for a facility script.
                     # Kill the owned group before reaping its leader.
@@ -95,7 +114,7 @@ class control:
             error += ' [truncated]'
         if timed_out:
             detail = 'control {} {} timed out after {} seconds'.format(
-                self.control_name, action, CONTROL_TIMEOUT)
+                self.control_name, action, timeout)
         elif proc.returncode != 0:
             detail = 'control {} {} failed (exit code {})'.format(self.control_name, action, proc.returncode)
         else:
