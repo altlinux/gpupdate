@@ -60,3 +60,11 @@ def browser_policy_values(settings):
         else:
             result[key] = string_to_literal_eval(value)
     return result
+
+
+def saved_json_value(value):
+    """Decode an explicitly typed OS observation, not a PReg DWORD mapping."""
+    if (isinstance(value, (tuple, list)) and len(value) == 2 and
+            value[0] == 'gpoa-json-v1' and isinstance(value[1], str)):
+        return True, json.loads(value[1])
+    return False, None
