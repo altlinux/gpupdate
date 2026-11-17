@@ -46,6 +46,7 @@
 %add_python3_req_skip util.xml
 %add_python3_req_skip util.gpoa_ini_parsing
 %add_python3_req_skip util.ipacreds
+%add_python3_req_skip util.ipa
 %add_python3_req_skip frontend.appliers.ini_file
 %add_python3_req_skip util.gpp_lifecycle
 %add_python3_req_skip storage.gpp_state
