@@ -226,7 +226,8 @@ class FreeIPACifsVerificationTests(unittest.TestCase):
                 if command[0] == 'kinit':
                     Path(cache).write_text('host ticket')
                 else:
-                    self.assertTrue(command[2].endswith('freeipa_probe.py'))
+                    self.assertEqual(command[2:],
+                                     ['-m', 'gpoa.util.freeipa_probe'])
                 return subprocess.CompletedProcess(command, 0, '')
 
             with patch.object(self.module.tempfile, 'TemporaryDirectory',

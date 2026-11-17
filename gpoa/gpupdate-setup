@@ -206,14 +206,13 @@ def verify_freeipa_server():
         raise RuntimeError('FreeIPA host keytab is missing: {}'.format(keytab))
     opts = ipaopts()
     principal = 'host/{}@{}'.format(opts.get_machine_name(), opts.get_realm())
-    probe = os.path.join(os.path.dirname(os.path.realpath(__file__)),
-                         'util', 'freeipa_probe.py')
     with tempfile.TemporaryDirectory(prefix='gpupdate-setup-krb5-') as directory:
         env = os.environ.copy()
         env['KRB5CCNAME'] = 'FILE:{}'.format(os.path.join(directory, 'krb5cc'))
         for command, description in (
                 (['kinit', '-k', '-t', keytab, principal], 'FreeIPA host kinit'),
-                ([sys.executable, '-B', probe], 'FreeIPA Group Policy server check')):
+                ([sys.executable, '-B', '-m', 'gpoa.util.freeipa_probe'],
+                 'FreeIPA Group Policy server check')):
             try:
                 result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL,
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

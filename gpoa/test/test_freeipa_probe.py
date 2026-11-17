@@ -1,6 +1,9 @@
 import importlib.util
+import os
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import types
 import unittest
 from unittest.mock import Mock, patch
@@ -63,6 +66,29 @@ class FreeIPAProbeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'server unavailable'):
             self.probe.check_policy_server()
         self.rpcclient.disconnect.assert_called_once_with()
+
+    def test_module_launch_does_not_shadow_standard_logging(self):
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as directory:
+            ipalib = Path(directory, 'ipalib')
+            ipalib.mkdir()
+            ipalib.joinpath('__init__.py').write_text('''
+import logging
+from types import SimpleNamespace
+logging.getLogger(__name__)
+api = SimpleNamespace(
+    isdone=lambda step: True,
+    Backend=SimpleNamespace(rpcclient=SimpleNamespace(
+        connect=lambda: None, disconnect=lambda: None)),
+    Command=SimpleNamespace(gpmaster_show_pdc=lambda: {
+        'result': {'pdc_emulator': 'ipa.example.test'}}))
+''')
+            env = os.environ.copy()
+            env['PYTHONPATH'] = os.pathsep.join((directory, str(root)))
+            result = subprocess.run(
+                [sys.executable, '-B', '-m', 'gpoa.util.freeipa_probe'],
+                cwd=root, env=env, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == '__main__':
