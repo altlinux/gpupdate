@@ -109,11 +109,24 @@ def _run_dconf(profile, arguments, deadline, env, identity, *, worker=False):
     return output.decode('utf-8')
 
 
-def _read_file(path, limit):
+def _read_file(path, limit, *, runtime_uid=None):
     resolved = path.resolve(strict=True)
+    # ALT creates root-owned per-UID profiles in this shared sticky directory.
+    # Only the direct, regular root-owned profile is protected by its sticky
+    # bit; do not extend this exception to databases, symlinks or other paths.
+    runtime_profile = (runtime_uid is not None and
+                       path == Path('/run/dconf/user') / str(runtime_uid) and
+                       path == resolved)
+    if runtime_profile:
+        leaf = path.lstat()
+        runtime_profile = (stat.S_ISREG(leaf.st_mode) and leaf.st_uid == 0 and
+                           not leaf.st_mode & 0o022)
     for parent in set((*path.parents, *resolved.parents)):
         info = parent.stat()
-        if (os.geteuid() == 0 and info.st_uid != 0) or info.st_mode & 0o022:
+        protected_runtime = (runtime_profile and parent == Path('/run/dconf/user') and
+                             info.st_uid == 0 and info.st_mode & stat.S_ISVTX)
+        if ((os.geteuid() == 0 and info.st_uid != 0) or
+                info.st_mode & 0o022 and not protected_runtime):
             raise PermissionError('Untrusted registry profile directory')
     path = resolved
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -134,7 +147,7 @@ def _profile_lines(profile, uid):
     from gi.repository import GLib, Gvdb
 
     lines, checked = [], set()
-    for raw in _read_file(profile, 64 * 1024).decode('utf-8').splitlines():
+    for raw in _read_file(profile, 64 * 1024, runtime_uid=uid).decode('utf-8').splitlines():
         line = raw.strip()
         if not line or line.startswith('#'):
             continue
