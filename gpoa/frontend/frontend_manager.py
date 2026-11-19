@@ -261,6 +261,8 @@ class frontend_manager:
             except Exception as exc:
                 logdata = {'applier_name': applier_name, 'msg': str(exc)}
                 log('E24', logdata)
+                if applier_name == 'package':
+                    self._collect_result(applier_name, ApplierResult.failed('package', 'Packages failed'))
         self._log_summary()
 
     def user_apply(self):
@@ -282,6 +284,8 @@ class frontend_manager:
                 except Exception as exc:
                     logdata = {'applier': applier_name, 'exception': str(exc)}
                     log('E19', logdata)
+                    if applier_name == 'package':
+                        self._collect_result(applier_name, ApplierResult.failed('package_user', 'Packages failed'))
 
             try:
                 log('D331', {'username': self.username})
@@ -337,3 +341,6 @@ class frontend_manager:
             raise ApplicationPreflightError('Early plugin prerequisites are not ready; Packages blocked')
         if self.blocked_appliers:
             raise ApplicationPreflightError('Original-state capture failed; affected handlers were not applied')
+        if any(result.name in ('package', 'package_user') and result.status == 'failed'
+               for result in self.results):
+            raise ApplicationPreflightError('Packages failed')

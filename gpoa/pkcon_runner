@@ -28,8 +28,7 @@ _gpoa_parent = os.path.dirname(_gpoa_dir)
 if _gpoa_parent not in sys.path:
     sys.path.insert(0, _gpoa_parent)
 
-from gpoa.storage import registry_factory
-from gpoa.util.util import get_uid_by_username, string_to_literal_eval
+from gpoa_lib.frontend._package_plan import PackagePlan
 import logging
 from gpoa.util.logging import log
 import argparse
@@ -50,35 +49,13 @@ def is_rpm_installed(rpm_name):
 
 class Pkcon_applier:
 
-    def __init__(self, user = None):
-        install_key_name = 'Install'
-        remove_key_name = 'Remove'
-        hklm_branch = 'Software/BaseALT/Policies/Packages'
+    def __init__(self, plan):
         self.__install_command = ['/usr/bin/pkcon', '-y', 'install']
         self.__remove_command = ['/usr/bin/pkcon', '-y', 'remove']
-        self.__reinstall_command = ['/usr/bin/pkcon', '-y', 'reinstall']
-        self.install_packages = set()
-        self.remove_packages = set()
-        self.storage = registry_factory()
-        if user:
-            uid = get_uid_by_username(user)
-            dict_dconf_db = self.storage.get_dictionary_from_dconf_file_db(uid)
-        else:
-            dict_dconf_db = self.storage.get_dictionary_from_dconf_file_db()
-        dict_packages = dict_dconf_db.get(hklm_branch,{})
-        self.install_packages_setting = string_to_literal_eval(dict_packages.get(install_key_name,[]))
-        self.remove_packages_setting = string_to_literal_eval(dict_packages.get(remove_key_name,[]))
-
-        for package in self.install_packages_setting:
-            package = package.strip()
-            if not is_rpm_installed(package):
-                self.install_packages.add(package)
-        for package in self.remove_packages_setting:
-            package = package.strip()
-            if package in self.install_packages:
-                self.install_packages.remove(package)
-            if is_rpm_installed(package):
-                self.remove_packages.add(package)
+        removal = set(plan.remove)
+        self.install_packages = tuple(package for package in plan.install
+                                      if package not in removal and not is_rpm_installed(package))
+        self.remove_packages = tuple(package for package in plan.remove if is_rpm_installed(package))
 
     def apply(self):
         log('D142')
@@ -111,9 +88,6 @@ class Pkcon_applier:
         fullcmd = list(self.__install_command)
         fullcmd.append(package_name)
         return subprocess.check_output(fullcmd)
-
-    def reinstall_pkg(self, package_name):
-        pass
 
     def remove_pkg(self, package_name):
         fullcmd = list(self.__remove_command)
@@ -149,13 +123,13 @@ if __name__ == '__main__':
     gettext.textdomain('gpoa')
     logger = logging.getLogger()
     parser = argparse.ArgumentParser(description='Package applier')
-    parser.add_argument('--user', type = str, help = 'user', nargs = '?', default = None)
     parser.add_argument('--loglevel', type = int, help = 'loglevel', nargs = '?', default = 30)
 
     args = parser.parse_args()
     logger.setLevel(args.loglevel)
-    if args.user:
-        applier = Pkcon_applier(args.user)
-    else:
-        applier = Pkcon_applier()
+    try:
+        plan = PackagePlan.read(sys.stdin.buffer)
+    except (OSError, ValueError, RecursionError):
+        parser.error('Invalid package plan on standard input')
+    applier = Pkcon_applier(plan)
     sys.exit(0 if applier.apply() else 1)
