@@ -151,6 +151,9 @@ compliance, missing metadata, disabled plugins, pending publication and unreadab
 private state fail closed. No elevation, Machine apply factory, capture, refresh
 or fallback to User data is involved. Source confirms completed, persisted
 configuration markers for the exact source list as well as current readback.
-It performs no network or index work. Packages refreshes APT indexes itself,
-blocking actions on nonzero exit, stderr diagnostics or timeout. Async launch is
-not completion; synchronous helper failures are returned to the frontend.
+It performs no network or index work. Packages sends a validated Install/Remove
+plan from the selected profile or policy snapshot to the helper. In explicit
+legacy mode it captures the trusted `policy` or `policy<UID>` database instead.
+The helper does not reopen policy. It refreshes APT indexes, blocking actions on
+nonzero exit, stderr diagnostics or timeout. Async launch is not completion;
+synchronous helper failure makes the CLI fail after independent handlers run.
