@@ -60,6 +60,11 @@ fail capture instead of publishing a world-readable fallback.
 | Chromium / Yandex Browser, Machine | Managed and recommended policy objects independently |
 | Source, Machine | Separate opt-in private ResourceStateStore lifecycle; not automatically migrated into default/dirty |
 
+GSettings policy keys with an uninstalled schema or missing key are skipped,
+matching the native applier; they cannot change an OS resource. Unsupported
+entries already present in the Machine override still fail capture, because
+rewriting that aggregate without preserving them would lose original state.
+
 Browser originals use a typed `('gpoa-json-v1', JSON)` value so native bool,
 integer, null, strings, arrays and objects do not pass through PReg DWORD/list
 conversion. Full aggregate inputs are retained. Browser restoration preserves
@@ -98,6 +103,10 @@ authority. If an ALT mandatory profile prevents the isolated projection probe,
 the affected handler fails and requires administrative execution. There is no
 elevation or silent source fallback. Alias snapshots are bounded to 64 distinct
 layers and 128 MiB in total, with the existing 64 MiB per-database limit.
+
+ALT's root-owned per-UID profile is accepted directly under the root-owned sticky
+`/run/dconf/user` directory. User-owned files, symlinks in that shared directory,
+non-sticky writable directories and writable ancestors remain untrusted.
 
 ## Upgrade limits and active defaults
 
