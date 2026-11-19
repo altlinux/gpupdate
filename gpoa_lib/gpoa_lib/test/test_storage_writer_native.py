@@ -29,15 +29,34 @@ import unittest
 import gpoa_lib
 
 
+_RUNTIME_ROOT = '''
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+lstat = Path.lstat
+def fixture_lstat(path):
+    info = lstat(path)
+    # The read-only bwrap root has an unmapped owner in a user namespace.
+    if path == Path('/') and info.st_uid == 65534 and not info.st_mode & 0o222:
+        return SimpleNamespace(st_mode=info.st_mode, st_uid=0)
+    return info
+
+with patch.object(Path, 'lstat', fixture_lstat):
+'''
+
+
 @unittest.skipUnless(shutil.which('bwrap') and shutil.which('dconf'),
                      'bubblewrap and dconf are required for native storage tests')
 class StorageWriterNativeTests(unittest.TestCase):
-    def run_program(self, program, *, binds=()):
+    def run_program(self, program, *, binds=(), runtime_profiles=False):
         sdk_parent = str(Path(gpoa_lib.__file__).resolve().parent.parent)
         source_root = str(Path(sdk_parent).parent)
+        body = textwrap.dedent(program)
+        if runtime_profiles:
+            body = _RUNTIME_ROOT + textwrap.indent(body, '    ')
         bootstrap = ('import sys\nsys.path.insert(0, {!r})\n'.format(sdk_parent)
-                     + 'from gpoa_lib import StorageWriter, StorageAdapter\n'
-                     + textwrap.dedent(program))
+                     + 'from gpoa_lib import StorageWriter, StorageAdapter\n' + body)
         with tempfile.TemporaryDirectory(prefix='gpoa-writer-test-') as directory:
             database = Path(directory) / 'db'
             database.mkdir()

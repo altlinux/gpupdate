@@ -111,9 +111,10 @@ env['PATH'] = str(compiler_directory) + os.pathsep + env.get('PATH', '')
 @unittest.skipUnless(shutil.which('bwrap') and shutil.which('dconf'),
                      'bubblewrap and dconf are required for native CLI tests')
 class RegistryProfileCliTests(unittest.TestCase):
-    def run_program(self, program):
+    def run_program(self, program, *, runtime_profiles=False):
         native.StorageWriterNativeTests.run_program(self,
-            'from pathlib import Path\n' + BOOTSTRAP + textwrap.dedent(program))
+            'from pathlib import Path\n' + BOOTSTRAP + textwrap.dedent(program),
+            runtime_profiles=runtime_profiles)
 
     def test_help_exposes_all_registry_view_modes(self):
         self.run_program('''
@@ -141,7 +142,7 @@ for save in (save_dconf, save_dconf_without_previous):
     assert not user_profile.exists(), 'a missing profile was silently generated'
 save_dconf('fixture-user', False, uid=1007)
 assert user_profile.exists(), 'legacy profile generation changed'
-''')
+''', runtime_profiles=True)
 
     @unittest.skipUnless(os.geteuid() == 0, 'Machine CLI execution requires root')
     def test_cached_cli_profile_mode_and_legacy_override_do_not_rewrite_policy(self):

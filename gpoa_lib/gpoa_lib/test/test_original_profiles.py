@@ -12,10 +12,38 @@ from gpoa_lib.test import test_storage_writer_native as native
 class OriginalProfilesTests(unittest.TestCase):
     def run_program(self, program):
         native.StorageWriterNativeTests.run_program(self, '''
+import os
 from pathlib import Path
+import stat
 from unittest.mock import patch
 from gpoa_lib.storage.dconf_registry import Dconf_registry
-''' + textwrap.dedent(program))
+''' + textwrap.dedent(program), runtime_profiles=True)
+
+    def test_sticky_directory_allows_regular_profiles_only(self):
+        self.run_program('''
+            from gpoa_lib.storage.registry_profile import publish_user_profile
+            target = Path('/run/dconf/user/1001')
+            target.parent.mkdir(parents=True)
+            target.parent.chmod(0o1777)
+            publish_user_profile(1001, 'system-db:policy1001\\n')
+            assert target.read_text() == 'system-db:policy1001\\n'
+            target.unlink()
+            os.mkfifo(target)
+            try:
+                publish_user_profile(1001, 'replacement')
+            except PermissionError:
+                pass
+            else:
+                raise AssertionError('non-regular profile was accepted')
+            assert stat.S_ISFIFO(target.lstat().st_mode)
+            target.parent.chmod(0o0777)
+            try:
+                publish_user_profile(1002, 'replacement')
+            except PermissionError:
+                pass
+            else:
+                raise AssertionError('unprotected profile directory was accepted')
+        ''')
 
     def test_fallback_contains_default_uid_on_both_sides_of_default(self):
         self.run_program('''
