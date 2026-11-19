@@ -17,7 +17,7 @@ from pathlib import Path
 from samba.dcerpc import preg
 from samba.ndr import ndr_pack, ndr_unpack
 from gpoa_lib.storage.dconf_registry import Dconf_registry, load_preg_dconf, create_dconf_ini_file
-branch = 'Software/BaseALT/Policies/Sources'
+branch = 'Software/Example/MultiString'
 lines = ['rpm [example] https://repo.example.test/custom x86_64 extra',
          'rpm [example] https://repo.example.test/custom noarch extra']
 entry = preg.entry()
