@@ -17,6 +17,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import os
+import hashlib
 import threading
 from collections import OrderedDict
 import itertools
@@ -884,6 +885,105 @@ def get_previous_value(key_source, key_valuename):
             .get(previous, {})
             .get(key_valuename, None))
 
+_SOURCE_POLICY_BRANCH = 'Software/BaseALT/Policies/Sources'
+SOURCE_REPOSITORY_BRANCH = _SOURCE_POLICY_BRANCH + '/ByPolicy'
+SOURCE_REPOSITORY_VALUE = 'RepositoryParameters'
+SOURCE_REPOSITORY_FORMAT = '2'
+
+
+def _source_repository_root(path):
+    path = path.replace('\\', '/').strip('/').casefold()
+    if path == _SOURCE_POLICY_BRANCH.casefold() or path.startswith(_SOURCE_POLICY_BRANCH.casefold() + '/'):
+        return _SOURCE_POLICY_BRANCH
+    return None
+
+
+def source_repository_key(name, source=None):
+    """Stable domain-scoped GPO identity, never its display name or link order."""
+    identity = gpo_cache_key(name, source)
+    if identity is None:
+        return None
+    domain, identifier = identity
+    scope = hashlib.sha256(domain.encode('utf-8')).hexdigest()
+    return SOURCE_REPOSITORY_BRANCH + '/gpo-' + scope + '-' + identifier
+
+
+def _load_source_repository(entry, records):
+    """Keep standard ADMX fields and explicit directory pairs as one record.
+
+    Directory names are data, not dconf keys. Alternating name/value strings
+    preserve slashes, macro-like names and pairs with identical names/values.
+    """
+    path = entry.keyname.replace('\\', '/').strip('/')
+    root = _source_repository_root(path)
+    if root is None:
+        return False
+    values = records.setdefault(root, {})
+    suffix = path[len(root):].casefold()
+    if suffix == '/directories':
+        rows = values.setdefault('Directories', _MultiString())
+        if entry.valuename.casefold().startswith('**del'):
+            return True
+        if entry.type != REG_SZ or type(entry.data) is not str:
+            values['Invalid'] = 1
+        else:
+            rows.extend((entry.valuename, entry.data))
+    elif not suffix:
+        if entry.valuename.casefold().startswith('**del'):
+            return True
+        field = {'enabled': 'Enabled', 'url': 'URL', 'vendor': 'Vendor'}.get(
+            entry.valuename.casefold())
+        expected = REG_DWORD if field == 'Enabled' else REG_SZ
+        value_type = int if field == 'Enabled' else str
+        if field is None or entry.type != expected or type(entry.data) is not value_type:
+            values['Invalid'] = 1
+        elif field in values:
+            values['Invalid'] = 1
+        else:
+            values[field] = entry.data
+    else:
+        values['Invalid'] = 1
+    return True
+
+
+def _merge_source_repositories(target, records, policy_name, gpo_info, pathfile):
+    """Collect one atomic repository per GPO, including native profile layers.
+
+    A single string array prevents dconf fallback/locks from composing fields
+    across policy/default layers. Its fixed header is format, enabled, URL,
+    vendor, followed by ordered directory/component pairs. Invalid records
+    remain explicit errors rather than becoming missing/Not Configured input.
+    """
+    for values in records.values():
+        if gpo_info is not None:
+            root = source_repository_key(getattr(gpo_info, 'name', None),
+                getattr(gpo_info, 'cache_source', None) or Dconf_registry.get_info('domain'))
+        else:
+            root = SOURCE_REPOSITORY_BRANCH + '/local' if policy_name == 'Local Policy' else None
+        known_origin = root is not None
+        if not known_origin:
+            # Keep malformed/unknown-origin input visible to Source validation;
+            # it must not become an empty policy or overwrite another GPO.
+            token = hashlib.sha256(str(pathfile).encode('utf-8')).hexdigest()
+            root = SOURCE_REPOSITORY_BRANCH + '/invalid-' + token
+        parameters = _MultiString([
+            'invalid' if values.get('Invalid') or not values or not known_origin else SOURCE_REPOSITORY_FORMAT,
+            str(values.get('Enabled', '')), values.get('URL', ''), values.get('Vendor', ''),
+            *values.get('Directories', [])])
+        source = 'Source/' + root
+        old_fields = next((fields for key, fields in target.items()
+                           if key.casefold() == source.casefold() and isinstance(fields, dict)), {})
+        previous = get_previous_value(root, SOURCE_REPOSITORY_VALUE)
+        original = (previous if previous != parameters else
+                    get_mod_previous_value(source, SOURCE_REPOSITORY_VALUE))
+        item = RegistryKeyMetadata(policy_name, REG_MULTI_SZ, mod_previous_value=original)
+        old = old_fields.get(SOURCE_REPOSITORY_VALUE)
+        if isinstance(old, RegistryKeyMetadata):
+            item.reloaded_with_policy_key = [old.policy_name] + (old.reloaded_with_policy_key or [])
+        target[root] = {SOURCE_REPOSITORY_VALUE: parameters}
+        target[source] = {SOURCE_REPOSITORY_VALUE: item}
+
+
 def load_preg_dconf(pregfile, pathfile, policy_name, username, gpo_info):
     '''
     Loads the configuration from preg registry into a dictionary
@@ -891,7 +991,10 @@ def load_preg_dconf(pregfile, pathfile, policy_name, username, gpo_info):
     # Prefix for storing key data
     source_pre = "Source"
     dd = dict()
+    repositories = {}
     for i in pregfile.entries:
+        if _load_source_repository(i, repositories):
+            continue
         # Skip this entry if the valuename starts with '**del'
         if i.valuename.lower().startswith('**del'):
             continue
@@ -960,6 +1063,8 @@ def load_preg_dconf(pregfile, pathfile, policy_name, username, gpo_info):
                 dd_target_source[all_list_key[-1]] = RegistryKeyMetadata(policy_name, i.type, is_list=True, mod_previous_value=mod_previous_value)
 
     # Update the global registry dictionary with the contents of dd
+    _merge_source_repositories(Dconf_registry.global_registry_dict, repositories, policy_name,
+                              gpo_info, pathfile)
     update_dict(Dconf_registry.global_registry_dict, dd)
 
 
