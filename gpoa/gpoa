@@ -187,6 +187,8 @@ class gpoa_controller:
                     einfo = geterr()
                     log('E12', logdata)
                     raise
+                if back is None and getattr(self, 'registry_view_mode', 'legacy') in ('profile', 'policy'):
+                    raise RuntimeError('Cannot initialize the policy backend')
                 if back:
                     try:
                         if (getattr(self, 'registry_view_mode', 'legacy') in ('profile', 'policy')

@@ -19,6 +19,7 @@
 from enum import Enum, unique
 import os
 from pathlib import Path
+import stat
 
 from samba.gp_parse.gp_pol import GPPolParser
 from storage import registry_factory
@@ -168,8 +169,19 @@ class gpt:
         '''
         self.name = name
 
-    def _merge_preferences(self, scope, strict):
-        for preference_name, preference_path in self.settings[scope].items():
+    def _settings_for(self, scope, strict):
+        if not strict:
+            return self.settings[scope]
+        root = find_dir(self.path, scope, strict=True)
+        scripts = find_dir(root, 'Scripts', strict=True)
+        result = {name: find_preffile(root, name, strict=True)
+                  for name in self.settings_list if name != 'scripts'}
+        result['scripts'] = find_file(scripts, 'scripts.ini', strict=True)
+        result['regpol'] = find_file(root, 'registry.pol', strict=True)
+        return result
+
+    def _merge_preferences(self, scope, strict, settings):
+        for preference_name, preference_path in settings.items():
             if not preference_path:
                 continue
             try:
@@ -193,13 +205,14 @@ class gpt:
         Merge machine settings to storage.
         '''
         try:
+            settings = self._settings_for('machine', strict)
             # Merge machine policies to registry if possible
-            if self.settings['machine']['regpol']:
-                mlogdata = {'polfile': self.settings['machine']['regpol']}
+            if settings['regpol']:
+                mlogdata = {'polfile': settings['regpol']}
                 log('D34', mlogdata)
-                util.preg.merge_polfile(self.settings['machine']['regpol'], policy_name=self.name, gpo_info=self.gpo_info)
+                util.preg.merge_polfile(settings['regpol'], policy_name=self.name, gpo_info=self.gpo_info)
             # Merge machine preferences to registry if possible
-            self._merge_preferences('machine', strict)
+            self._merge_preferences('machine', strict, settings)
         except Exception as exc:
             logdata = {}
             logdata['gpt'] = self.name
@@ -213,16 +226,17 @@ class gpt:
         Merge user settings to storage.
         '''
         try:
+            settings = self._settings_for('user', strict)
             # Merge user policies to registry if possible
-            if self.settings['user']['regpol']:
-                mulogdata = {'polfile': self.settings['user']['regpol']}
+            if settings['regpol']:
+                mulogdata = {'polfile': settings['regpol']}
                 log('D35', mulogdata)
-                util.preg.merge_polfile(self.settings['user']['regpol'],
+                util.preg.merge_polfile(settings['regpol'],
                                         policy_name=self.name,
                                         username=self.username,
                                         gpo_info=self.gpo_info)
             # Merge user preferences to registry if possible
-            self._merge_preferences('user', strict)
+            self._merge_preferences('user', strict, settings)
         except Exception as exc:
             logdata = {}
             logdata['gpt'] = self.name
@@ -231,7 +245,19 @@ class gpt:
             if strict:
                 raise
 
-def find_dir(search_path, name):
+def _find_strict(search_path, name, is_expected_type):
+    matches = [entry for entry in os.listdir(search_path) if entry.casefold() == name.casefold()]
+    if len(matches) > 1:
+        raise ValueError('Ambiguous policy file or directory')
+    if matches:
+        path = os.path.join(search_path, matches[0])
+        if not is_expected_type(os.stat(path).st_mode):
+            raise ValueError('Unexpected policy file or directory type')
+        return path
+    return None
+
+
+def find_dir(search_path, name, *, strict=False):
     '''
     Attempt for case-insensitive search of directory
 
@@ -240,6 +266,8 @@ def find_dir(search_path, name):
     '''
     if not search_path:
         return None
+    if strict:
+        return _find_strict(search_path, name, stat.S_ISDIR)
 
     try:
         file_list = os.listdir(search_path)
@@ -252,7 +280,7 @@ def find_dir(search_path, name):
 
     return None
 
-def find_file(search_path, name):
+def find_file(search_path, name, *, strict=False):
     '''
     Attempt for case-insensitive file search in directory.
     '''
@@ -261,6 +289,8 @@ def find_file(search_path, name):
 
     if not name:
         return None
+    if strict:
+        return _find_strict(search_path, name, stat.S_ISREG)
 
     try:
         file_list = os.listdir(search_path)
@@ -282,21 +312,22 @@ def find_preferences(search_path):
 
     return find_dir(search_path, 'Preferences')
 
-def find_preffile(search_path, prefname):
+def find_preffile(search_path, prefname, *, strict=False):
     '''
     Find file with path like Preferences/prefname/prefname.xml
     '''
     # Look for 'Preferences' directory
-    prefdir = find_preferences(search_path)
+    prefdir = (find_dir(search_path, 'Preferences', strict=True) if strict
+               else find_preferences(search_path))
 
     if not prefdir:
         return None
 
     # Then search for preference directory
-    pref_dir = find_dir(prefdir, prefname)
+    pref_dir = find_dir(prefdir, prefname, strict=strict)
     file_name = '{}.xml'.format(prefname)
     # And then try to find the corresponding file.
-    pref_file = find_file(pref_dir, file_name)
+    pref_file = find_file(pref_dir, file_name, strict=strict)
 
     return pref_file
 

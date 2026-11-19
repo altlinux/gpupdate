@@ -53,6 +53,7 @@ from .windows_vars import get_kerberos_domain_info
 
 
 class smbcreds (smbopts):
+    strict_policy_retrieval = False
 
     def __init__(self, dc_fqdn=None):
         smbopts.__init__(self, 'GPO Applier')
@@ -146,8 +147,12 @@ class smbcreds (smbopts):
                         log('I12', logdata)
                         self.process_gpos(gpos, username, dconf_dict)
                         return gpos
+                    if self.strict_policy_retrieval:
+                        raise OSError('No controller for trusted-domain policy')
                 except Exception as exc:
                     log('D278', {'exc': str(exc)})
+                    if self.strict_policy_retrieval:
+                        raise
                     return []
 
         try:
@@ -160,12 +165,16 @@ class smbcreds (smbopts):
                 logdata = {'username': username}
                 log('I1', logdata)
                 self.process_gpos(gpos, username, dconf_dict)
+            elif self.strict_policy_retrieval:
+                raise OSError('Cannot connect to the policy controller')
 
         except Exception as exc:
             if self.selected_dc != self.pdc_emulator_server:
                 raise GetGPOListFail(exc)
             logdata = {'username': username, 'dc': self.selected_dc, 'exc': exc}
             log('E17', logdata)
+            if self.strict_policy_retrieval:
+                raise
 
         return gpos
 

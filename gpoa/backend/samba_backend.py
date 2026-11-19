@@ -196,6 +196,7 @@ class samba_backend(applier_backend):
         log('I11', {'username': username})
         log('D45', {'username': username})
         # util.windows.smbcreds
+        self.sambacreds.strict_policy_retrieval = self.strict_policy_retrieval
         gpos = self.sambacreds.update_gpos(username)
         log('I12')
         log('D46')
@@ -217,7 +218,10 @@ class samba_backend(applier_backend):
                 gpts.append(obj)
             else:
                 if 'Local Policy' == gpo.name:
-                    gpts.append(get_local_gpt())
+                    local = get_local_gpt()
+                    if not self._is_machine:
+                        local.username = self.username
+                    gpts.append(local)
                 elif self.strict_policy_retrieval:
                     raise ValueError('Policy has no usable source')
 
