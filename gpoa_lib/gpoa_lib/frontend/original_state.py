@@ -192,6 +192,7 @@ class OriginalCapture:
 
     def _gsettings(self, data):
         selected = {}
+        override_entries = set()
         for path in data:
             if _under(path, GSETTINGS):
                 schema, _, key = path.rpartition('/')[2].rpartition('.')
@@ -216,18 +217,27 @@ class OriginalCapture:
                 for schema in config.sections():
                     for key in config[schema]:
                         selected.setdefault((schema, key), [])
+                        override_entries.add((schema, key))
         requests = []
+        from gi.repository import Gio
+        source = Gio.SettingsSchemaSource.get_default()
         for (schema, key), aliases in selected.items():
+            definition = source.lookup(schema, False) if source is not None else None
+            if definition is None or not definition.has_key(key):
+                if (schema, key) in override_entries:
+                    raise OriginalStateError('Existing GSettings override schema/key is unavailable')
+                # Native appliers ignore uninstalled schemas and missing keys.
+                # They cannot change these resources, so there is no original
+                # or lock to capture and no reason to block supported settings.
+                continue
             aliases = tuple(alias for alias, target in WINDOWS_GSETTINGS.items()
                             if target == (schema, key))
             canonical = GSETTINGS + '/' + schema + '.' + key
             requests.append(OriginalRequest(canonical, 'gsettings:' + schema + ':' + key,
                 lambda schema=schema, key=key: read_gsetting(schema, key, self.uid), aliases))
             if self.uid is None:
-                from gi.repository import Gio, GLib
-                source = Gio.SettingsSchemaSource.get_default()
-                definition = source.lookup(schema, True) if source is not None else None
-                if definition is None or definition.get_path() is None:
+                from gi.repository import GLib
+                if definition.get_path() is None:
                     raise OriginalStateError('GSettings requires an installed fixed-path schema')
                 native_path = definition.get_path() + key
                 lockfile = Path('/etc/dconf/db/policy.d/locks/policy')
