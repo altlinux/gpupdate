@@ -326,22 +326,12 @@ class Dconf_registry():
             lines[position:position + 1] = [uid_layer, lines[position], uid_layer]
             content = '\n'.join(lines) + '\n'
 
-        user_mandatory = f'/run/dconf/user/{uid}'
-        target = Path(user_mandatory)
-        if target.is_symlink():
-            raise ValueError('User profile must not be a symlink')
-        if target.exists():
-            existing = target.read_text()
-            if existing == content:
-                return
-            legacy = (f'user-db:user\nsystem-db:distr\nsystem-db:policy\n'
-                      f'system-db:policy{uid}\nsystem-db:local\nsystem-db:default\n'
-                      f'system-db:local\nsystem-db:policy{uid}\nsystem-db:policy\nsystem-db:distr\n')
-            if preserve_existing and existing not in (original, legacy):
-                raise ValueError('Custom user profile requires an explicit migration')
-        touch_file(user_mandatory)
-        from ..util.atomic_files import publish_files
-        publish_files({target: content.encode('utf-8')})
+        legacy = (f'user-db:user\nsystem-db:distr\nsystem-db:policy\n'
+                  f'system-db:policy{uid}\nsystem-db:local\nsystem-db:default\n'
+                  f'system-db:local\nsystem-db:policy{uid}\nsystem-db:policy\nsystem-db:distr\n')
+        from .registry_profile import publish_user_profile
+        allowed = (original.encode('utf-8'), legacy.encode('utf-8')) if preserve_existing else None
+        publish_user_profile(uid, content, allowed_old=allowed)
 
 
     @classmethod

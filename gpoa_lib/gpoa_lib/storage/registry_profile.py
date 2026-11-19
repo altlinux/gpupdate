@@ -27,6 +27,65 @@ from .storage_adapter import StorageAdapter
 _EXCLUDED = ('Software/BaseALT/Policies/Preferences',
              'Software/BaseALT/Policies/GpoPriority')
 _MAX_DUMP_BYTES = 16 * 1024 * 1024
+_MAX_PROFILE_BYTES = 64 * 1024
+
+
+def publish_user_profile(uid, content, *, allowed_old=None):
+    """Publish a trusted regular profile even under ALT's sticky directory."""
+    if type(uid) is not int or uid <= 0:
+        raise ValueError('Profile requires a positive user UID')
+    directory = Path('/run/dconf/user')
+    owner = os.geteuid()
+    for path in (*reversed(directory.parents), directory):
+        if path in (directory.parent, directory):
+            path.mkdir(mode=0o755, exist_ok=True)
+        info = path.lstat()
+        sticky = path == directory and info.st_mode & stat.S_ISVTX
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid not in (0, owner) or
+                info.st_mode & 0o022 and not sticky):
+            raise PermissionError('Untrusted user profile directory')
+    target = directory / str(uid)
+
+    def existing():
+        try:
+            fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        except FileNotFoundError:
+            return None
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != owner or
+                    info.st_mode & 0o022 or info.st_nlink != 1):
+                raise PermissionError('Untrusted user profile file')
+            data = stream.read(_MAX_PROFILE_BYTES + 1)
+            if len(data) > _MAX_PROFILE_BYTES:
+                raise ValueError('User profile exceeds size limit')
+            return info.st_dev, info.st_ino, data
+
+    old = existing()
+    data = content.encode('utf-8')
+    if len(data) > _MAX_PROFILE_BYTES:
+        raise ValueError('User profile exceeds size limit')
+    if old is not None:
+        if old[2] == data:
+            return
+        if allowed_old is not None and old[2] not in allowed_old:
+            raise ValueError('Custom user profile requires an explicit migration')
+    fd, temporary = tempfile.mkstemp(prefix='.gpupdate-profile-', dir=directory)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(data)
+            stream.flush()
+            os.fchmod(stream.fileno(), 0o644)
+            os.fsync(stream.fileno())
+        if old is None:
+            # Do not overwrite an entry installed after the absence check.
+            os.link(temporary, target, follow_symlinks=False)
+        else:
+            if existing() != old:
+                raise RuntimeError('User profile changed during publication')
+            os.replace(temporary, target)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
 
 
 def _registry_section(section):
@@ -147,7 +206,7 @@ def _profile_lines(profile, uid):
     from gi.repository import GLib, Gvdb
 
     lines, checked = [], set()
-    for raw in _read_file(profile, 64 * 1024, runtime_uid=uid).decode('utf-8').splitlines():
+    for raw in _read_file(profile, _MAX_PROFILE_BYTES, runtime_uid=uid).decode('utf-8').splitlines():
         line = raw.strip()
         if not line or line.startswith('#'):
             continue
