@@ -80,7 +80,7 @@ def backend_factory(dc, username, is_machine, no_domain = False):
         log('I14')
         log('D8')
         try:
-            back = nodomain_backend()
+            back = nodomain_backend(username, is_machine)
         except Exception as exc:
             logdata = dict({'error': str(exc)})
             log('E8', logdata)

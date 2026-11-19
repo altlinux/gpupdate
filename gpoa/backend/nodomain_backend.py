@@ -20,6 +20,7 @@
 from gpt.gpt import get_local_gpt
 from storage import registry_factory
 from storage.dconf_registry import Dconf_registry
+from util.util import get_policy_uid
 
 from .applier_backend import applier_backend
 
@@ -27,28 +28,21 @@ from .applier_backend import applier_backend
 class nodomain_backend(applier_backend):
     strict_policy_retrieval = False
 
-    def __init__(self):
+    def __init__(self, username=None, is_machine=True):
         self.storage = registry_factory()
+        self.username = username
+        self.is_machine = is_machine
 
 
     def retrieve_and_store(self):
         '''
         Retrieve settings and strore it in a database
         '''
-        try:
-            Dconf_registry.get_dictionary_from_dconf_file_db(
-                save_dconf_db=True)
-        except Exception as e:
-            from util.logging import log
-            logdata = {'msg': str(e)}
-            log('E72', logdata)
-
-        # Get policies for machine at first.
+        uid = get_policy_uid(self.username, self.is_machine)
+        Dconf_registry.get_dictionary_from_dconf_file_db(uid, save_dconf_db=True)
         self.storage.wipe_hklm()
         local_policy = get_local_gpt()
-        if self.strict_policy_retrieval:
-            local_policy.merge_machine(strict=True)
-            local_policy.merge_user(strict=True)
-        else:
-            local_policy.merge_machine()
-            local_policy.merge_user()
+        if not self.is_machine:
+            local_policy.username = self.username
+        merge = local_policy.merge_machine if self.is_machine else local_policy.merge_user
+        merge(**({'strict': True} if self.strict_policy_retrieval else {}))
