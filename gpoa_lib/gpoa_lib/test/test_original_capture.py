@@ -163,6 +163,14 @@ class OriginalCaptureTests(unittest.TestCase):
 
     def test_gsettings_user_absence_is_not_the_machine_effective_value(self):
         self.run_program('''
+            import os, subprocess
+            schemas = Path('/tmp/example-schemas'); schemas.mkdir()
+            (schemas / 'org.example.Test.gschema.xml').write_text(
+                '<schemalist><schema id="org.example.Test" path="/org/example/test/">'
+                '<key name="key" type="s"><default>"original"</default></key>'
+                '</schema></schemalist>')
+            subprocess.run(['/usr/bin/glib-compile-schemas', str(schemas)], check=True)
+            os.environ['GSETTINGS_SCHEMA_DIR'] = str(schemas)
             flags['GSettingsApplierUser'] = 1
             selected = view({settings: flags, GSETTINGS: {'org.example.Test.key': 'policy'}})
             user_store = OriginalStateStore(1001)
@@ -196,6 +204,62 @@ class OriginalCaptureTests(unittest.TestCase):
             view({settings: flags})
             profile.write_text('system-db:policy\\nsystem-db:default1001\\nsystem-db:default\\n')
             assert capture.user_alias_conflict(RegistryProfileView(Dconf_registry, contextual=True)) is None
+        ''')
+
+    def test_machine_capture_ignores_unavailable_policy_keys_like_the_writer(self):
+        self.run_program('''
+            import os, subprocess
+            from gpoa_lib.frontend.original_state import read_gsetting
+            schemas = Path('/tmp/supported-schemas'); schemas.mkdir()
+            (schemas / 'org.example.Supported.gschema.xml').write_text(
+                '<schemalist><schema id="org.example.Supported" path="/org/example/supported/">'
+                '<key name="flag" type="b"><default>false</default></key>'
+                '</schema></schemalist>')
+            subprocess.run(['/usr/bin/glib-compile-schemas', str(schemas)], check=True)
+            os.environ['GSETTINGS_SCHEMA_DIR'] = str(schemas)
+            flags['GSettingsApplier'] = 1
+            selected = view({settings: flags, GSETTINGS: {
+                'org.example.Supported.flag': 1, 'org.example.Supported.missing': 1,
+                'org.example.Unavailable.flag': 1}})
+            def paths(value):
+                return Path('/tmp/absent.gschema.override') if str(value) == '/usr/share/glib-2.0/schemas/zzz_policy.gschema.override' else Path(value)
+            with patch('gpoa_lib.frontend.original_state.Path', side_effect=paths), patch(
+                    'gpoa_lib.frontend.original_state.read_gsetting', wraps=read_gsetting) as reader:
+                failures = OriginalCapture(selected, store).capture()
+                assert failures == {}, failures
+                reader.assert_called_once_with('org.example.Supported', 'flag', None)
+            originals = read_database('/etc/dconf/db/default')
+            assert originals[GSETTINGS + '/org.example.Supported.flag'].equal(GLib.Variant('b', False))
+            assert GSETTINGS + '/org.example.Supported.missing' not in originals
+            assert GSETTINGS + '/org.example.Unavailable.flag' not in originals
+        ''')
+
+    def test_user_capture_ignores_unavailable_policy_keys_without_observation(self):
+        self.run_program('''
+            flags['GSettingsApplierUser'] = 1
+            selected = view({settings: flags, GSETTINGS: {'org.example.Unavailable.flag': 1}})
+            user_store = OriginalStateStore(1001)
+            with patch('gpoa_lib.frontend.original_state.read_gsetting',
+                       side_effect=AssertionError('Unsupported key must not be observed')):
+                failures = OriginalCapture(selected, user_store, uid=1001).capture()
+            assert failures == {}, failures
+            assert user_store.records() == {}
+        ''')
+
+    def test_unavailable_schema_in_existing_machine_override_still_fails_closed(self):
+        self.run_program('''
+            override = Path('/tmp/unavailable.gschema.override')
+            override.write_text('[org.example.Unavailable]\\nflag=true\\n')
+            before = override.read_bytes()
+            flags['GSettingsApplier'] = 1
+            selected = view({settings: flags})
+            def paths(value):
+                return override if str(value) == '/usr/share/glib-2.0/schemas/zzz_policy.gschema.override' else Path(value)
+            with patch('gpoa_lib.frontend.original_state.Path', side_effect=paths):
+                failures = OriginalCapture(selected, store).capture()
+            assert set(failures) == {'gsettings'}, failures
+            assert override.read_bytes() == before
+            assert not read_database('/etc/dconf/db/default')
         ''')
 
     def test_native_gsettings_machine_reader_keeps_schema_types_and_ignores_root_user_value(self):
