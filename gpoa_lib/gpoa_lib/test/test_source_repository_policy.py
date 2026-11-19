@@ -186,3 +186,34 @@ StorageWriter('default').write({'Locks/' + one: {SOURCE_REPOSITORY_VALUE: 1}}).c
 selected = RegistryProfileView(Dconf_registry).get_policy_data()
 assert selected[one] == lower and selected[two] == second, selected
 ''')
+
+    def test_vendor_lists_keep_origins_and_are_replaced_as_whole_values(self):
+        self.run_program(BOOTSTRAP + '''
+from pathlib import Path
+from gpoa_lib.storage.dconf_registry import APT_VENDORS_BRANCH, APT_VENDORS_VALUE
+from gpoa_lib.storage.registry_profile import RegistryProfileView
+root = APT_VENDORS_BRANCH
+rows = root + '/Definitions'
+def location(number):
+    return root + '/ByPolicy/' + key(number).rsplit('/', 1)[1]
+load([(root, 'Enabled', 1), (rows, '**delvals.', ' '),
+      (rows, 'shared', 'A' * 40), (rows, 'only-lower', 'B' * 40)])
+lower = Dconf_registry.global_registry_dict[location(1)]
+StorageWriter('default').write({location(1): lower}).compile()
+Path('/etc/dconf/profile/system').write_text('system-db:policy\\nsystem-db:default\\n')
+Dconf_registry.reset()
+load([(root, 'Enabled', 1), (rows, 'shared', 'C' * 40)], 1)
+load([(root, 'Enabled', 1), (rows, 'shared', 'D' * 40)], 2)
+load([(root, 'Enabled', 1), (rows, 'bad-type', 3)], 3)
+data = Dconf_registry.global_registry_dict
+assert data[location(1)][APT_VENDORS_VALUE] == ['1', '1', 'shared', 'C' * 40]
+assert data[location(2)][APT_VENDORS_VALUE] == ['1', '1', 'shared', 'D' * 40]
+assert data[location(3)][APT_VENDORS_VALUE][0] == 'invalid'
+assert root not in data and rows not in data
+StorageWriter('policy').write(data).compile()
+values = RegistryProfileView(Dconf_registry).get_policy_data()
+assert values[location(1)] == data[location(1)]
+StorageWriter('default').write({'Locks/' + location(1): {APT_VENDORS_VALUE: 1}}).compile()
+values = RegistryProfileView(Dconf_registry).get_policy_data()
+assert values[location(1)] == lower and values[location(2)] == data[location(2)]
+''')
