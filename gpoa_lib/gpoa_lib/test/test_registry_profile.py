@@ -53,6 +53,73 @@ class RegistryProfileTests(unittest.TestCase):
             assert RegistryProfileView(Dconf_registry).get_key_value(branch + '/shared') == 'changed'
         ''')
 
+    @unittest.skipUnless(os.geteuid() == 0, 'root-owned ALT runtime profiles require real root')
+    def test_root_owned_user_profile_in_alt_sticky_runtime_directory_is_readable(self):
+        self.run_program('''
+            import pwd
+            from types import SimpleNamespace
+            from unittest.mock import patch
+            account = pwd.getpwnam('nobody')
+            home = Path('/tmp/target-home'); home.mkdir()
+            target = SimpleNamespace(pw_uid=account.pw_uid, pw_gid=account.pw_gid,
+                                     pw_name=account.pw_name, pw_dir=str(home))
+            profile = Path('/run/dconf/user') / str(account.pw_uid)
+            profile.parent.mkdir(parents=True)
+            profile.parent.chmod(0o1777)
+            profile.write_text('system-db:policy\\nsystem-db:local\\n')
+            profile.chmod(0o644)
+            before = profile.read_bytes()
+            with patch('gpoa_lib.storage.registry_profile.pwd.getpwuid', return_value=target):
+                selected = RegistryProfileView(Dconf_registry, account.pw_uid)
+            assert selected.get_key_value(branch + '/shared') == 'policy'
+            assert profile.read_bytes() == before
+        ''')
+
+    @unittest.skipUnless(os.geteuid() == 0, 'cross-UID runtime profile validation requires real root')
+    def test_sticky_runtime_directory_does_not_trust_user_owned_files_or_symlinks(self):
+        self.run_program('''
+            import os, pwd
+            account = pwd.getpwnam('nobody')
+            profile = Path('/run/dconf/user') / str(account.pw_uid)
+            profile.parent.mkdir(parents=True)
+            profile.parent.chmod(0o1777)
+            target = Path('/etc/dconf/profile/trusted-user')
+            target.write_text('system-db:policy\\nsystem-db:local\\n')
+            for linked in (False, True):
+                if linked:
+                    profile.symlink_to(target)
+                    os.lchown(profile, account.pw_uid, account.pw_gid)
+                else:
+                    profile.write_bytes(target.read_bytes())
+                    os.chown(profile, account.pw_uid, account.pw_gid)
+                try:
+                    RegistryProfileView(Dconf_registry, account.pw_uid)
+                except PermissionError:
+                    pass
+                else:
+                    raise AssertionError('User-owned runtime profile was accepted')
+                profile.unlink()
+        ''')
+
+    @unittest.skipUnless(os.geteuid() == 0, 'root-owned ALT runtime profiles require real root')
+    def test_runtime_profile_exception_does_not_allow_nonsticky_or_writable_ancestors(self):
+        self.run_program('''
+            import pwd
+            account = pwd.getpwnam('nobody')
+            profile = Path('/run/dconf/user') / str(account.pw_uid)
+            profile.parent.mkdir(parents=True)
+            profile.write_text('system-db:policy\\nsystem-db:local\\n')
+            for mode, ancestor in ((0o777, 0o755), (0o1777, 0o777)):
+                profile.parent.chmod(mode)
+                profile.parent.parent.chmod(ancestor)
+                try:
+                    RegistryProfileView(Dconf_registry, account.pw_uid)
+                except PermissionError:
+                    pass
+                else:
+                    raise AssertionError('Unprotected writable runtime path was accepted')
+        ''')
+
     def test_native_types_are_preserved_and_preferences_and_metadata_stay_managed(self):
         self.run_program('''
             import subprocess
