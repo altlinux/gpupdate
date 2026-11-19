@@ -882,6 +882,10 @@ SOURCE_REPOSITORY_FORMAT = '2'
 APT_VENDORS_BRANCH = 'Software/BaseALT/Policies/APTVendors'
 APT_VENDORS_VALUE = 'VendorParameters'
 APT_VENDORS_FORMAT = '1'
+_CA_BRANCH = 'Software/BaseALT/Policies/Certificates/TrustedCA'
+CA_RECORD_BRANCH = 'Software/BaseALT/Policies/Certificates/ByPolicy'
+CA_RECORD_VALUE = 'AnchorParameters'
+CA_RECORD_FORMAT = '1'
 
 
 def _source_repository_root(path):
@@ -997,6 +1001,27 @@ def _merge_apt_vendors(target, values, policy_name, gpo_info, pathfile):
         _put_gpo_record(target, root, APT_VENDORS_VALUE, parameters, policy_name)
 
 
+def _collect_ca_entry(entry, values):
+    path = entry.keyname.replace('\\', '/').strip('/').casefold()
+    branch = _CA_BRANCH.casefold()
+    if path == branch or path.startswith(branch + '/'):
+        if entry.valuename.casefold().startswith('**del'):
+            return
+        if path == branch and entry.type == REG_SZ and type(entry.data) is str:
+            values.setdefault('anchors', []).extend((entry.valuename, entry.data))
+        else:
+            values['invalid'] = True
+
+
+def _merge_ca_entries(target, values, policy_name, gpo_info, pathfile):
+    if values:
+        root, known = _record_location(CA_RECORD_BRANCH, policy_name, gpo_info, pathfile)
+        parameters = _MultiString([
+            CA_RECORD_FORMAT if known and not values.get('invalid') else 'invalid',
+            *values.get('anchors', [])])
+        _put_gpo_record(target, root, CA_RECORD_VALUE, parameters, policy_name)
+
+
 def _merge_source_repositories(target, records, policy_name, gpo_info, pathfile):
     """Collect one atomic repository per GPO, including native profile layers.
 
@@ -1024,9 +1049,12 @@ def load_preg_dconf(pregfile, pathfile, policy_name, username, gpo_info):
     dd = dict()
     repositories = {}
     vendors = {}
+    certificates = {}
     for i in pregfile.entries:
         if _load_source_repository(i, repositories) or _load_apt_vendor(i, vendors):
             continue
+        # Keep the flat projection for readers that predate CA records.
+        _collect_ca_entry(i, certificates)
         # Skip this entry if the valuename starts with '**del'
         if i.valuename.lower().startswith('**del'):
             continue
@@ -1099,6 +1127,8 @@ def load_preg_dconf(pregfile, pathfile, policy_name, username, gpo_info):
                               gpo_info, pathfile)
     _merge_apt_vendors(Dconf_registry.global_registry_dict, vendors, policy_name,
                        gpo_info, pathfile)
+    _merge_ca_entries(Dconf_registry.global_registry_dict, certificates, policy_name, gpo_info,
+                      pathfile)
     update_dict(Dconf_registry.global_registry_dict, dd)
 
 
