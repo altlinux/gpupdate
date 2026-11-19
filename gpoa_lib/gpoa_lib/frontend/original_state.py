@@ -221,7 +221,8 @@ class OriginalCapture:
         requests = []
         from gi.repository import Gio
         source = Gio.SettingsSchemaSource.get_default()
-        for (schema, key), aliases in selected.items():
+        machine_context = None
+        for schema, key in selected:
             definition = source.lookup(schema, False) if source is not None else None
             if definition is None or not definition.has_key(key):
                 if (schema, key) in override_entries:
@@ -240,16 +241,19 @@ class OriginalCapture:
                 if definition.get_path() is None:
                     raise OriginalStateError('GSettings requires an installed fixed-path schema')
                 native_path = definition.get_path() + key
-                lockfile = Path('/etc/dconf/db/policy.d/locks/policy')
-                locks = set()
-                if lockfile.exists() or lockfile.is_symlink():
-                    if lockfile.is_symlink() or not lockfile.is_file() or lockfile.stat().st_size > 1024 * 1024:
-                        raise OriginalStateError('Untrusted GSettings locks')
-                    locks = set(lockfile.read_text().splitlines())
+                if machine_context is None:
+                    lockfile = Path('/etc/dconf/db/policy.d/locks/policy')
+                    locks = set()
+                    if lockfile.exists() or lockfile.is_symlink():
+                        if (lockfile.is_symlink() or not lockfile.is_file() or
+                                lockfile.stat().st_size > 1024 * 1024):
+                            raise OriginalStateError('Untrusted GSettings locks')
+                        locks.update(lockfile.read_text().splitlines())
+                    dirty = read_database(self.store.directory / self.store.names[1], missing_ok=True)
+                    history = {path.casefold() for path in (*self.previous, *dirty)}
+                    machine_context = locks, history
+                locks, history = machine_context
                 lockpath = 'Software/BaseALT/Policies/GSettingsLocks/' + schema + '.' + key
-                history = {path.casefold() for path in self.previous}
-                dirty = read_database(self.store.directory / self.store.names[1], missing_ok=True)
-                history.update(path.casefold() for path in dirty)
                 if any(alias.casefold() in history for alias in (canonical, *aliases)):
                     self._extra_previous.add(lockpath)
                 requests.append(OriginalRequest(lockpath, 'gsettings-lock:' + schema + ':' + key,
