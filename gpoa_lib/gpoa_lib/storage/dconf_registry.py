@@ -889,6 +889,9 @@ _SOURCE_POLICY_BRANCH = 'Software/BaseALT/Policies/Sources'
 SOURCE_REPOSITORY_BRANCH = _SOURCE_POLICY_BRANCH + '/ByPolicy'
 SOURCE_REPOSITORY_VALUE = 'RepositoryParameters'
 SOURCE_REPOSITORY_FORMAT = '2'
+APT_VENDORS_BRANCH = 'Software/BaseALT/Policies/APTVendors'
+APT_VENDORS_VALUE = 'VendorParameters'
+APT_VENDORS_FORMAT = '1'
 
 
 def _source_repository_root(path):
@@ -900,12 +903,16 @@ def _source_repository_root(path):
 
 def source_repository_key(name, source=None):
     """Stable domain-scoped GPO identity, never its display name or link order."""
+    return _gpo_record_key(SOURCE_REPOSITORY_BRANCH, name, source)
+
+
+def _gpo_record_key(branch, name, source):
     identity = gpo_cache_key(name, source)
     if identity is None:
         return None
     domain, identifier = identity
     scope = hashlib.sha256(domain.encode('utf-8')).hexdigest()
-    return SOURCE_REPOSITORY_BRANCH + '/gpo-' + scope + '-' + identifier
+    return branch + '/gpo-' + scope + '-' + identifier
 
 
 def _load_source_repository(entry, records):
@@ -946,6 +953,60 @@ def _load_source_repository(entry, records):
     return True
 
 
+def _record_location(branch, policy_name, gpo_info, pathfile):
+    if gpo_info is not None:
+        root = _gpo_record_key(branch, getattr(gpo_info, 'name', None),
+            getattr(gpo_info, 'cache_source', None) or Dconf_registry.get_info('domain'))
+    else:
+        root = branch + '/local' if policy_name == 'Local Policy' else None
+    if root is not None:
+        return root, True
+    # Unknown origins must stay visible rather than silently removing policy.
+    token = hashlib.sha256(str(pathfile).encode('utf-8')).hexdigest()
+    return branch + '/invalid-' + token, False
+
+
+def _put_gpo_record(target, root, value, parameters, policy_name):
+    source = 'Source/' + root
+    old_fields = next((fields for key, fields in target.items()
+                       if key.casefold() == source.casefold() and isinstance(fields, dict)), {})
+    previous = get_previous_value(root, value)
+    original = previous if previous != parameters else get_mod_previous_value(source, value)
+    item = RegistryKeyMetadata(policy_name, REG_MULTI_SZ, mod_previous_value=original)
+    old = old_fields.get(value)
+    if isinstance(old, RegistryKeyMetadata):
+        item.reloaded_with_policy_key = [old.policy_name] + (old.reloaded_with_policy_key or [])
+    target[root] = {value: parameters}
+    target[source] = {value: item}
+
+
+def _load_apt_vendor(entry, values):
+    path = entry.keyname.replace('\\', '/').strip('/').casefold()
+    branch = APT_VENDORS_BRANCH.casefold()
+    if path != branch and not path.startswith(branch + '/'):
+        return False
+    if entry.valuename.casefold().startswith('**del'):
+        return True
+    if path == branch + '/definitions' and entry.type == REG_SZ and type(entry.data) is str:
+        values.setdefault('Definitions', []).extend((entry.valuename, entry.data))
+    elif (path == branch and entry.valuename.casefold() == 'enabled' and
+          entry.type == REG_DWORD and type(entry.data) is int and 'Enabled' not in values):
+        values['Enabled'] = entry.data
+    else:
+        values['Invalid'] = True
+    return True
+
+
+def _merge_apt_vendors(target, values, policy_name, gpo_info, pathfile):
+    if values:
+        root, known = _record_location(APT_VENDORS_BRANCH + '/ByPolicy', policy_name,
+                                       gpo_info, pathfile)
+        parameters = _MultiString([
+            APT_VENDORS_FORMAT if known and not values.get('Invalid') else 'invalid',
+            str(values.get('Enabled', '')), *values.get('Definitions', [])])
+        _put_gpo_record(target, root, APT_VENDORS_VALUE, parameters, policy_name)
+
+
 def _merge_source_repositories(target, records, policy_name, gpo_info, pathfile):
     """Collect one atomic repository per GPO, including native profile layers.
 
@@ -955,33 +1016,13 @@ def _merge_source_repositories(target, records, policy_name, gpo_info, pathfile)
     remain explicit errors rather than becoming missing/Not Configured input.
     """
     for values in records.values():
-        if gpo_info is not None:
-            root = source_repository_key(getattr(gpo_info, 'name', None),
-                getattr(gpo_info, 'cache_source', None) or Dconf_registry.get_info('domain'))
-        else:
-            root = SOURCE_REPOSITORY_BRANCH + '/local' if policy_name == 'Local Policy' else None
-        known_origin = root is not None
-        if not known_origin:
-            # Keep malformed/unknown-origin input visible to Source validation;
-            # it must not become an empty policy or overwrite another GPO.
-            token = hashlib.sha256(str(pathfile).encode('utf-8')).hexdigest()
-            root = SOURCE_REPOSITORY_BRANCH + '/invalid-' + token
+        root, known_origin = _record_location(SOURCE_REPOSITORY_BRANCH, policy_name,
+                                              gpo_info, pathfile)
         parameters = _MultiString([
             'invalid' if values.get('Invalid') or not values or not known_origin else SOURCE_REPOSITORY_FORMAT,
             str(values.get('Enabled', '')), values.get('URL', ''), values.get('Vendor', ''),
             *values.get('Directories', [])])
-        source = 'Source/' + root
-        old_fields = next((fields for key, fields in target.items()
-                           if key.casefold() == source.casefold() and isinstance(fields, dict)), {})
-        previous = get_previous_value(root, SOURCE_REPOSITORY_VALUE)
-        original = (previous if previous != parameters else
-                    get_mod_previous_value(source, SOURCE_REPOSITORY_VALUE))
-        item = RegistryKeyMetadata(policy_name, REG_MULTI_SZ, mod_previous_value=original)
-        old = old_fields.get(SOURCE_REPOSITORY_VALUE)
-        if isinstance(old, RegistryKeyMetadata):
-            item.reloaded_with_policy_key = [old.policy_name] + (old.reloaded_with_policy_key or [])
-        target[root] = {SOURCE_REPOSITORY_VALUE: parameters}
-        target[source] = {SOURCE_REPOSITORY_VALUE: item}
+        _put_gpo_record(target, root, SOURCE_REPOSITORY_VALUE, parameters, policy_name)
 
 
 def load_preg_dconf(pregfile, pathfile, policy_name, username, gpo_info):
@@ -992,8 +1033,9 @@ def load_preg_dconf(pregfile, pathfile, policy_name, username, gpo_info):
     source_pre = "Source"
     dd = dict()
     repositories = {}
+    vendors = {}
     for i in pregfile.entries:
-        if _load_source_repository(i, repositories):
+        if _load_source_repository(i, repositories) or _load_apt_vendor(i, vendors):
             continue
         # Skip this entry if the valuename starts with '**del'
         if i.valuename.lower().startswith('**del'):
@@ -1065,6 +1107,8 @@ def load_preg_dconf(pregfile, pathfile, policy_name, username, gpo_info):
     # Update the global registry dictionary with the contents of dd
     _merge_source_repositories(Dconf_registry.global_registry_dict, repositories, policy_name,
                               gpo_info, pathfile)
+    _merge_apt_vendors(Dconf_registry.global_registry_dict, vendors, policy_name,
+                       gpo_info, pathfile)
     update_dict(Dconf_registry.global_registry_dict, dd)
 
 
