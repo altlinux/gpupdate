@@ -23,15 +23,18 @@ class PackageRefreshTests(unittest.TestCase):
             pkcon.chmod(0o755)
             native.StorageWriterNativeTests.run_program(self, '''
 from pathlib import Path
-import subprocess,sys,gpoa_lib
+import json,os,subprocess,sys,gpoa_lib
 StorageWriter('policy').write({'Software/BaseALT/Policies/Packages': {
-    'Install': "['gpoa-refresh-test-not-installed']"}}).compile()
+    'Install': "['gpoa-unselected-raw-policy']"}}).compile()
 source = Path(gpoa_lib.__file__).resolve().parents[2]
 result = subprocess.run([sys.executable, '-B', str(source / 'gpoa/pkcon_runner')],
-    capture_output=True, text=True)
+    input=json.dumps({'install': ['gpoa-refresh-test-not-installed'], 'remove': []}),
+    capture_output=True, text=True, env=dict(os.environ, PYTHONPATH=str(source / 'gpoa_lib')))
 actions = Path('/tmp/package-actions')
 assert bool(result.returncode == 0) is ''' + repr(expected) + ''', result.stdout + result.stderr
 assert actions.exists() is ''' + repr(expected or bool(package_exit)) + ''', result.stdout + result.stderr
+if actions.exists():
+    assert actions.read_text() == '-y install gpoa-refresh-test-not-installed\\n'
 ''', binds=('--ro-bind', str(apt), '/usr/bin/apt-get',
             '--ro-bind', str(pkcon), '/usr/bin/pkcon'))
 
@@ -49,11 +52,9 @@ assert actions.exists() is ''' + repr(expected or bool(package_exit)) + ''', res
 
     def test_refresh_timeout_blocks_installation(self):
         native.StorageWriterNativeTests.run_program(self, '''
-import runpy, subprocess, sys, gpoa_lib
+import io, runpy, subprocess, sys, gpoa_lib
 from pathlib import Path
-StorageWriter('policy').write({'Software/BaseALT/Policies/Packages': {
-    'Install': "['gpoa-refresh-test-not-installed']"}}).compile()
-original = subprocess.run
+sys.stdin = io.TextIOWrapper(io.BytesIO(b'{"install":["gpoa-refresh-test-not-installed"],"remove":[]}'))
 def run(command, *args, **kwargs):
     if command == ['/usr/bin/apt-get', 'update']:
         assert kwargs['timeout'] == 240

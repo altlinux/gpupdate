@@ -3,11 +3,32 @@
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from frontend.frontend_manager import frontend_manager
+from frontend.frontend_manager import ApplicationPreflightError, frontend_manager
 from gpoa_lib.applier_result import ApplierResult
 
 
 class OriginalPreflightTests(TestCase):
+    def test_package_failure_is_reported_after_independent_appliers(self):
+        for machine in (True, False):
+            with self.subTest(machine=machine):
+                packages, independent = Mock(), Mock()
+                method = 'apply' if machine else 'admin_context_apply'
+                name = 'package' if machine else 'package_user'
+                getattr(packages, method).return_value = ApplierResult.failed(name, 'helper failed')
+                getattr(independent, method).return_value = ApplierResult.applied('independent')
+                manager = frontend_manager.__new__(frontend_manager)
+                manager.is_machine, manager.username = machine, 'fixture'
+                manager.results, manager.blocked_appliers = [], {}
+                manager.machine_appliers = manager.user_appliers = {
+                    'package': packages, 'independent': independent}
+                early = Mock(packages_ready=True, results=[])
+                with patch('frontend.frontend_manager.plugin_manager', return_value=early), \
+                        patch('frontend.frontend_manager.is_root', return_value=True), \
+                        patch('frontend.frontend_manager.with_privileges', return_value=[]):
+                    with self.assertRaisesRegex(ApplicationPreflightError, 'Packages failed'):
+                        manager.apply_parameters()
+                getattr(independent, method).assert_called_once_with()
+
     def test_failed_capture_does_not_construct_handler_and_independent_handler_runs(self):
         independent = Mock()
         independent.apply.return_value = ApplierResult.applied('independent')

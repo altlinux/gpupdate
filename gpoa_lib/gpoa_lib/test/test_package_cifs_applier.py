@@ -45,13 +45,13 @@ class PackageApplierInitTestCase(unittest.TestCase):
 
     @patch('gpoa_lib.frontend.package_applier.check_enabled', return_value=True)
     @patch('gpoa_lib.frontend.package_applier.log')
-    def test_init_loads_package_settings(self, mock_log, mock_check):
+    def test_disabled_applier_does_not_read_package_plan(self, mock_log, mock_check):
         from gpoa_lib.frontend.package_applier import package_applier
         storage = MagicMock()
-        storage.filter_hklm_entries.return_value = MagicMock()
-        storage.filter_hklm_entries.return_value.count.return_value = 0
+        mock_check.return_value = False
         applier = package_applier(storage)
-        self.assertEqual(storage.filter_hklm_entries.call_count, 3)
+        applier.apply()
+        storage.get_key_value.assert_not_called()
 
 
 class PackageApplierApplyTestCase(unittest.TestCase):
@@ -77,15 +77,7 @@ class PackageApplierApplyTestCase(unittest.TestCase):
     def test_apply_enabled_sync(self, mock_log, mock_check):
         from gpoa_lib.frontend.package_applier import package_applier
         storage = MagicMock()
-        install_setting = MagicMock()
-        install_setting.count.return_value = 1
-        install_setting.__iter__ = lambda self: iter([])
-        remove_setting = MagicMock()
-        remove_setting.count.return_value = 0
-        remove_setting.__iter__ = lambda self: iter([])
-        sync_setting = MagicMock()
-        sync_setting.__iter__ = lambda self: iter([MagicMock(data=True)])
-        storage.filter_hklm_entries.side_effect = [install_setting, remove_setting, sync_setting]
+        storage.get_key_value.side_effect = [['example'], None, True]
         applier = package_applier(storage)
         with patch('gpoa_lib.frontend.package_applier.subprocess') as mock_sp:
             applier.apply()
@@ -96,15 +88,7 @@ class PackageApplierApplyTestCase(unittest.TestCase):
     def test_apply_enabled_async(self, mock_log, mock_check):
         from gpoa_lib.frontend.package_applier import package_applier
         storage = MagicMock()
-        install_setting = MagicMock()
-        install_setting.count.return_value = 1
-        install_setting.__iter__ = lambda self: iter([])
-        remove_setting = MagicMock()
-        remove_setting.count.return_value = 0
-        remove_setting.__iter__ = lambda self: iter([])
-        sync_setting = MagicMock()
-        sync_setting.__iter__ = lambda self: iter([MagicMock(data=False)])
-        storage.filter_hklm_entries.side_effect = [install_setting, remove_setting, sync_setting]
+        storage.get_key_value.side_effect = [['example'], None, False]
         applier = package_applier(storage)
         with patch('gpoa_lib.frontend.package_applier.subprocess') as mock_sp:
             applier.apply()

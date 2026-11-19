@@ -21,7 +21,7 @@ class NativePackageRefreshTests(unittest.TestCase):
             pkcon.chmod(0o755)
             native.StorageWriterNativeTests.run_program(self, r'''
 from pathlib import Path
-import os, subprocess, sys, gpoa_lib
+import json, os, subprocess, sys, gpoa_lib
 root = Path('/tmp/native-apt'); root.mkdir()
 repo = root / 'repo'; (repo / 'x86_64/RPMS.test').mkdir(parents=True)
 home = root / 'keys'; home.mkdir(mode=0o700)
@@ -50,9 +50,9 @@ for key, path in {'Dir::Etc::parts': root/'conf', 'Dir::Etc::sourcelist': root/'
     config.append(key + ' "' + str(path) + '";')
 (root/'apt.conf').write_text('\n'.join(config) + '\n')
 env['APT_CONFIG'] = str(root/'apt.conf')
-StorageWriter('policy').write({'Software/BaseALT/Policies/Packages': {
-    'Install': "['gpoa-refresh-test-not-installed']"}}).compile()
+plan = json.dumps({'install': ['gpoa-refresh-test-not-installed'], 'remove': []})
 helper = Path(gpoa_lib.__file__).resolve().parents[2] / 'gpoa/pkcon_runner'
+env['PYTHONPATH'] = str(Path(gpoa_lib.__file__).resolve().parent.parent)
 release = repo/'x86_64/base/release'
 signed = release.read_bytes()
 indexes = {path: path.read_bytes() for path in release.parent.glob('pkglist.test*')}
@@ -76,7 +76,7 @@ for scenario in ('signed', 'wrong-key', 'unsigned', 'stale', 'corrupt'):
     if actions.exists():
         actions.unlink()
     result = subprocess.run([sys.executable, '-B', str(helper)], env=env,
-                            capture_output=True, text=True, timeout=15)
+                            input=plan, capture_output=True, text=True, timeout=15)
     expected = scenario == 'signed'
     assert (result.returncode == 0) is expected, (scenario, result.stdout, result.stderr)
     assert actions.exists() is expected, scenario
