@@ -21,6 +21,7 @@ import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 import subprocess
+import sys
 import unittest
 from unittest.mock import Mock, patch
 
@@ -35,6 +36,28 @@ def load_script(name):
 
 
 class ExitPropagationTests(unittest.TestCase):
+    def test_gpoa_cli_reports_expected_policy_failure_without_traceback(self):
+        script = '''
+import sys
+from unittest.mock import patch
+from test.test_exit_propagation import load_script
+module = load_script('gpoa')
+with patch.object(module, 'gpoa_controller') as factory:
+    factory.return_value.run.side_effect = module.ApplicationPreflightError('Packages blocked')
+    sys.exit(module.main())
+'''
+        result = subprocess.run([sys.executable, '-B', '-c', script],
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertEqual('Packages blocked\n', result.stderr)
+
+    def test_gpoa_cli_does_not_hide_unexpected_failures(self):
+        module = load_script('gpoa')
+        with patch.object(module, 'gpoa_controller') as factory:
+            factory.return_value.run.side_effect = RuntimeError('unexpected failure')
+            with self.assertRaisesRegex(RuntimeError, 'unexpected failure'):
+                module.main()
+
     def test_freeipa_backend_initialization_failure_propagates(self):
         import backend
         config = Mock()

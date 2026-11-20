@@ -169,6 +169,20 @@ class PluginPhaseTests(unittest.TestCase):
             manager.run()
             self.assertFalse(manager.packages_ready, 'a ready User value must not mask Machine state')
 
+    def test_machine_status_forwards_only_the_explicit_diagnostic_on_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            entrypoint = Path(directory) / 'machine_source.py'
+            entrypoint.write_text(MACHINE_ONLY.replace(
+                "PluginStatusItem(key, 'compliant')",
+                "PluginStatusItem(key, 'error', detail='private backend detail')").replace(
+                "{'packages_ready': ready}",
+                "{'configuration_ready': False, 'policy_diagnostic': 'CA row 1: invalid name'}"))
+            manager = self.user_manager(Path(directory))
+            manager.run()
+            self.assertFalse(manager.packages_ready)
+            self.assertEqual(manager.results[0].metadata['policy_diagnostic'], 'CA row 1: invalid name')
+            self.assertNotIn('private backend detail', str(manager.results[0].to_dict()))
+
     def test_disabled_machine_or_user_plugin_never_imports_its_checker(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

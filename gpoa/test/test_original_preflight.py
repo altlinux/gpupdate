@@ -8,6 +8,29 @@ from gpoa_lib.applier_result import ApplierResult
 
 
 class OriginalPreflightTests(TestCase):
+    def test_early_rejection_shows_only_explicitly_safe_diagnostics(self):
+        independent, packages = Mock(), Mock()
+        independent.apply.return_value = ApplierResult.applied('independent')
+        failure = ApplierResult.failed('CertificatesApplier', 'private-forensic-detail')
+        failure.metadata['policy_diagnostic'] = 'CA row 1: invalid fingerprint name'
+        unknown = ApplierResult.failed('OtherPlugin', 'another-private-detail')
+        def initialize(manager):
+            manager.machine_appliers = {'independent': independent, 'package': packages}
+        early = Mock(packages_ready=False, results=[failure, unknown])
+        with patch('frontend.frontend_manager.determine_username', return_value='fixture'), \
+                patch('frontend.frontend_manager.fs_file_cache'), \
+                patch.object(frontend_manager, '_init_machine_appliers', initialize), \
+                patch('frontend.frontend_manager.is_root', return_value=True), \
+                patch('frontend.frontend_manager.plugin_manager', return_value=early):
+            manager = frontend_manager(None, True, registry_view=Mock())
+            with self.assertRaisesRegex(ApplicationPreflightError, 'Packages blocked') as failure:
+                manager.apply_parameters()
+        message = str(failure.exception)
+        self.assertIn('CertificatesApplier: CA row 1: invalid fingerprint name', message)
+        self.assertNotIn('private', message)
+        independent.apply.assert_called_once_with()
+        packages.apply.assert_not_called()
+
     def test_package_failure_is_reported_after_independent_appliers(self):
         for machine in (True, False):
             with self.subTest(machine=machine):
