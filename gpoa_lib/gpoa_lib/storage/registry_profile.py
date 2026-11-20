@@ -14,6 +14,7 @@ import selectors
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -29,6 +30,55 @@ _EXCLUDED = ('Software/BaseALT/Policies/Preferences',
              'Software/BaseALT/Policies/GpoPriority')
 _MAX_DUMP_BYTES = 16 * 1024 * 1024
 _MAX_PROFILE_BYTES = 64 * 1024
+_MAX_DEFAULT_REQUEST_BYTES = 16 * 1024 * 1024
+
+# Run libdconf only after dropping to the target identity. The process uses
+# the native profile (including ALT's mandatory selection) and native locks.
+# NUL-terminated records preserve typed literals and distinguish absent values
+# (empty records) from empty strings/containers (nonempty literals).
+_DEFAULT_READER = r'''
+import ctypes as C
+import sys
+
+limit = int(sys.argv[1])
+request = sys.stdin.buffer.read(limit + 1)
+if len(request) > limit or not request.endswith(b'\0'):
+    raise ValueError('Invalid dconf defaults request')
+
+library = C.CDLL('libdconf.so.1')
+
+def bind(name, result, *args):
+    # GLib and GObject symbols are resolved through libdconf's dependencies.
+    function = getattr(library, name)
+    function.restype, function.argtypes = result, args
+    return function
+
+ptr = C.c_void_p
+new = bind('dconf_client_new', ptr)
+read = bind('dconf_client_read_full', ptr, ptr, C.c_char_p, C.c_int, ptr)
+render = bind('g_variant_print', ptr, ptr, C.c_int)
+free = bind('g_free', None, ptr)
+unref = bind('g_variant_unref', None, ptr)
+close = bind('g_object_unref', None, ptr)
+DCONF_READ_DEFAULT_VALUE = 1 << 0
+
+client = new()
+if not client:
+    raise RuntimeError('Cannot open dconf client')
+try:
+    for path in request.split(b'\0')[:-1]:
+        value = read(client, path, DCONF_READ_DEFAULT_VALUE, None)
+        if value:
+            text = render(value, True)
+            try:
+                sys.stdout.buffer.write(C.string_at(text))
+            finally:
+                free(text)
+                unref(value)
+        sys.stdout.buffer.write(b'\0')
+finally:
+    close(client)
+'''
 
 
 def publish_user_profile(uid, content, *, allowed_old=None):
@@ -121,36 +171,71 @@ def _identity(uid):
 
 
 def _run_dconf(profile, arguments, deadline, env, identity, *, worker=False):
+    return _run_profile_command(
+        profile, ['/usr/bin/dconf', *arguments], deadline, env, identity,
+        worker=worker,
+    ).decode('utf-8')
+
+
+def _check_read_deadline(deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError('Registry profile read deadline exceeded')
+    return remaining
+
+
+def _run_profile_command(profile, command, deadline, env, identity, *,
+                         worker=False, request=None, output_limit=None):
     env = dict(env, DCONF_PROFILE=str(profile))
+    if output_limit is None:
+        output_limit = _MAX_DUMP_BYTES
     output = bytearray()
     diagnostic = False
     size = 0
     failed = True
-    with subprocess.Popen(['/usr/bin/dconf', *arguments], env=env,
-                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+    _check_read_deadline(deadline)
+    with subprocess.Popen(command, env=env, stdout=subprocess.PIPE,
+                          stdin=(subprocess.DEVNULL if request is None
+                                 else subprocess.PIPE),
                           stderr=subprocess.PIPE, start_new_session=not worker,
                           **identity) as process:
         try:
             with selectors.DefaultSelector() as selector:
                 selector.register(process.stdout, selectors.EVENT_READ)
                 selector.register(process.stderr, selectors.EVENT_READ)
+                if request is not None:
+                    pending = memoryview(request)
+                    os.set_blocking(process.stdin.fileno(), False)
+                    selector.register(process.stdin, selectors.EVENT_WRITE)
                 while selector.get_map():
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        raise TimeoutError('Registry profile read deadline exceeded')
+                    remaining = _check_read_deadline(deadline)
                     for key, _ in selector.select(remaining):
+                        if key.fileobj is process.stdin:
+                            try:
+                                written = os.write(key.fd, pending[:65536])
+                            except BlockingIOError:
+                                continue
+                            pending = pending[written:]
+                            if not pending:
+                                selector.unregister(key.fileobj)
+                                process.stdin.close()
+                            continue
                         chunk = os.read(key.fd, 65536)
                         if not chunk:
                             selector.unregister(key.fileobj)
                             continue
                         size += len(chunk)
-                        if size > _MAX_DUMP_BYTES:
+                        if size > output_limit:
                             raise ValueError('Registry profile output limit exceeded')
                         if key.fileobj is process.stdout:
                             output.extend(chunk)
                         else:
                             diagnostic = True
-            process.wait(timeout=max(0, deadline - time.monotonic()))
+            try:
+                process.wait(timeout=_check_read_deadline(deadline))
+            except subprocess.TimeoutExpired:
+                raise TimeoutError(
+                    'Registry profile read deadline exceeded') from None
             if process.returncode or diagnostic:
                 raise OSError('Cannot read registry profile through dconf')
             failed = False
@@ -166,7 +251,31 @@ def _run_dconf(profile, arguments, deadline, env, identity, *, worker=False):
                 except ProcessLookupError:
                     pass
                 process.wait()
-    return output.decode('utf-8')
+    return output
+
+
+def _read_defaults(profile, paths, deadline, env, identity, *, worker=False):
+    if not paths:
+        return []
+    request = bytearray()
+    for path in paths:
+        encoded = path.encode('utf-8')
+        if not encoded or b'\0' in encoded:
+            raise ValueError('Invalid registry profile key for default read')
+        if len(request) + len(encoded) + 1 > _MAX_DEFAULT_REQUEST_BYTES:
+            raise ValueError('Registry profile default request limit exceeded')
+        request.extend(encoded)
+        request.append(0)
+    command = [sys.executable, '-I', '-S', '-B', '-c', _DEFAULT_READER,
+               str(_MAX_DEFAULT_REQUEST_BYTES)]
+    # The batch covers both Software roots, each with its own dump limit.
+    output = _run_profile_command(
+        profile, command, deadline, env, identity, worker=worker,
+        request=request, output_limit=2 * _MAX_DUMP_BYTES,
+    )
+    if not output.endswith(b'\0') or output.count(b'\0') != len(paths):
+        raise ValueError('Invalid registry profile default response')
+    return output.decode('utf-8').split('\0')[:-1]
 
 
 def _read_file(path, limit, *, runtime_uid=None):
@@ -271,25 +380,35 @@ def _read_profile(profile, uid, timeout, *, worker=False, _variants=None, _layer
         from .registry_aliases import capture_layers
         snapshot = capture_layers(lines, uid, env, identity, deadline)
     literals = _read_literals(profile, deadline, env, identity, worker=worker)
-    privileged = os.geteuid() == 0 and any(line.startswith('user-db:') for line in lines)
+    privileged = os.geteuid() == 0 and any(
+        line.startswith('user-db:') for line in lines)
+    if privileged:
+        defaults = _read_defaults(
+            profile, [path for path, _ in literals.values()],
+            deadline, env, identity, worker=worker,
+        )
     from gi.repository import GLib
     result = {}
     try:
-        for (section, key), (native_path, literal) in literals.items():
+        for index, (entry, (_, literal)) in enumerate(literals.items()):
+            section, key = entry
             variant = GLib.Variant.parse(None, literal, None, None)
             if privileged:
-                # ALT's mandatory user profile can override DCONF_PROFILE. Read
-                # defaults through dconf itself rather than a derived profile.
-                default = _run_dconf(profile, ['read', '-d', native_path], deadline, env, identity,
-                                     worker=worker)
+                _check_read_deadline(deadline)
+                default = defaults[index]
                 if not default.strip() or not variant.equal(
                         GLib.Variant.parse(None, default, None, None)):
-                    raise PermissionError('User database overrides cannot feed privileged appliers')
+                    raise PermissionError(
+                        'User database overrides cannot feed '
+                        'privileged appliers'
+                    )
             result.setdefault(section, {})[key] = variant.unpack()
             if _variants is not None:
                 _variants[section + '/' + key] = variant
     except GLib.Error:
         raise ValueError('Invalid registry profile value') from None
+    if privileged:
+        _check_read_deadline(deadline)
     if _layers is not None:
         if (lines != _profile_lines(profile, uid) or
                 not snapshot.matches(capture_layers(lines, uid, env, identity, deadline))):
