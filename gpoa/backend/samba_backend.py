@@ -28,6 +28,7 @@ except ImportError:
 
 from gpt.gpo_dconf_mapping import GpoInfoDconf
 from gpt.gpt import get_local_gpt, gpt
+from gpoa_lib.storage.branch_filter import BranchFilterError
 from storage import registry_factory
 from storage.dconf_registry import Dconf_registry, gpo_cache_key
 from util.kerberos import machine_kdestroy, machine_kinit
@@ -135,6 +136,8 @@ class samba_backend(applier_backend):
                         gptobj.merge_machine(strict=True)
                     else:
                         gptobj.merge_machine()
+                except BranchFilterError:
+                    raise
                 except Exception as exc:
                     logdata = {}
                     logdata['msg'] = str(exc)
@@ -163,6 +166,8 @@ class samba_backend(applier_backend):
                         gptobj.merge_user(strict=True)
                     else:
                         gptobj.merge_user()
+                except BranchFilterError:
+                    raise
                 except Exception as exc:
                     log('E27', {'msg': str(exc)})
                     if self.strict_policy_retrieval:

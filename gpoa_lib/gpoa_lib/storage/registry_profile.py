@@ -19,6 +19,7 @@ import tempfile
 import time
 import uuid
 
+from .branch_filter import FILTER_KEY, without_branch_metadata
 from .dconf_registry import (CA_MANIFEST_BRANCH, CA_MANIFEST_VALUE,
                              PregDconf, find_preg_type, decode_dconf_path, decode_dconf_segment,
                              filter_dict_keys, flatten_dictionary, gplist)
@@ -27,7 +28,7 @@ from .storage_adapter import StorageAdapter
 
 
 _EXCLUDED = ('Software/BaseALT/Policies/Preferences',
-             'Software/BaseALT/Policies/GpoPriority')
+             'Software/BaseALT/Policies/GpoPriority', FILTER_KEY)
 _MAX_DUMP_BYTES = 16 * 1024 * 1024
 _MAX_PROFILE_BYTES = 64 * 1024
 _MAX_DEFAULT_REQUEST_BYTES = 16 * 1024 * 1024
@@ -542,7 +543,7 @@ class RegistryProfileView:
 
     def _overlay(self, managed, registry=None):
         data = {section: copy.deepcopy(values)
-                for section, values in managed.items()
+                for section, values in without_branch_metadata(managed).items()
                 if not _registry_section(section)}
         data.update(copy.deepcopy(self._registry if registry is None else registry))
         return data

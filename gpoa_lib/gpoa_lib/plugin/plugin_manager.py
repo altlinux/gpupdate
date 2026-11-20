@@ -32,6 +32,7 @@ from ..plugin_discovery import trusted_file
 
 from .plugin import plugin
 from ..storage import registry_factory
+from ..storage.branch_filter import without_branch_metadata
 from ..storage.fs_file_cache import fs_file_cache
 from ..util.util import get_uid_by_username
 
@@ -92,7 +93,7 @@ class plugin_manager:
             dict_dconf_db = dconf_storage.get_dictionary_from_dconf_file_db(uid, **options)
         else:
             dict_dconf_db = dconf_storage.get_dictionary_from_dconf_file_db(**options)
-        return dict_dconf_db
+        return without_branch_metadata(dict_dconf_db)
 
     def filling_settings(self):
         """Filling in settings"""

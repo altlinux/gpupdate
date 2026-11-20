@@ -22,6 +22,7 @@ import os
 import signal
 import gettext
 import locale
+from pathlib import Path
 import sys
 
 _gpoa_dir = os.path.dirname(os.path.realpath(__file__))
@@ -32,6 +33,9 @@ if _gpoa_parent not in sys.path:
 from backend import backend_factory, save_dconf, save_dconf_without_previous
 from frontend.frontend_manager import frontend_manager, determine_username, ApplicationPreflightError
 from gpoa.plugin import plugin_manager
+from gpoa_lib.storage.branch_filter import (
+    BranchFilterError, check_cached_branch,
+)
 from gpoa_lib.util.timing import TimedExecution
 from messages import message_with_code
 from storage import Dconf_registry
@@ -155,6 +159,12 @@ class gpoa_controller:
         self.policy_uid = get_policy_uid(self.username, self.is_machine)
         if self.noupdate and not is_root() and (self.is_machine or self.policy_uid != os.getuid()):
             raise PermissionError('Cached policy target does not match current user')
+        if self.policy_uid is not None:
+            machine = Path(Dconf_registry._path_bin_system)
+            if machine.exists() or machine.is_symlink():
+                machine_data = Dconf_registry.get_dictionary_from_dconf_file_db(
+                    strict=True)
+                check_cached_branch(machine_data, target='Machine')
         self.prepare_original_history()
         if self.noupdate:
             from gpt.cached import load_cached_policy
@@ -221,7 +231,7 @@ class gpoa_controller:
                         if self._frontend_error is not None:
                             raise self._frontend_error
                         log('D333', {'elapsed': round(t.elapsed, 3)})
-                    except ApplicationPreflightError:
+                    except (ApplicationPreflightError, BranchFilterError):
                         raise
                     except Exception as exc:
                         logdata = dict({'message': str(exc)})
@@ -362,7 +372,7 @@ def main():
     controller = gpoa_controller()
     try:
         controller.run()
-    except ApplicationPreflightError as exc:
+    except (ApplicationPreflightError, BranchFilterError) as exc:
         print(exc, file=sys.stderr)
         return 1
     return 0

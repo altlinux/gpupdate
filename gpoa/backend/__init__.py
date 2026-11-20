@@ -17,6 +17,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 
+from gpoa_lib.storage.branch_filter import SNAPSHOT, check_cached_branch
 from storage.dconf_registry import (
     Dconf_registry,
     add_preferences_to_global_registry_dict,
@@ -91,27 +92,32 @@ def save_dconf(username, is_machine, nodomain=None, uid=None, *, strict=False,
                update_profile=True):
     uid = _save_uid(username, is_machine, uid)
     target_file = get_dconf_config_file(uid)
-    if not strict:
-        touch_file(target_file)
-    if update_profile:
-        Dconf_registry.apply_template(uid)
     add_preferences_to_global_registry_dict(username, is_machine)
     Dconf_registry.update_dict_to_previous()
-    create_dconf_ini_file(target_file, Dconf_registry.global_registry_dict, uid, nodomain,
-                         strict=strict)
+    _publish_dconf(target_file, uid, nodomain, strict, update_profile)
 
 
 def save_dconf_without_previous(username, is_machine, nodomain=None, uid=None, *,
                                 strict=False, update_profile=True):
     uid = _save_uid(username, is_machine, uid)
     target_file = get_dconf_config_file(uid)
+    add_preferences_to_global_registry_dict(username, is_machine)
+    _publish_dconf(target_file, uid, nodomain, strict, update_profile)
+
+
+def _publish_dconf(target_file, uid, nodomain, strict, update_profile):
+    metadata = Dconf_registry._branch_filter_metadata
+    if metadata:
+        check_cached_branch(metadata, target='New')
+    if metadata or SNAPSHOT in Dconf_registry._dconf_db:
+        # Do not retain assignments from a GPO which no longer applies.
+        strict, nodomain = True, False
     if not strict:
         touch_file(target_file)
     if update_profile:
         Dconf_registry.apply_template(uid)
-    add_preferences_to_global_registry_dict(username, is_machine)
-    create_dconf_ini_file(target_file, Dconf_registry.global_registry_dict, uid, nodomain,
-                         strict=strict)
+    data = Dconf_registry.global_registry_dict | metadata
+    create_dconf_ini_file(target_file, data, uid, nodomain, strict=strict)
 
 
 def _save_uid(username, is_machine, uid):

@@ -2,6 +2,9 @@
 from ast import literal_eval
 from copy import deepcopy
 
+from gpoa_lib.storage.branch_filter import (
+    check_cached_branch, without_branch_metadata,
+)
 from storage.dconf_registry import Dconf_registry
 from util.logging import log
 from .files import fileentry
@@ -31,6 +34,8 @@ def _restore_filters(entries):
 
 def load_cached_policy(username, uid, is_machine):
     data = Dconf_registry.get_dictionary_from_dconf_file_db(uid, strict=True)
+    check_cached_branch(data)
+    data = without_branch_metadata(data)
     data = {k: v for k, v in data.items() if not k.startswith('Previous/')}
     prefix = 'Software/BaseALT/Policies/Preferences/' + ('Machine' if is_machine else username)
     classes = {'Files': fileentry, 'Folders': folderentry, 'Inifiles': inifile,

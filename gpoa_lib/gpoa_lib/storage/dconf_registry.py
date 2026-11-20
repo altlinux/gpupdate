@@ -41,6 +41,7 @@ class _MultiString(list):
 _DCONF_NUMERIC_SEGMENT_PREFIX = 'gpupdate-numseg-'
 _DCONF_ESCAPED_SEGMENT_PREFIX = 'gpupdate-escseg-'
 
+from .branch_filter import reserved_registry_key, without_branch_metadata
 from .dynamic_attributes import RegistryKeyMetadata
 from .policy_source import validate_db_path
 from ..util.constants import TRUE_STRINGS
@@ -100,6 +101,7 @@ class Dconf_registry():
     _GpoPriority = 'Software/BaseALT/Policies/GpoPriority'
     _gpo_name = set()
     global_registry_dict = {_GpoPriority:{}}
+    _branch_filter_metadata = {}
     previous_global_registry_dict = {}
     __template_file = '/usr/share/dconf/user_mandatory.template'
     _policies_path = 'Software/'
@@ -140,6 +142,7 @@ class Dconf_registry():
         with cls._lock:
             cls._gpo_name = set()
             cls.global_registry_dict = {cls._GpoPriority: {}}
+            cls._branch_filter_metadata = {}
             cls.previous_global_registry_dict = {}
             cls._gpt_read_flag = False
             cls._force = False
@@ -284,7 +287,8 @@ class Dconf_registry():
 
     @classmethod
     def update_dict_to_previous(cls):
-        dict_clean_previous = remove_keys_with_prefix(cls._dconf_db)
+        previous = without_branch_metadata(cls._dconf_db)
+        dict_clean_previous = remove_keys_with_prefix(previous)
         dict_with_previous = add_prefix_to_keys(dict_clean_previous)
         cls.global_registry_dict.update(dict_with_previous)
 
@@ -405,7 +409,8 @@ class Dconf_registry():
     @classmethod
     def get_policy_data(cls, uid=None):
         """Read a policy target; profile views override only their own target."""
-        return cls.get_dictionary_from_dconf_file_db(uid)
+        data = cls.get_dictionary_from_dconf_file_db(uid)
+        return without_branch_metadata(data)
 
     @classmethod
     def filter_entries(cls, startswith, registry_dict = None):
@@ -705,6 +710,7 @@ class Dconf_registry():
     def wipe_hklm(cls):
         with cls._lock:
             cls.global_registry_dict = {cls._GpoPriority: {}}
+            cls._branch_filter_metadata = {}
             cls.list_keys = []
 
 
@@ -1060,6 +1066,8 @@ def load_preg_dconf(pregfile, pathfile, policy_name, username, gpo_info):
     vendors = {}
     certificates = {}
     for i in pregfile.entries:
+        if reserved_registry_key(i.keyname):
+            continue
         if _load_source_repository(i, repositories) or _load_apt_vendor(i, vendors):
             continue
         # Keep the flat projection for readers that predate CA records.

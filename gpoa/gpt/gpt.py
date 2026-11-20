@@ -22,8 +22,11 @@ from pathlib import Path
 import stat
 
 from samba.gp_parse.gp_pol import GPPolParser
+from gpoa_lib.storage import branch_filter
+from gpoa_lib.storage.dconf_registry import (
+    Dconf_registry, _gpo_record_key, add_to_dict, load_preg_dconf,
+)
 from storage import registry_factory
-from storage.dconf_registry import add_to_dict
 import util
 from util.logging import log
 from util.paths import cache_dir, local_policy_cache, local_policy_path
@@ -180,9 +183,49 @@ class gpt:
         result['regpol'] = find_file(root, 'registry.pol', strict=True)
         return result
 
+    def _merge_registry(self, scope):
+        # The filter belongs to this hive, not to the merged registry. Check it
+        # before parsing preferences or running any mergers.
+        root = find_dir(self.path, scope, strict=True)
+        path = find_file(root, 'registry.pol', strict=True)
+        if not path:
+            return True
+        log('D34' if scope == 'machine' else 'D35', {'polfile': path})
+        policy = util.preg.load_preg(path)
+        allowed = branch_filter.allowed_branches(policy.entries)
+        if allowed:
+            metadata = Dconf_registry._branch_filter_metadata
+            stamp = metadata.get(branch_filter.SNAPSHOT)
+            current = (stamp['Branch'] if stamp is not None
+                       else branch_filter.current_branch())
+            metadata[branch_filter.SNAPSHOT] = {'Branch': current}
+            if current not in allowed:
+                # Keep linked-GPO and cache metadata registered by __init__.
+                self._record_branch_skip(current, allowed, metadata)
+                return False
+        username = None if scope == 'machine' else self.username
+        load_preg_dconf(policy, path, self.name, username, self.gpo_info)
+        return True
+
+    def _record_branch_skip(self, current, allowed, metadata):
+        root = branch_filter.SKIPPED_GPOS
+        if self.gpo_info is None:
+            key, version = root + '/local', 'unknown'
+        else:
+            key = _gpo_record_key(root, self.gpo_info.name,
+                                  self.gpo_info.cache_source)
+            version = str(self.gpo_info.version)
+            if not key:
+                raise branch_filter.BranchFilterError(
+                    'Cannot identify GPO skipped by the branch filter')
+        metadata[key] = {
+            'Reason': 'branch-mismatch', 'CurrentBranch': current,
+            'AllowedBranches': list(allowed), 'Version': version,
+        }
+
     def _merge_preferences(self, scope, strict, settings):
         for preference_name, preference_path in settings.items():
-            if not preference_path:
+            if preference_name == 'regpol' or not preference_path:
                 continue
             try:
                 preference_type = get_preftype(preference_path)
@@ -205,14 +248,11 @@ class gpt:
         Merge machine settings to storage.
         '''
         try:
-            settings = self._settings_for('machine', strict)
-            # Merge machine policies to registry if possible
-            if settings['regpol']:
-                mlogdata = {'polfile': settings['regpol']}
-                log('D34', mlogdata)
-                util.preg.merge_polfile(settings['regpol'], policy_name=self.name, gpo_info=self.gpo_info)
-            # Merge machine preferences to registry if possible
-            self._merge_preferences('machine', strict, settings)
+            if self._merge_registry('machine'):
+                settings = self._settings_for('machine', strict)
+                self._merge_preferences('machine', strict, settings)
+        except branch_filter.BranchFilterError:
+            raise
         except Exception as exc:
             logdata = {}
             logdata['gpt'] = self.name
@@ -226,17 +266,11 @@ class gpt:
         Merge user settings to storage.
         '''
         try:
-            settings = self._settings_for('user', strict)
-            # Merge user policies to registry if possible
-            if settings['regpol']:
-                mulogdata = {'polfile': settings['regpol']}
-                log('D35', mulogdata)
-                util.preg.merge_polfile(settings['regpol'],
-                                        policy_name=self.name,
-                                        username=self.username,
-                                        gpo_info=self.gpo_info)
-            # Merge user preferences to registry if possible
-            self._merge_preferences('user', strict, settings)
+            if self._merge_registry('user'):
+                settings = self._settings_for('user', strict)
+                self._merge_preferences('user', strict, settings)
+        except branch_filter.BranchFilterError:
+            raise
         except Exception as exc:
             logdata = {}
             logdata['gpt'] = self.name
