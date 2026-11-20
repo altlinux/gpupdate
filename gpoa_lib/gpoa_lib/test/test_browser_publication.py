@@ -21,7 +21,8 @@ class BrowserPublicationTest(TestCase):
                 setattr(obj, '_' + name + '__managed_policies_path', str(paths[0].parent))
                 setattr(obj, '_' + name + '__recommended_policies_path', str(paths[1].parent))
                 obj.policies_json = {'New': True, 'Recommended': {'Other': False}}
-                with patch.object(module, 'browser_policy_values', side_effect=[{}, ValueError('recommended failed')]):
+                with patch('gpoa_lib.util.browser_policy.browser_policy_values',
+                           side_effect=[{}, ValueError('recommended failed')]):
                     with self.assertRaises(ValueError):
                         obj.machine_apply()
                 self.assertTrue(all(path.read_bytes() == b'{"old": true}' for path in paths))
