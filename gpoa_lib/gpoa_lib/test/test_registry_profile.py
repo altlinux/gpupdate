@@ -53,6 +53,118 @@ class RegistryProfileTests(unittest.TestCase):
             assert RegistryProfileView(Dconf_registry).get_key_value(branch + '/shared') == 'changed'
         ''')
 
+    def test_batch_defaults_match_cli_with_locks_and_repeated_layers(self):
+        self.run_program('''
+            import time
+            from gi.repository import GLib
+            from gpoa_lib.storage.registry_profile import (
+                _identity, _read_defaults, _run_dconf,
+            )
+            profile = Path('/etc/dconf/profile/system')
+            profile.write_text(
+                'user-db:user\\nsystem-db:policy\\nsystem-db:local\\n'
+                'system-db:policy\\n')
+            home = Path('/tmp/fixture-config')
+            StorageWriter(db_path=home / 'dconf/user').write({
+                branch: {'user-only': 'not a default', 'shared': 'overridden'},
+            }).compile()
+            (Path('/etc/dconf/db/local.d') / 'typed').write_text(
+                '[' + branch + ']\\nunsigned=uint32 2\\nempty=@as []\\n'
+                "nested={'choices': <['два', 'one']>}\\n"
+                "escaped='first\\\\nsecond'\\n")
+            locks = {'Locks/' + branch: {'shared': 1}}
+            StorageWriter('local').write(locks).compile()
+            env, identity = _identity(None)
+            env.update(XDG_CONFIG_HOME=str(home), XDG_RUNTIME_DIR='/tmp')
+            paths = ['/' + branch + '/' + key for key in (
+                'shared', 'unsigned', 'empty', 'nested', 'escaped', 'user-only',
+            )]
+            deadline = time.monotonic() + 5
+            defaults = _read_defaults(profile, paths, deadline, env, identity)
+            assert len(defaults) == len(paths)
+            for path, default in zip(paths, defaults):
+                cli = _run_dconf(profile, ['read', '-d', path], deadline,
+                                 env, identity).strip()
+                if cli:
+                    assert GLib.Variant.parse(None, default, None, None).equal(
+                        GLib.Variant.parse(None, cli, None, None)), path
+                else:
+                    assert default == '', path
+            assert defaults[0] == "'local'"
+            assert defaults[-1] == ''
+        ''')
+
+    def test_batch_defaults_use_one_process_at_each_policy_size(self):
+        self.run_program('''
+            import subprocess
+            import time
+            from unittest.mock import patch
+            from gpoa_lib.storage import registry_profile as reader
+            profile = Path('/etc/dconf/profile/system')
+            keys = {f'key{index}': index for index in range(3000)}
+            StorageWriter('policy').write({branch: keys}).compile()
+            env, identity = reader._identity(None)
+            for size in (100, 1000, 3000):
+                paths = ['/' + branch + '/' + key for key in list(keys)[:size]]
+                deadline = time.monotonic() + 5
+                spawn = patch.object(subprocess, 'Popen',
+                                     wraps=subprocess.Popen)
+                with spawn as p:
+                    defaults = reader._read_defaults(profile, paths, deadline,
+                                                     env, identity)
+                assert defaults == [str(index) for index in range(size)]
+                assert p.call_count == 1, p.call_count
+        ''')
+
+    def test_batch_defaults_reject_incomplete_or_invalid_responses(self):
+        self.run_program('''
+            import time
+            from unittest.mock import patch
+            from gpoa_lib.storage import registry_profile as reader
+            profile = Path('/etc/dconf/profile/system')
+            paths = ['/' + branch + '/shared', '/' + branch + '/count']
+            env, identity = reader._identity(None)
+            for output in (b'', b'1\\0', b'1\\x002', b'1\\x002\\x003\\0',
+                           b'1\\0\\xff\\0'):
+                script = ('import sys; sys.stdin.buffer.read(); '
+                          f'sys.stdout.buffer.write({output!r})')
+                deadline = time.monotonic() + 5
+                with patch.object(reader, '_DEFAULT_READER', script):
+                    try:
+                        reader._read_defaults(profile, paths, deadline,
+                                              env, identity)
+                    except ValueError:
+                        pass
+                    else:
+                        raise AssertionError('Invalid response was accepted')
+        ''')
+
+    def test_batch_defaults_bound_request_output_and_blocked_stdin(self):
+        self.run_program('''
+            import time
+            from unittest.mock import patch
+            from gpoa_lib.storage import registry_profile as reader
+            profile = Path('/etc/dconf/profile/system')
+            paths = ['/' + branch + '/count'] * 3000
+            env, identity = reader._identity(None)
+            for script, limits, expected in (
+                ('', {'_MAX_DEFAULT_REQUEST_BYTES': 128}, ValueError),
+                ('import sys; sys.stdin.buffer.read(); print("x" * 1024)',
+                 {'_MAX_DUMP_BYTES': 128}, ValueError),
+                ('import time; time.sleep(10)', {}, TimeoutError),
+            ):
+                with patch.multiple(reader, _DEFAULT_READER=script, **limits):
+                    started = time.monotonic()
+                    seconds = 0.2 if expected is TimeoutError else 5
+                    try:
+                        reader._read_defaults(profile, paths, started + seconds,
+                                              env, identity)
+                    except expected:
+                        assert time.monotonic() - started < 2
+                    else:
+                        raise AssertionError('Unbounded batch was accepted')
+        ''')
+
     @unittest.skipUnless(os.geteuid() == 0, 'root-owned ALT runtime profiles require real root')
     def test_root_owned_user_profile_in_alt_sticky_runtime_directory_is_readable(self):
         self.run_program('''
@@ -245,6 +357,9 @@ class RegistryProfileTests(unittest.TestCase):
             home = Path('/tmp/target-home')
             userdb = home / '.config/dconf/user'
             StorageWriter(db_path=userdb).write({branch: {'shared': 'user override'}}).compile()
+            (userdb.parent / 'user.d' / 'typed').write_text(
+                '[' + branch + ']\\ncount=uint32 2\\n')
+            StorageWriter(db_path=userdb).compile()
             for directory in (home, home / '.config', userdb.parent):
                 directory.chmod(0o755)
                 os.chown(directory, account.pw_uid, account.pw_gid)
@@ -277,7 +392,17 @@ class RegistryProfileTests(unittest.TestCase):
                     pass
                 else:
                     raise AssertionError('root accepted user-controlled registry input')
+                # The unpacked count is equal but the native type is different.
                 StorageWriter('policy').write({'Locks/' + branch: {'shared': 1}}).compile()
+                Path('/etc/dconf/db/policy').chmod(0o644)
+                try:
+                    RegistryProfileView(Dconf_registry, uid=account.pw_uid)
+                except PermissionError:
+                    pass
+                else:
+                    raise AssertionError('root accepted a mismatched type')
+                locks = {'Locks/' + branch: {'shared': 1, 'count': 1}}
+                StorageWriter('policy').write(locks).compile()
                 Path('/etc/dconf/db/policy').chmod(0o644)
                 view = RegistryProfileView(Dconf_registry, uid=account.pw_uid)
                 assert view.get_key_value(branch + '/shared') == 'policy'
