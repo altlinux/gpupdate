@@ -104,6 +104,24 @@ class ApplicationPreflightError(RuntimeError):
     """Independent phases may finish, but the invocation must report failure."""
 
 
+def _early_policy_diagnostics(results):
+    lines = []
+    for result in results:
+        # Arbitrary result.error strings can include policy values and paths.
+        detail = result.metadata.get('policy_diagnostic')
+        if result.status not in ('failed', 'partial') or not isinstance(detail, str) or not detail:
+            continue
+        label = result.name if isinstance(result.name, str) else 'Early plugin'
+        name = ''.join(char for char in label[:80] if char.isprintable())
+        detail = ''.join(char if char.isprintable() else ' ' for char in detail[:320])
+        line = f'{name}: {detail}'
+        if line not in lines:
+            lines.append(line)
+        if len(lines) == 8:
+            break
+    return lines
+
+
 class _BlockedApplier:
     def __init__(self, name, detail):
         self.name, self.detail = name, detail
@@ -320,6 +338,7 @@ class frontend_manager:
         '''
         Decide which appliers to run.
         '''
+        early_results = ()
         try:
             options = ({'registry_view': self._registry_view}
                        if getattr(self, '_registry_view', None) is not None else {})
@@ -327,7 +346,8 @@ class frontend_manager:
                                    phase='before_packages',
                                    plugins_disabled=getattr(self, 'plugins_disabled', False), **options)
             early.run()
-            self.results.extend(early.results)
+            early_results = tuple(early.results)
+            self.results.extend(early_results)
             self._packages_ready = early.packages_ready
         except Exception as exc:
             self._packages_ready = False
@@ -338,7 +358,9 @@ class frontend_manager:
         else:
             self.user_apply()
         if not self._packages_ready:
-            raise ApplicationPreflightError('Early plugin prerequisites are not ready; Packages blocked')
+            diagnostics = _early_policy_diagnostics(early_results)
+            diagnostics.append('Early plugin prerequisites are not ready; Packages blocked')
+            raise ApplicationPreflightError('\n'.join(diagnostics))
         if self.blocked_appliers:
             raise ApplicationPreflightError('Original-state capture failed; affected handlers were not applied')
         if any(result.name in ('package', 'package_user') and result.status == 'failed'

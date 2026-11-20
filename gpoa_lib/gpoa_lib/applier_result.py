@@ -79,7 +79,9 @@ class ApplierResult:
     error : str or None
         Error message when ``status`` is ``'failed'``.
     metadata : dict
-        Arbitrary extra information (e.g. file counts, timing).
+        Arbitrary extra information (e.g. file counts, timing). The optional
+        ``policy_diagnostic`` is safe for display to the invoking user and must
+        not include raw policy values or exception text from backends.
     '''
     name: str
     status: str

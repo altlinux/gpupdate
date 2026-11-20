@@ -221,6 +221,8 @@ class gpoa_controller:
                         if self._frontend_error is not None:
                             raise self._frontend_error
                         log('D333', {'elapsed': round(t.elapsed, 3)})
+                    except ApplicationPreflightError:
+                        raise
                     except Exception as exc:
                         logdata = dict({'message': str(exc)})
                         # In case we're handling "E3" - it means that
@@ -333,7 +335,6 @@ class gpoa_controller:
             appl.apply_parameters()
         except ApplicationPreflightError as exc:
             self._frontend_error = exc
-            log('E4', {'message': str(exc)})
         except Exception as exc:
             logdata = dict({'message': str(exc)})
             einfo = geterr()
@@ -359,9 +360,14 @@ def main():
     set_trust_info_callback(Dconf_registry.set_info)
 
     controller = gpoa_controller()
-    controller.run()
+    try:
+        controller.run()
+    except ApplicationPreflightError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    return 0
 
 if __name__ == "__main__":
     default_handler = signal.getsignal(signal.SIGINT)
     signal.signal(signal.SIGINT, signal_handler)
-    main()
+    sys.exit(main())

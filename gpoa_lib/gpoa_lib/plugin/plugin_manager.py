@@ -194,6 +194,10 @@ class plugin_manager:
                 result.metadata.update(readiness_context='machine', read_only=True,
                                        readiness_status=report.status)
                 result.metadata[field] = True
+            else:
+                detail = report.metadata.get('policy_diagnostic')
+                if isinstance(detail, str):
+                    result.metadata['policy_diagnostic'] = detail
         except Exception:
             pass  # Do not leak policy values, private paths or backend diagnostics.
         return result
