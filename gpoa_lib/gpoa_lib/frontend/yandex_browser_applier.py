@@ -21,7 +21,8 @@ import os
 
 from ..util.logging import log
 from ..util.util import is_machine_name
-from ..util.browser_policy import browser_policy_values, is_json_object, saved_json_value
+from ..util.browser_policy import (browser_policy_documents, is_json_object,
+                                   restore_browser_value, saved_json_value)
 from ..util.atomic_files import publish_files
 
 from .applier_frontend import applier_frontend, check_enabled
@@ -60,12 +61,8 @@ class yandex_browser_applier(applier_frontend):
         destfile = os.path.join(self.__managed_policies_path, 'policies.json')
 
         destfilerec = os.path.join(self.__recommended_policies_path, 'policies.json')
-        managed = {key: value for key, value in self.policies_json.items() if key != 'Recommended'}
-        original = getattr(self, 'original_policies', {})
-        restored = {key: value for key, value in original.items() if key != 'Recommended'}
-        restored.update(browser_policy_values(managed))
-        recommended = dict(original.get('Recommended', {}))
-        recommended.update(browser_policy_values(self.policies_json.get('Recommended', {})))
+        restored, recommended = browser_policy_documents(
+            self.policies_json, getattr(self, 'original_policies', {}))
         prepared = {destfile: json.dumps(restored).encode('utf-8'),
                     destfilerec: json.dumps(recommended).encode('utf-8')}
         publish_files(prepared)
@@ -178,10 +175,7 @@ class yandex_browser_applier(applier_frontend):
                 #creating a nested dictionary from elements
                 saved, original = saved_json_value(it_data.data)
                 if saved:
-                    branch = originals
-                    for part in parts[:-1]:
-                        branch = branch.setdefault(part, {})
-                    branch[parts[-1]] = original
+                    restore_browser_value(originals, parts, original)
                     continue
                 for part in parts[:-1]:
                     branch = branch.setdefault(part, {})

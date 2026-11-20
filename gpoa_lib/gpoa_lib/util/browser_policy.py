@@ -68,3 +68,20 @@ def saved_json_value(value):
             value[0] == 'gpoa-json-v1' and isinstance(value[1], str)):
         return True, json.loads(value[1])
     return False, None
+
+
+def browser_policy_documents(policy, original):
+    """Overlay browser assignments on independently typed OS originals."""
+    managed = {key: value for key, value in original.items() if key != 'Recommended'}
+    managed.update(browser_policy_values({key: value for key, value in policy.items()
+                                         if key != 'Recommended'}))
+    recommended = dict(original.get('Recommended', {}))
+    recommended.update(browser_policy_values(policy.get('Recommended', {})))
+    return managed, recommended
+
+
+def restore_browser_value(tree, parts, value):
+    """Place a typed original in the tree without interpreting it as policy."""
+    for part in parts[:-1]:
+        tree = tree.setdefault(part, {})
+    tree[parts[-1]] = value
