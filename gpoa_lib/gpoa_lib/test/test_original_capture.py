@@ -206,6 +206,24 @@ class OriginalCaptureTests(unittest.TestCase):
             assert capture.user_alias_conflict(RegistryProfileView(Dconf_registry, contextual=True)) is None
         ''')
 
+    def test_disabled_windows_mapping_cannot_suppress_a_user_reset(self):
+        self.run_program('''
+            from gpoa_lib.storage.original_state import OriginalRequest
+            store = OriginalStateStore(1001)
+            windows = 'Software/Policies/Microsoft/Windows/Control Panel/Desktop'
+            direct = GSETTINGS + '/org.mate.screensaver.idle-activation-enabled'
+            resource = 'gsettings:org.mate.screensaver:idle-activation-enabled'
+            store.capture([OriginalRequest(direct, resource, lambda: None,
+                                           (windows + '/ScreenSaveActive',))])
+            flags['GSettingsApplierUser'] = 1
+            for enabled in (1, 0):
+                flags['WindowsPoliciesMapping'] = enabled
+                selected = view({settings: flags, windows: {'ScreenSaveActive': 1}})
+                capture = OriginalCapture(selected, store, uid=1001)
+                expected = [] if enabled else [('org.mate.screensaver', 'idle-activation-enabled')]
+                assert capture.user_resets(selected) == expected
+        ''')
+
     def test_machine_capture_ignores_unavailable_policy_keys_like_the_writer(self):
         self.run_program('''
             import os, subprocess
