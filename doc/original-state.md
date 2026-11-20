@@ -134,6 +134,9 @@ Early plugins are statically assigned to before_packages or after_appliers.
 RequiredPluginsBeforePackages is separate from PluginsList. Missing, disabled,
 failed or incomplete required plugins block Packages but not independent
 handlers. An unrelated late plugin must not block the early barrier.
+An optional early plugin can explicitly report rejected policy rows as a
+partial result without blocking Packages, provided no operation failed. This
+does not satisfy a required plugin or suppress configuration and state errors.
 
 Source is a mandatory release acceptance item. Passing core/plugin tests is not
 release acceptance: the target p11 system still needs supported installed
