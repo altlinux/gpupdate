@@ -157,3 +157,5 @@ legacy mode it captures the trusted `policy` or `policy<UID>` database instead.
 The helper does not reopen policy. It refreshes APT indexes, blocking actions on
 nonzero exit, stderr diagnostics or timeout. Async launch is not completion;
 synchronous helper failure makes the CLI fail after independent handlers run.
+An exit of zero alone does not prove that ALT APT revalidated a warm cache
+against the current vendor key. Treat that as a separate release check.

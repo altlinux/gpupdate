@@ -164,7 +164,8 @@ class plugin_manager:
 
         Compliance alone is not a prerequisite receipt. The checker must
         explicitly confirm configuration readiness or legacy package readiness.
-        Packages still verifies fresh authenticated indexes before installation.
+        Packages still refreshes indexes before installation. This status does
+        not show whether APT revalidated a cached index under its current key.
         No privilege elevation or User-source fallback is permitted here.
         """
         result = ApplierResult.failed(name, 'Machine prerequisite did not confirm Packages readiness')
