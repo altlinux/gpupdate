@@ -360,6 +360,8 @@ class OriginalCapture:
         if self.uid is None:
             return []
         data = {path.casefold() for path in _flat(storage)}
+        if not check_windows_mapping_enabled(storage):
+            data.difference_update(alias.casefold() for alias in WINDOWS_GSETTINGS)
         result = []
         for resource, record in self.store.records().items():
             if resource.startswith('gsettings:') and record['status'] == 'absent':
