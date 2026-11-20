@@ -1008,7 +1008,10 @@ def _collect_ca_entry(entry, values):
         if entry.valuename.casefold().startswith('**del'):
             return
         if path == branch and entry.type == REG_SZ and type(entry.data) is str:
-            values.setdefault('anchors', []).extend((entry.valuename, entry.data))
+            # Copying a one-line Base64 value can include its final line ending.
+            # Leave embedded breaks and other characters for strict validation.
+            ending = '\r\n' if entry.data.endswith('\r\n') else '\n'
+            values.setdefault('anchors', []).extend((entry.valuename, entry.data.removesuffix(ending)))
         else:
             values['invalid'] = True
 
