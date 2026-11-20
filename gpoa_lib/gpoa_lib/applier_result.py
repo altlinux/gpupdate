@@ -82,6 +82,9 @@ class ApplierResult:
         Arbitrary extra information (e.g. file counts, timing). The optional
         ``policy_diagnostic`` is safe for display to the invoking user and must
         not include raw policy values or exception text from backends.
+        ``optional_policy_skips=True`` marks a partial result containing only
+        successful operations and rejected input rows, never execution errors.
+        Such a result still blocks Packages when that plugin is required.
     '''
     name: str
     status: str

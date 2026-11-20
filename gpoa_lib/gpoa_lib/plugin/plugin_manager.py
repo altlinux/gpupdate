@@ -68,10 +68,17 @@ class plugin_manager:
                     not result.failed_count and not result.skipped_count and
                     result.metadata.get('packages_ready',
                                         result.metadata.get('configuration_ready', True)) is True)
+
+        def allows_packages(result):
+            return (result.status == 'skipped' or ready(result) or
+                    (result.status == 'partial' and not result.error and not result.failed_count and
+                     result.skipped_count > 0 and 'packages_ready' not in result.metadata and
+                     result.metadata.get('optional_policy_skips') is True))
+
         return (self._ran and not self._requirements_invalid and
                 all(name in self._early_outcomes and ready(self._early_outcomes[name])
                     for name in self.required_before_packages) and
-                all(ready(result) for result in self.results if result.status != 'skipped'))
+                all(allows_packages(result) for result in self.results))
 
     def get_dict_dconf_db(self):
         if self._registry_view is not None:

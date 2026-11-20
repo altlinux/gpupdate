@@ -16,6 +16,8 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import sys
+
 from storage import registry_factory
 from storage.fs_file_cache import fs_file_cache
 from util.logging import log
@@ -357,10 +359,12 @@ class frontend_manager:
             self.machine_apply()
         else:
             self.user_apply()
+        diagnostics = _early_policy_diagnostics(early_results)
         if not self._packages_ready:
-            diagnostics = _early_policy_diagnostics(early_results)
             diagnostics.append('Early plugin prerequisites are not ready; Packages blocked')
             raise ApplicationPreflightError('\n'.join(diagnostics))
+        for diagnostic in diagnostics:
+            print('Warning: ' + diagnostic, file=sys.stderr)
         if self.blocked_appliers:
             raise ApplicationPreflightError('Original-state capture failed; affected handlers were not applied')
         if any(result.name in ('package', 'package_user') and result.status == 'failed'
