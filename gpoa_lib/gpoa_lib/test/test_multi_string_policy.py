@@ -11,6 +11,43 @@ from gpoa_lib.test import test_storage_writer_native as native
 class MultiStringPolicyTests(unittest.TestCase):
     run_program = native.StorageWriterNativeTests.run_program
 
+    def test_strict_compile_preserves_live_sources_locks_and_database_on_diagnostics(self):
+        self.run_program('''
+from pathlib import Path
+from subprocess import CompletedProcess
+from unittest.mock import patch
+from gpoa_lib.storage.dconf_registry import create_dconf_ini_file
+branch = 'Software/Example/Policy'
+for uid in (None, 1001):
+    suffix = '' if uid is None else str(uid)
+    db = Path('/etc/dconf/db/policy' + suffix)
+    directory = db.with_suffix('.d')
+    ini = directory / (db.name + '.ini')
+    lock = directory / 'locks' / (directory.name + '.pol')
+    old = {branch: {'Old': 1}, 'Locks/' + branch: {'Old': 1}}
+    create_dconf_ini_file(str(ini), old, uid, strict=True)
+    foreign = directory / 'administrator.ini'
+    foreign.write_text('[Software/Example/Manual]\\nKey=1\\n')
+    paths = (db, ini, lock, foreign)
+    before = [path.read_bytes() for path in paths]
+    updated = {branch: {'New': 2}, 'Locks/' + branch: {'New': 1}}
+    with patch('gpoa_lib.storage.policy_publication.subprocess.run',
+               return_value=CompletedProcess([], 0, b'', b'compiler diagnostic')):
+        try:
+            create_dconf_ini_file(str(ini), updated, uid, strict=True)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError('dconf diagnostic was ignored')
+    assert [path.read_bytes() for path in paths] == before
+    create_dconf_ini_file(str(ini), updated, uid, strict=True)
+    result = StorageAdapter.from_dconf_path(db).get_dict()
+    assert result[branch] == {'New': 2}, result
+    assert result['Software/Example/Manual'] == {'Key': 1}, result
+    assert lock.read_text() == '/Software/Example/Policy/New\\n'
+    assert foreign.read_bytes() == before[-1]
+''')
+
     def test_binary_registry_policy_round_trip_preserves_each_source_line(self):
         self.run_program('''
 from pathlib import Path
