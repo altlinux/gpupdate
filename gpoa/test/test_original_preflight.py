@@ -1,5 +1,7 @@
 """Capture failure prevents construction/writes but not independent handlers."""
 
+from contextlib import redirect_stderr
+import io
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -8,6 +10,23 @@ from gpoa_lib.applier_result import ApplierResult
 
 
 class OriginalPreflightTests(TestCase):
+    def test_optional_rejection_warns_without_blocking_packages(self):
+        packages = Mock()
+        packages.apply.return_value = ApplierResult.applied('package')
+        partial = ApplierResult('CertificatesApplier', 'partial',
+                                metadata={'policy_diagnostic': 'CA row 1: invalid name'})
+        early = Mock(packages_ready=True, results=[partial])
+        manager = frontend_manager.__new__(frontend_manager)
+        manager.is_machine, manager.username = True, 'fixture'
+        manager.results, manager.blocked_appliers = [], {}
+        manager.machine_appliers = {'package': packages}
+        output = io.StringIO()
+        with patch('frontend.frontend_manager.plugin_manager', return_value=early), \
+                patch('frontend.frontend_manager.is_root', return_value=True), redirect_stderr(output):
+            manager.apply_parameters()
+        self.assertEqual(output.getvalue(), 'Warning: CertificatesApplier: CA row 1: invalid name\n')
+        packages.apply.assert_called_once_with()
+
     def test_early_rejection_shows_only_explicitly_safe_diagnostics(self):
         independent, packages = Mock(), Mock()
         independent.apply.return_value = ApplierResult.applied('independent')

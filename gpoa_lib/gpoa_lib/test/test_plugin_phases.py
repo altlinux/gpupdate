@@ -103,6 +103,24 @@ class PluginPhaseTests(unittest.TestCase):
                     expected = source == EARLY and enabled == 1
                     self.assertEqual(manager.packages_ready, expected)
 
+    def test_only_optional_row_rejections_allow_packages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            entry = root / 'early.py'
+            for outcome, flag, required, ready in (
+                    ('partial', True, [], True), ('partial', True, ['early'], False),
+                    ('partial', False, [], False), ('failed', True, [], False)):
+                with self.subTest(outcome=outcome, flag=flag, required=required):
+                    entry.write_text(EARLY.replace(
+                        'return ApplierResult.applied(self.plugin_name)',
+                        'from gpoa_lib.applier_result import ItemStatus\n'
+                        f'        return ApplierResult(self.plugin_name, {outcome!r}, '
+                        "items=[ItemStatus('row 1', 'add', 'skipped')], "
+                        f"metadata={{'optional_policy_skips': {flag!r}, 'configuration_ready': False}})"))
+                    manager = self.manager(root, {'Plugins': 1, 'RequiredPluginsBeforePackages': required})
+                    manager.run()
+                    self.assertIs(manager.packages_ready, ready)
+
     def test_context_factory_precedes_generic_factory(self):
         from types import SimpleNamespace
         manager = plugin_manager.__new__(plugin_manager)
