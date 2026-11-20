@@ -886,6 +886,8 @@ _CA_BRANCH = 'Software/BaseALT/Policies/Certificates/TrustedCA'
 CA_RECORD_BRANCH = 'Software/BaseALT/Policies/Certificates/ByPolicy'
 CA_RECORD_VALUE = 'AnchorParameters'
 CA_RECORD_FORMAT = '1'
+CA_MANIFEST_BRANCH = 'Software/BaseALT/Policies/Certificates/Transport'
+CA_MANIFEST_VALUE = 'Contributions'
 
 
 def _source_repository_root(path):
@@ -1018,6 +1020,12 @@ def _merge_ca_entries(target, values, policy_name, gpo_info, pathfile):
             CA_RECORD_FORMAT if known and not values.get('invalid') else 'invalid',
             *values.get('anchors', [])])
         _put_gpo_record(target, root, CA_RECORD_VALUE, parameters, policy_name)
+        manifest = target.setdefault(CA_MANIFEST_BRANCH, {}).setdefault(
+            CA_MANIFEST_VALUE, _MultiString(['1']))
+        origin = root.rsplit('/', 1)[-1]
+        if origin not in manifest:
+            manifest.append(origin)
+            manifest[1:] = sorted(manifest[1:])
 
 
 def _merge_source_repositories(target, records, policy_name, gpo_info, pathfile):

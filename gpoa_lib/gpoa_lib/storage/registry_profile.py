@@ -18,7 +18,8 @@ import tempfile
 import time
 import uuid
 
-from .dconf_registry import (PregDconf, find_preg_type, decode_dconf_path, decode_dconf_segment,
+from .dconf_registry import (CA_MANIFEST_BRANCH, CA_MANIFEST_VALUE,
+                             PregDconf, find_preg_type, decode_dconf_path, decode_dconf_segment,
                              filter_dict_keys, flatten_dictionary, gplist)
 from .policy_source import normalize_path, within_branch
 from .storage_adapter import StorageAdapter
@@ -435,11 +436,20 @@ class RegistryProfileView:
                 path = Path('/etc/dconf/db/policy')
                 managed = (self._storage.get_dictionary_from_dconf_file_db(strict=True)
                            if path.exists() or path.is_symlink() else {})
-                return self._overlay(managed, self._machine_registry)
+                return self._plugin_snapshot(managed, self._machine_registry)
             # Cross-target GPP/ownership dependencies retain their legacy source.
             return self._storage.get_policy_data(uid)
         managed = self._storage.get_dictionary_from_dconf_file_db(uid, strict=True)
-        return self._overlay(managed)
+        return self._plugin_snapshot(managed)
+
+    def _plugin_snapshot(self, managed, registry=None):
+        data = self._overlay(managed, registry)
+        if (CA_MANIFEST_BRANCH in managed and
+                data.get(CA_MANIFEST_BRANCH) != managed[CA_MANIFEST_BRANCH]):
+            # A lock must not silently downgrade a modern CA snapshot to the
+            # legacy flat reader, even when it hides every contribution.
+            data[CA_MANIFEST_BRANCH] = {CA_MANIFEST_VALUE: ['invalid']}
+        return data
 
     @property
     def global_registry_dict(self):
