@@ -919,19 +919,17 @@ def _load_source_repository(entry, records):
     root = _source_repository_root(path)
     if root is None:
         return False
+    if entry.valuename.casefold().startswith('**del'):
+        return True
     values = records.setdefault(root, {})
     suffix = path[len(root):].casefold()
     if suffix == '/directories':
         rows = values.setdefault('Directories', _MultiString())
-        if entry.valuename.casefold().startswith('**del'):
-            return True
         if entry.type != REG_SZ or type(entry.data) is not str:
             values['Invalid'] = 1
         else:
             rows.extend((entry.valuename, entry.data))
     elif not suffix:
-        if entry.valuename.casefold().startswith('**del'):
-            return True
         field = {'enabled': 'Enabled', 'url': 'URL', 'vendor': 'Vendor'}.get(
             entry.valuename.casefold())
         expected = REG_DWORD if field == 'Enabled' else REG_SZ
