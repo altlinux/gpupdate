@@ -1133,15 +1133,29 @@ def load_preg_dconf(pregfile, pathfile, policy_name, username, gpo_info):
 
 
 def create_dconf_ini_file(filename, data, uid=None, nodomain=None, *, strict=False):
+    if strict:
+        from .policy_publication import publish_policy
+        publish_policy(Path(filename), data, append=bool(nodomain))
+        log('D209', {'path': filename})
+        return
     with open(filename, 'a' if nodomain else 'w') as file:
         write_ini_sections(file, data)
     logdata = {'path': filename}
     log('D209', logdata)
     create_dconf_file_locks(filename, data)
-    if strict:
-        Dconf_registry.dconf_update(uid, strict=True)
-    else:
-        Dconf_registry.dconf_update(uid)
+    Dconf_registry.dconf_update(uid)
+
+
+def _policy_lock_path(filename):
+    directory = Path(filename).parent
+    return directory / 'locks' / (directory.name.removesuffix(INI_EXTENSION) + POL_EXTENSION)
+
+
+def _write_policy_locks(stream, data):
+    for key in get_keys_dconf_locks(data):
+        key = encode_dconf_path(key)
+        if key:
+            stream.write('/' + key.lstrip('/') + '\n')
 
 
 def create_dconf_file_locks(filename_ini, data):
@@ -1151,24 +1165,10 @@ def create_dconf_file_locks(filename_ini, data):
     :param filename_ini: Path to the ini file (str)
     :param data: Dictionary containing configuration data
     """
-    # Extract the path parts up to the directory of the ini file
-    tmp_lock = filename_ini.split('/')[:-1]
-
-    # Construct the path to the lock file
-    base_name = tmp_lock[-1].removesuffix(INI_EXTENSION)
-    file_lock = '/'.join(tmp_lock + ['locks', base_name + POL_EXTENSION])
-
-    # Create an empty lock file
+    file_lock = _policy_lock_path(filename_ini)
     touch_file(file_lock)
-
-    # Open the lock file for writing
-    with open(file_lock, 'w') as file:
-        # Iterate over all lock keys obtained from the data
-        for key_lock in get_keys_dconf_locks(data):
-            key = encode_dconf_path(key_lock)
-            if key and key[0] != '/':
-                key = '/' + key
-            file.write(f'{key}\n')
+    with file_lock.open('w') as file:
+        _write_policy_locks(file, data)
 
 def get_keys_dconf_locks(data):
     """

@@ -10,7 +10,7 @@ import stat
 import tempfile
 
 
-def publish_files(contents, mode=0o644, expected=None):
+def publish_files(contents, mode=0o644, expected=None, *, preserve_times=True):
     paths = {Path(path).resolve(): data for path, data in contents.items()}
     if len(paths) != len(contents):
         raise ValueError('Publication destinations must be distinct')
@@ -38,6 +38,8 @@ def publish_files(contents, mode=0o644, expected=None):
                 os.fsync(stream.fileno())
             if old:
                 shutil.copystat(path, temporary)
+                if not preserve_times:
+                    os.utime(temporary)
                 fd, backup = tempfile.mkstemp(prefix='.gpupdate-old-', dir=path.parent)
                 os.close(fd)
                 os.unlink(backup)
@@ -45,7 +47,11 @@ def publish_files(contents, mode=0o644, expected=None):
                 backups[path] = backup
         try:
             for filename, original in (expected or {}).items():
-                if Path(filename).read_bytes() != original:
+                try:
+                    current = Path(filename).read_bytes()
+                except FileNotFoundError:
+                    current = None
+                if current != original:
                     raise RuntimeError('Publication destination changed during preparation')
             for path, temporary in stages.items():
                 os.replace(temporary, path)
