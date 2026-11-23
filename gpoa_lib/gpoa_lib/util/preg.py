@@ -100,7 +100,9 @@ class entry:
         self.valuename = e_valuename
         self.type = e_type
         self.data = e_data
-        logdata = {'keyname': self.keyname, 'valuename': self.valuename, 'type': self.type, 'data': self.data}
+        logged_data = f'<{len(e_data)} bytes>' if isinstance(e_data, bytes) else e_data
+        logdata = {'keyname': self.keyname, 'valuename': self.valuename,
+                   'type': self.type, 'data': logged_data}
         log('D22', logdata)
 
 class pentries:
@@ -114,4 +116,3 @@ def preg2entries(preg_obj):
         entry_obj = entry(elem.keyname, elem.valuename, elem.type, elem.data)
         entries.entries.append(entry_obj)
     return entries
-
