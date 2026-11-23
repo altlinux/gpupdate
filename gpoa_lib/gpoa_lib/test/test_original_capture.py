@@ -224,6 +224,55 @@ class OriginalCaptureTests(unittest.TestCase):
                 assert capture.user_resets(selected) == expected
         ''')
 
+    def test_user_reset_skips_missing_schemas_and_keys(self):
+        self.run_program('''
+            import os, subprocess
+            from unittest.mock import Mock
+            from gi.repository import Gio
+            from gpoa_lib.frontend.gsettings_applier import gsettings_applier_user
+
+            schemas = Path('/tmp/reset-schemas'); schemas.mkdir()
+            (schemas / 'org.example.Reset.gschema.xml').write_text(
+                '<schemalist><schema id="org.example.Reset" path="/org/example/reset/">'
+                '<key name="current" type="s"><default>"original"</default></key>'
+                '</schema></schemalist>')
+            subprocess.run(['/usr/bin/glib-compile-schemas', str(schemas)], check=True)
+            os.environ.update(GSETTINGS_SCHEMA_DIR=str(schemas), GSETTINGS_BACKEND='memory')
+            settings = Gio.Settings(schema='org.example.Reset')
+            assert settings.set_string('current', 'policy')
+            applier = gsettings_applier_user.__new__(gsettings_applier_user)
+            applier._gsettings_applier_user__windows_mapping_enabled = False
+            applier.gsettings_keys, applier.gsettings = [], Mock()
+            applier.original_resets = [('org.example.Removed', 'key'),
+                                       ('org.example.Reset', 'removed-key'),
+                                       ('org.example.Reset', 'current')]
+            applier.run()
+            assert settings.get_string('current') == 'original'
+            applier.gsettings.apply.assert_called_once_with()
+        ''')
+
+    def test_uppercase_gsettings_alias_winner_reaches_the_applier(self):
+        self.run_program('''
+            from unittest.mock import Mock
+            from gpoa_lib.frontend.gsettings_applier import gsettings_applier_user
+            from gpoa_lib.storage.registry_profile import RegistryPolicyView
+
+            flags.update(GSettingsApplierUser=1, WindowsPoliciesMapping=1)
+            desktop = 'Software/Policies/Microsoft/Windows/Control Panel/Desktop'
+            key = 'org.mate.screensaver.idle-activation-enabled'
+            direct = GSETTINGS.replace('Software/', 'SOFTWARE/')
+            view({settings: flags, desktop: {'ScreenSaveActive': 1}, direct: {key: 0}})
+            selected = RegistryPolicyView(Dconf_registry, contextual=True)
+            assert OriginalCapture(selected, store, uid=1001).prepare_aliases(selected) == {}
+            applier = gsettings_applier_user(selected, Mock(), 'user')
+            applier.gsettings = Mock()
+            applier.run()
+            calls = applier.gsettings.append.call_args_list
+            assert len(calls) == 1, calls
+            assert calls[0].args[:2] == ('org.mate.screensaver', 'idle-activation-enabled')
+            assert calls[0].args[2].unpack() == 0
+        ''')
+
     def test_machine_capture_ignores_unavailable_policy_keys_like_the_writer(self):
         self.run_program('''
             import os, subprocess
