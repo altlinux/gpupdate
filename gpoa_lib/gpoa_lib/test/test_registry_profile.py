@@ -564,7 +564,8 @@ class RegistryProfileTests(unittest.TestCase):
                 return ca(RegistryProfileView(Dconf_registry).get_policy_data())
 
             def explicit():
-                return ca(read_policy_data(registry_profile=True))
+                return ca(read_policy_data(registry_profile=True,
+                                           profile_branches=(WINDOWS_CA_TRANSPORT,)))
 
             published = ca(RegistryPolicyView(Dconf_registry).get_policy_data())
             assert len(published) == 5 and published[:2] == ['1', '1'] and published[-2] == thumbprint
@@ -585,6 +586,23 @@ class RegistryProfileTests(unittest.TestCase):
             # A profile containing only the replacement cannot supply a marker.
             Path('/etc/dconf/profile/system').write_text('system-db:local\\n')
             assert profile() == explicit() == ['invalid']
+        ''')
+
+    def test_plain_profile_sources_do_not_open_off_profile_ca_transport(self):
+        self.run_program('''
+            from gpoa_lib.storage.policy_source import read_policy_data
+            from gpoa_lib.storage.windows_ca_policy import WINDOWS_CA_TRANSPORT
+            branch = 'Software/BaseALT/Policies/Control'
+            Path('/etc/dconf/profile/system').write_text('system-db:local\\n')
+            Path('/etc/dconf/db/policy').write_bytes(b'damaged policy outside the profile')
+            data = read_policy_data(registry_profile=True, profile_branches=(branch,))
+            assert data[branch]['fallback'] == 'local', data
+            try:
+                read_policy_data(registry_profile=True, profile_branches=(WINDOWS_CA_TRANSPORT,))
+            except Exception as exc:
+                assert 'gvdb' in str(exc).lower() or 'gvdb' in type(exc).__name__.lower(), exc
+            else:
+                raise AssertionError('Invalid Machine CA publisher was accepted')
         ''')
 
     def test_frontend_manager_passes_the_view_to_its_real_appliers(self):
