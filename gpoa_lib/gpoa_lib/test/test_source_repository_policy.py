@@ -82,17 +82,22 @@ for rows, expected in (
     ([(branch, 'Enabled', 1)], {'Enabled': 1}),
     ([(branch, 'Enabled', 0)], {'Enabled': 0}),
     ([(branch, 'URL', 'https://incomplete.example.test')], {'URL': 'https://incomplete.example.test'}),
-    ([(branch + '/Directories', '**delvals.', ' ')], {'Directories': []}),
-    ([(branch, '**del.URL', ' ')], {'Invalid': 1}),
+    ([(branch + '/Directories', '**delvals.', ' ')], None),
+    ([(branch, '**del.URL', ' ')], None),
     ([(branch, 'Enabled', 0), (branch, '**del.URL', ' '),
-      (branch + '/Directories', '**del.x86_64', ' ')], {'Enabled': 0, 'Directories': []}),
+      (branch + '/Directories', '**del.x86_64', ' ')], {'Enabled': 0}),
 ):
     Dconf_registry.reset(); load(form(), 1); load(form('https://second.example.test'), 2)
     other = Dconf_registry.global_registry_dict[two]
     load(rows, 1)
-    assert Dconf_registry.global_registry_dict[one] == compiled(expected)
-    assert Dconf_registry.global_registry_dict[two] == other
+    data = Dconf_registry.global_registry_dict
+    if expected is None:
+        assert one not in data and 'Source/' + one not in data, data
+    else:
+        assert data[one] == compiled(expected), data
+    assert data[two] == other
 Dconf_registry.reset(); load(form('https://second.example.test'), 2)
+load([(branch, '**del.URL', ' ')], 1)
 assert one not in Dconf_registry.global_registry_dict and two in Dconf_registry.global_registry_dict
 ''')
 
