@@ -525,6 +525,67 @@ class RegistryProfileTests(unittest.TestCase):
             assert legacy.results == []
         ''')
 
+    def test_windows_ca_snapshot_obeys_effective_mapping_without_accepting_other_layers(self):
+        self.run_program('''
+            import sys
+            from types import SimpleNamespace
+            import gpoa_lib
+            from gpoa_lib.storage.dconf_registry import load_preg_dconf
+            from gpoa_lib.storage.policy_source import read_policy_data
+            from gpoa_lib.storage.registry_profile import RegistryPolicyView
+            from gpoa_lib.storage.windows_ca_policy import (
+                WINDOWS_CA_ROOT, WINDOWS_CA_TRANSPORT, WINDOWS_CA_VALUE,
+            )
+            source_root = Path(gpoa_lib.__file__).resolve().parents[2]
+            sys.path[:0] = [str(source_root), str(source_root / 'gpoa')]
+            from backend import save_dconf_without_previous
+
+            settings = 'Software/BaseALT/Policies/GPUpdate'
+            flag = 'WindowsPoliciesMapping'
+            origin = SimpleNamespace(name='10000000-0000-0000-0000-000000000001',
+                                     cache_source='test.example')
+            Dconf_registry.reset()
+            thumbprint = 'a' * 40
+            entries = [SimpleNamespace(keyname=WINDOWS_CA_ROOT + '/' + thumbprint,
+                                       valuename='Blob', type=3, data=b'public fixture'),
+                       SimpleNamespace(keyname=settings, valuename=flag, type=4, data=1),
+                       SimpleNamespace(keyname=WINDOWS_CA_TRANSPORT, valuename=WINDOWS_CA_VALUE,
+                                       type=1, data='forged from Registry.pol')]
+            for _ in range(2):
+                load_preg_dconf(SimpleNamespace(entries=entries), 'Machine/Registry.pol',
+                               'Test GPO', None, origin)
+            save_dconf_without_previous('fixture-machine', True, strict=True, update_profile=False)
+
+            def ca(data):
+                return data[WINDOWS_CA_TRANSPORT][WINDOWS_CA_VALUE]
+
+            def profile():
+                return ca(RegistryProfileView(Dconf_registry).get_policy_data())
+
+            def explicit():
+                return ca(read_policy_data(registry_profile=True))
+
+            published = ca(RegistryPolicyView(Dconf_registry).get_policy_data())
+            assert len(published) == 5 and published[:2] == ['1', '1'] and published[-2] == thumbprint
+            assert profile() == published == explicit()
+
+            local = StorageWriter('local')
+            local.clear().write({settings: {flag: 0}, 'Locks/' + settings: {flag: 1}}).compile()
+            assert profile() == explicit() == ['1', '0', *published[2:]]
+            assert ca(RegistryPolicyView(Dconf_registry).get_policy_data()) == published
+
+            local.clear().write({'Locks/' + settings: {flag: 1}}).compile()
+            assert profile() == explicit() == ['1', 'invalid-mapping', *published[2:]]
+
+            local.clear().write({WINDOWS_CA_TRANSPORT: {WINDOWS_CA_VALUE: ['1', '0']},
+                                 'Locks/' + WINDOWS_CA_TRANSPORT: {WINDOWS_CA_VALUE: 1}}).compile()
+            assert profile() == explicit() == ['invalid']
+
+            # A profile containing only the replacement cannot supply a marker.
+            Path('/etc/dconf/profile/system').write_text('system-db:local\\n')
+            assert profile() == explicit() == ['invalid']
+        ''')
+
     def test_frontend_manager_passes_the_view_to_its_real_appliers(self):
         self.run_program('''
             import gpoa_lib
