@@ -9,6 +9,26 @@ from gpoa_lib.frontend.appliers.gsettings import system_gsettings
 
 
 class GSettingsLocksTest(unittest.TestCase):
+    def test_override_preserves_a_literal_percent(self):
+        from gi.repository import GLib
+        from gpoa_lib.frontend.appliers.gsettings import system_gsetting
+
+        with TemporaryDirectory() as root:
+            path = Path(root)
+            settings = system_gsettings(str(path / 'override'))
+            settings._system_gsettings__path_local_dir = str(path / 'local')
+            settings._system_gsettings__path_locks = str(path / 'locks')
+            settings._system_gsettings__path_profile = str(path / 'profile')
+            value = GLib.Variant('s', '100%')
+            settings.gsettings = [
+                system_gsetting('org.example.Test', 'text', value, lock=False)]
+            with patch('gpoa_lib.frontend.appliers.gsettings.GLib', GLib), \
+                    patch('gpoa_lib.frontend.appliers.gsettings.Gio') as gio:
+                gio.Settings.return_value.get_value.return_value = value
+                gio.Settings.return_value.get_property.return_value = '/org/example/test/'
+                settings.apply()
+            self.assertIn("text = '100%'", (path / 'override').read_text())
+
     def test_lock_changes_are_independent_of_schema(self):
         with TemporaryDirectory() as root:
             path = Path(root)
