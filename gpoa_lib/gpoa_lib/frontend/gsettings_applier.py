@@ -294,10 +294,16 @@ class gsettings_applier_user(DualContextApplier):
         else:
             log('D84')
 
-        for schema, key in getattr(self, 'original_resets', ()):
-            settings = Gio.Settings(schema=schema)
-            settings.reset(key)
-            settings.sync()
+        resets = getattr(self, 'original_resets', ())
+        if resets:
+            source = Gio.SettingsSchemaSource.get_default()
+            for schema, key in resets:
+                definition = source.lookup(schema, True) if source is not None else None
+                if definition is None or not definition.get_path() or not definition.has_key(key):
+                    continue
+                settings = Gio.Settings.new_full(definition, None, None)
+                settings.reset(key)
+            Gio.Settings.sync()
 
         # Calculate all configured gsettings
         for setting in self.gsettings_keys:
