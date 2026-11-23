@@ -128,3 +128,23 @@ class StrictRetrievalTests(unittest.TestCase):
             controller.start_frontend.assert_not_called()
             controller.start_plugins.assert_not_called()
             backend.close.assert_called_once_with()
+
+    def test_only_authoritative_machine_runs_publish_windows_ca_snapshots(self):
+        for nodomain in (False, True):
+            with self.subTest(nodomain=nodomain):
+                module, controller = cleanup.BackendCleanupTest()._controller()
+                controller.registry_view_mode = 'profile'
+                controller._gpoa_controller__args.nodomain = nodomain
+                controller.prepare_original_history = Mock()
+                controller.prepare_registry_view = Mock()
+                controller.prepare_originals = Mock()
+                controller.start_frontend = Mock()
+                controller.start_plugins = Mock()
+                with patch.object(module, 'is_root', return_value=True), \
+                        patch.object(module, 'backend_factory', return_value=Mock()), \
+                        patch.object(module, 'save_dconf') as initial, \
+                        patch.object(module, 'save_dconf_without_previous') as final:
+                    controller.start_backend()
+                for save in (initial, final):
+                    self.assertFalse(save.call_args.args[2], 'modern views replace local input')
+                    self.assertIs(save.call_args.kwargs.get('complete_machine', False), not nodomain)

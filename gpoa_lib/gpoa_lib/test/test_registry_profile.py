@@ -554,7 +554,8 @@ class RegistryProfileTests(unittest.TestCase):
             for _ in range(2):
                 load_preg_dconf(SimpleNamespace(entries=entries), 'Machine/Registry.pol',
                                'Test GPO', None, origin)
-            save_dconf_without_previous('fixture-machine', True, strict=True, update_profile=False)
+            save_dconf_without_previous('fixture-machine', True, strict=True,
+                                        update_profile=False, complete_machine=True)
 
             def ca(data):
                 return data[WINDOWS_CA_TRANSPORT][WINDOWS_CA_VALUE]
