@@ -615,3 +615,19 @@ class RegistryProfileTests(unittest.TestCase):
             assert writer.cifsacl_disable is True
             assert writer.drives == []
         ''')
+
+    def test_empty_machine_view_does_not_suppress_user_polkit_rules(self):
+        self.run_program('''
+            from types import SimpleNamespace
+            from gpoa_lib.frontend.polkit_applier import polkit_applier_user
+
+            branch = 'Software/BaseALT/Policies/Polkit'
+            deny = 'Software/Policies/Microsoft/Windows/RemovableStorageDevices'
+            Dconf_registry.global_registry_dict = {
+                branch: {'org.example.user-only': 'No'}, deny: {'Deny_All': 1}}
+            instance = polkit_applier_user.__new__(polkit_applier_user)
+            instance.storage = SimpleNamespace(
+                _contextual=True, get_policy_data=lambda: {})
+            assert instance._get_machine_polkit_actions() == set()
+            assert not instance._machine_defines_deny_all()
+        ''')
