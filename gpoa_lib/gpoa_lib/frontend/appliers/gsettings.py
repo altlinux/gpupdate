@@ -75,7 +75,7 @@ class system_gsettings:
             log('D150', logdata)
 
     def apply(self):
-        config = configparser.ConfigParser()
+        config = configparser.ConfigParser(interpolation=None)
         self.locks = []
         touched = set(getattr(self, 'historical_paths', ()))
 
