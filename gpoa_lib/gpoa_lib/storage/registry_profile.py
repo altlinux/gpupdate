@@ -25,6 +25,8 @@ from .dconf_registry import (CA_MANIFEST_BRANCH, CA_MANIFEST_VALUE,
                              filter_dict_keys, flatten_dictionary, gplist)
 from .policy_source import normalize_path, within_branch
 from .storage_adapter import StorageAdapter
+from .windows_ca_policy import (WINDOWS_CA_TRANSPORT, WINDOWS_CA_VALUE,
+                                project_windows_ca_snapshot, without_windows_ca_snapshot)
 
 
 _EXCLUDED = ('Software/BaseALT/Policies/Preferences',
@@ -418,7 +420,20 @@ def _read_profile(profile, uid, timeout, *, worker=False, _variants=None, _layer
     return result
 
 
-def read_registry_profile(uid=None, *, timeout=30, _worker=False, _variants=None, _layers=None):
+def _managed_windows_ca():
+    """Read only the transport value from the publisher's trusted database."""
+    path = Path('/etc/dconf/db/policy')
+    if not path.exists() and not path.is_symlink():
+        return {}
+    from gi.repository import GLib, Gvdb
+    contents = _read_file(path, 64 * 1024 * 1024)
+    table = Gvdb.Table.new_from_bytes(GLib.Bytes.new(contents), False)
+    value = table.get_value('/' + WINDOWS_CA_TRANSPORT + '/' + WINDOWS_CA_VALUE)
+    return {} if value is None else {WINDOWS_CA_TRANSPORT: {WINDOWS_CA_VALUE: value.unpack()}}
+
+
+def read_registry_profile(uid=None, *, timeout=30, _worker=False, _variants=None, _layers=None,
+                          _plugin_source=False):
     """Capture registry parameters without consulting mutable GPO storage.
 
     Status calls this only after establishing the worker's target identity.
@@ -426,7 +441,12 @@ def read_registry_profile(uid=None, *, timeout=30, _worker=False, _variants=None
     """
     profile = (Path('/etc/dconf/profile/system') if uid is None
                else Path('/run/dconf/user') / str(uid))
-    return _read_profile(profile, uid, timeout, worker=_worker, _variants=_variants, _layers=_layers)
+    values = _read_profile(profile, uid, timeout, worker=_worker, _variants=_variants, _layers=_layers)
+    if uid is None and _plugin_source:
+        # Explicit SDK runs must not use a stale or substituted transport, or
+        # bypass the effective opt-in observed by ordinary Machine applies.
+        project_windows_ca_snapshot(_managed_windows_ca(), values)
+    return values
 
 
 def read_policy_layers(uid=None, *, timeout=30, _variants=None, _layers=None):
@@ -560,16 +580,19 @@ class RegistryProfileView:
             # Cross-target GPP/ownership dependencies retain their legacy source.
             return self._storage.get_policy_data(uid)
         managed = self._storage.get_dictionary_from_dconf_file_db(uid, strict=True)
-        return self._plugin_snapshot(managed)
+        return self._plugin_snapshot(managed, machine=uid is None)
 
-    def _plugin_snapshot(self, managed, registry=None):
+    def _plugin_snapshot(self, managed, registry=None, *, machine=True):
         data = self._overlay(managed, registry)
         if (CA_MANIFEST_BRANCH in managed and
                 data.get(CA_MANIFEST_BRANCH) != managed[CA_MANIFEST_BRANCH]):
             # A lock must not silently downgrade a modern CA snapshot to the
             # legacy flat reader, even when it hides every contribution.
             data[CA_MANIFEST_BRANCH] = {CA_MANIFEST_VALUE: ['invalid']}
-        return data
+        if machine:
+            project_windows_ca_snapshot(managed, data)
+            return data
+        return without_windows_ca_snapshot(data)
 
     @property
     def global_registry_dict(self):

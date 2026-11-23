@@ -33,6 +33,7 @@ from ..plugin_discovery import trusted_file
 from .plugin import plugin
 from ..storage import registry_factory
 from ..storage.branch_filter import without_branch_metadata
+from ..storage.windows_ca_policy import without_windows_ca_snapshot
 from ..storage.fs_file_cache import fs_file_cache
 from ..util.util import get_uid_by_username
 
@@ -93,7 +94,8 @@ class plugin_manager:
             dict_dconf_db = dconf_storage.get_dictionary_from_dconf_file_db(uid, **options)
         else:
             dict_dconf_db = dconf_storage.get_dictionary_from_dconf_file_db(**options)
-        return without_branch_metadata(dict_dconf_db)
+        # Legacy retrieval cannot establish a complete Machine CA snapshot.
+        return without_windows_ca_snapshot(without_branch_metadata(dict_dconf_db))
 
     def filling_settings(self):
         """Filling in settings"""
@@ -183,7 +185,8 @@ class plugin_manager:
             from ..storage.policy_source import select_policy_data
 
             machine = (self._registry_view.get_policy_data() if self._registry_view is not None else
-                       registry_factory().get_dictionary_from_dconf_file_db(strict=True))
+                       without_windows_ca_snapshot(
+                           registry_factory().get_dictionary_from_dconf_file_db(strict=True)))
             flags = string_to_literal_eval(machine.get('Software/BaseALT/Policies/GPUpdate', {}))
             enabled = string_to_literal_eval(flags.get('Plugins'))
             selected = string_to_literal_eval(flags.get('PluginsList'))

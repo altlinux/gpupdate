@@ -68,7 +68,8 @@ def read_policy_data(data=None, db_name=None, uid=None, *, db_dir=Path('/etc/dco
     db_path = validate_db_path(db_path, db_name, data)
     if registry_profile:
         from .registry_profile import read_registry_profile
-        return read_registry_profile(uid, timeout=profile_timeout, _worker=profile_worker)
+        return read_registry_profile(uid, timeout=profile_timeout, _worker=profile_worker,
+                                     _plugin_source=True)
     if data is not None:
         return copy.deepcopy(data)
     if db_path is None and (not isinstance(db_name, str) or

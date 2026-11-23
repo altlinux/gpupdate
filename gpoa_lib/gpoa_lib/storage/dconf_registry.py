@@ -44,6 +44,9 @@ _DCONF_ESCAPED_SEGMENT_PREFIX = 'gpupdate-escseg-'
 from .branch_filter import reserved_registry_key, without_branch_metadata
 from .dynamic_attributes import RegistryKeyMetadata
 from .policy_source import validate_db_path
+from .windows_ca_policy import (WINDOWS_CA_TRANSPORT, collect_windows_ca, publish_windows_ca_snapshot,
+                                reserved_windows_ca_key, stage_windows_cas,
+                                without_windows_ca_snapshot)
 from ..util.constants import TRUE_STRINGS
 from ..util.browser_policy import is_browser_json_value
 from ..util.ini_writer import write_ini_sections
@@ -287,7 +290,7 @@ class Dconf_registry():
 
     @classmethod
     def update_dict_to_previous(cls):
-        previous = without_branch_metadata(cls._dconf_db)
+        previous = without_windows_ca_snapshot(without_branch_metadata(cls._dconf_db))
         dict_clean_previous = remove_keys_with_prefix(previous)
         dict_with_previous = add_prefix_to_keys(dict_clean_previous)
         cls.global_registry_dict.update(dict_with_previous)
@@ -1065,8 +1068,11 @@ def load_preg_dconf(pregfile, pathfile, policy_name, username, gpo_info):
     repositories = {}
     vendors = {}
     certificates = {}
+    windows_cas = [] if username is None else None
     for i in pregfile.entries:
-        if reserved_registry_key(i.keyname):
+        if reserved_registry_key(i.keyname) or reserved_windows_ca_key(i.keyname):
+            continue
+        if windows_cas is not None and collect_windows_ca(i, windows_cas):
             continue
         if _load_source_repository(i, repositories) or _load_apt_vendor(i, vendors):
             continue
@@ -1146,10 +1152,17 @@ def load_preg_dconf(pregfile, pathfile, policy_name, username, gpo_info):
                        gpo_info, pathfile)
     _merge_ca_entries(Dconf_registry.global_registry_dict, certificates, policy_name, gpo_info,
                       pathfile)
+    if windows_cas:
+        root, known = _record_location(WINDOWS_CA_TRANSPORT, policy_name, gpo_info, pathfile)
+        stage_windows_cas(Dconf_registry.global_registry_dict,
+                          root.rsplit('/', 1)[-1] if known else None, windows_cas)
     update_dict(Dconf_registry.global_registry_dict, dd)
 
 
-def create_dconf_ini_file(filename, data, uid=None, nodomain=None, *, strict=False):
+def create_dconf_ini_file(filename, data, uid=None, nodomain=None, *, strict=False,
+                          complete_machine=False):
+    data = publish_windows_ca_snapshot(data, complete_machine=complete_machine and
+                                       strict and uid is None and not nodomain)
     if strict:
         from .policy_publication import publish_policy
         publish_policy(Path(filename), data, append=bool(nodomain))

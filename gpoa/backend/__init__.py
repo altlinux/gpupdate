@@ -106,6 +106,9 @@ def save_dconf_without_previous(username, is_machine, nodomain=None, uid=None, *
 
 
 def _publish_dconf(target_file, uid, nodomain, strict, update_profile):
+    # Branch-filter metadata can upgrade publication to strict mode, but it
+    # does not retroactively make legacy backend retrieval complete.
+    complete_machine = strict and uid is None and not nodomain
     metadata = Dconf_registry._branch_filter_metadata
     if metadata:
         check_cached_branch(metadata, target='New')
@@ -117,7 +120,8 @@ def _publish_dconf(target_file, uid, nodomain, strict, update_profile):
     if update_profile:
         Dconf_registry.apply_template(uid)
     data = Dconf_registry.global_registry_dict | metadata
-    create_dconf_ini_file(target_file, data, uid, nodomain, strict=strict)
+    options = {'complete_machine': True} if complete_machine else {}
+    create_dconf_ini_file(target_file, data, uid, nodomain, strict=strict, **options)
 
 
 def _save_uid(username, is_machine, uid):
