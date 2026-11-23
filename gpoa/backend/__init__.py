@@ -89,26 +89,26 @@ def backend_factory(dc, username, is_machine, no_domain = False):
     return back
 
 def save_dconf(username, is_machine, nodomain=None, uid=None, *, strict=False,
-               update_profile=True):
+               update_profile=True, complete_machine=False):
     uid = _save_uid(username, is_machine, uid)
     target_file = get_dconf_config_file(uid)
     add_preferences_to_global_registry_dict(username, is_machine)
     Dconf_registry.update_dict_to_previous()
-    _publish_dconf(target_file, uid, nodomain, strict, update_profile)
+    _publish_dconf(target_file, uid, nodomain, strict, update_profile, complete_machine)
 
 
 def save_dconf_without_previous(username, is_machine, nodomain=None, uid=None, *,
-                                strict=False, update_profile=True):
+                                strict=False, update_profile=True, complete_machine=False):
     uid = _save_uid(username, is_machine, uid)
     target_file = get_dconf_config_file(uid)
     add_preferences_to_global_registry_dict(username, is_machine)
-    _publish_dconf(target_file, uid, nodomain, strict, update_profile)
+    _publish_dconf(target_file, uid, nodomain, strict, update_profile, complete_machine)
 
 
-def _publish_dconf(target_file, uid, nodomain, strict, update_profile):
+def _publish_dconf(target_file, uid, nodomain, strict, update_profile, complete_machine):
     # Branch-filter metadata can upgrade publication to strict mode, but it
     # does not retroactively make legacy backend retrieval complete.
-    complete_machine = strict and uid is None and not nodomain
+    complete_machine = complete_machine and strict and uid is None and not nodomain
     metadata = Dconf_registry._branch_filter_metadata
     if metadata:
         check_cached_branch(metadata, target='New')

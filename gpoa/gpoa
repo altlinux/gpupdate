@@ -183,6 +183,9 @@ class gpoa_controller:
         save_nodomain = nodomain
         if getattr(self, 'registry_view_mode', 'legacy') in ('profile', 'policy'):
             save_options.update(strict=True, update_profile=False)
+            # An explicit local-only run has not established domain CA absence.
+            if self.is_machine and not nodomain:
+                save_options['complete_machine'] = True
             # These modes consume the accepted policy snapshot. Appending a
             # local-only update would retain removed keys above default forever.
             save_nodomain = False
