@@ -121,6 +121,38 @@ class PluginPhaseTests(unittest.TestCase):
                     manager.run()
                     self.assertIs(manager.packages_ready, ready)
 
+    def test_enabled_early_factory_returning_none_blocks_packages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'early.py').write_text(EARLY.replace(
+                'return Early(data, username, fs_file_cache)',
+                "if not data.get('Software/Example/Early'):\n        return None\n"
+                '    return Early(data, username, fs_file_cache)'))
+            manager = self.manager(root)
+            manager.run()
+            self.assertFalse(manager.packages_ready)
+            self.assertEqual([r.status for r in manager.results], ['failed'])
+
+    def test_skipped_early_results_cannot_hide_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for result, ready in (
+                    ("ApplierResult.skipped(self.plugin_name, 'No policy configured')", True),
+                    ("ApplierResult(self.plugin_name, 'skipped')", True),
+                    ("ApplierResult(self.plugin_name, 'skipped', error='configuration failed')", False),
+                    ("ApplierResult(self.plugin_name, 'skipped', "
+                     "items=[ItemStatus('row', 'add', 'failed')])", False),
+                    ("ApplierResult(self.plugin_name, 'skipped', "
+                     "metadata={'packages_ready': False})", False)):
+                with self.subTest(result=result):
+                    (root / 'early.py').write_text(EARLY.replace(
+                        'return ApplierResult.applied(self.plugin_name)',
+                        'from gpoa_lib.applier_result import ItemStatus\n'
+                        f'        return {result}'))
+                    manager = self.manager(root)
+                    manager.run()
+                    self.assertIs(manager.packages_ready, ready)
+
     def test_context_factory_precedes_generic_factory(self):
         from types import SimpleNamespace
         manager = plugin_manager.__new__(plugin_manager)
