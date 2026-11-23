@@ -206,15 +206,21 @@ class samba_backend(applier_backend):
         log('I12')
         log('D46')
         for gpo in gpos:
-            if self._check_sysvol_present(gpo):
-                if not self._cached:
+            if self.strict_policy_retrieval:
+                gpt_abspath = (self.sambacreds.strict_gpt_path(gpo)
+                               if getattr(gpo, 'file_sys_path', None) else None)
+            elif self._check_sysvol_present(gpo):
+                if self._cached:
+                    gpt_abspath = gpo.file_sys_path
+                    log('D211', {'sysvol_path': gpo.file_sys_path, 'gpo_name': gpo.display_name})
+                else:
                     path = check_safe_path(gpo.file_sys_path).upper()
                     slogdata = {'sysvol_path': gpo.file_sys_path, 'gpo_name': gpo.display_name, 'gpo_path': path}
                     log('D30', slogdata)
                     gpt_abspath = os.path.join(self.cache_dir, self.gpo_cache_part, path)
-                else:
-                    gpt_abspath = gpo.file_sys_path
-                    log('D211', {'sysvol_path': gpo.file_sys_path, 'gpo_name': gpo.display_name})
+            else:
+                gpt_abspath = None
+            if gpt_abspath:
                 if self._is_machine:
                     obj = gpt(gpt_abspath, None, GpoInfoDconf(gpo))
                 else:

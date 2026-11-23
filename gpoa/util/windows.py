@@ -33,8 +33,10 @@ from samba.credentials import Credentials
 import samba.gpo
 
 try:
+    from samba import gpclass as samba_gp
     from samba.gpclass import check_refresh_gpo_list, get_dc_hostname
 except ImportError:
+    from samba.gp import gpclass as samba_gp
     from samba.gp.gpclass import get_dc_hostname, check_refresh_gpo_list, get_gpo_list
 
 from samba.net import Net
@@ -48,6 +50,7 @@ from storage import registry_factory
 from .exceptions import GetGPOListFail
 from .logging import log
 from .samba import smbopts
+from .samba_gpt import refresh_gpt_snapshots, relative_gpt_path
 from .util import get_uid_by_username
 from .windows_vars import get_kerberos_domain_info
 
@@ -199,6 +202,9 @@ class smbcreds (smbopts):
         Process GPO objects and update their file_sys_path if cached version is valid
         """
         dict_gpo_name_version = extract_display_name_version(dconf_dict, username)
+        if self.strict_policy_retrieval:
+            self._strict_cache = dict_gpo_name_version
+            return  # Keep the SYSVOL path for verified reuse or a fresh download.
         for gpo in gpos:
             # These setters are taken from libgpo/pygpo.c
             cached_info = dict_gpo_name_version.get(gpo_cache_key(gpo.name), {})
@@ -221,6 +227,32 @@ class smbcreds (smbopts):
                 'file_sys_path': gpo.file_sys_path
             }
             log('I2', logdata)
+
+    def _refresh_gpos(self, server, gpos):
+        if not self.strict_policy_retrieval:
+            check_refresh_gpo_list(server, self.lp, self.creds, gpos)
+            return
+        requests = []
+        verified = getattr(self, '_strict_gpts', {})
+        for gpo in gpos:
+            if not gpo.file_sys_path:
+                if gpo.name != 'Local Policy':
+                    raise ValueError('Policy has no usable SYSVOL source')
+                continue
+            relative = relative_gpt_path(samba_gp, gpo.file_sys_path)
+            version = int(gpo.version)
+            path = verified.get((relative, version))
+            cached = ({'version': str(version), 'correct_path': path} if path else
+                      self._strict_cache.get(gpo_cache_key(gpo.name), {}))
+            requests.append((relative, version, cached))
+        self._strict_gpts = verified | refresh_gpt_snapshots(
+            samba_gp, server, self.lp, self.creds, requests)
+
+    def strict_gpt_path(self, gpo):
+        if not gpo.file_sys_path:
+            return None
+        relative = relative_gpt_path(samba_gp, gpo.file_sys_path)
+        return self._strict_gpts[relative, int(gpo.version)]
 
     def update_gpos(self, username):
 
@@ -248,12 +280,9 @@ class smbcreds (smbopts):
             try:
                 log('D49', logdata)
                 if not self.is_machine and Dconf_registry.get_info('trust'):
-                    check_refresh_gpo_list(Dconf_registry.get_info('pdc_dns_name'),
-                                           self.lp,
-                                           self.creds,
-                                           gpos)
+                    self._refresh_gpos(Dconf_registry.get_info('pdc_dns_name'), gpos)
                 else:
-                    check_refresh_gpo_list(self.selected_dc, self.lp, self.creds, gpos)
+                    self._refresh_gpos(self.selected_dc, gpos)
                 log('D50', logdata)
                 list_selected_dc.clear()
             except NTSTATUSError as smb_exc:
