@@ -930,9 +930,9 @@ def _load_source_repository(entry, records):
     root = _source_repository_root(path)
     if root is None:
         return False
+    values = records.setdefault(root, {})
     if entry.valuename.casefold().startswith('**del'):
         return True
-    values = records.setdefault(root, {})
     suffix = path[len(root):].casefold()
     if suffix == '/directories':
         rows = values.setdefault('Directories', _MultiString())
@@ -1051,8 +1051,14 @@ def _merge_source_repositories(target, records, policy_name, gpo_info, pathfile)
     for values in records.values():
         root, known_origin = _record_location(SOURCE_REPOSITORY_BRANCH, policy_name,
                                               gpo_info, pathfile)
+        if not values:
+            # Deletion directives alone withdraw this contribution, not other
+            # GPOs' records. Do not publish a new incomplete repository.
+            target.pop(root, None)
+            target.pop('Source/' + root, None)
+            continue
         parameters = _MultiString([
-            'invalid' if values.get('Invalid') or not values or not known_origin else SOURCE_REPOSITORY_FORMAT,
+            'invalid' if values.get('Invalid') or not known_origin else SOURCE_REPOSITORY_FORMAT,
             str(values.get('Enabled', '')), values.get('URL', ''), values.get('Vendor', ''),
             *values.get('Directories', [])])
         _put_gpo_record(target, root, SOURCE_REPOSITORY_VALUE, parameters, policy_name)
