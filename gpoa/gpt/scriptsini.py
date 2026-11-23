@@ -31,7 +31,8 @@ def read_scripts(scripts_file):
     shutdown_scripts = {}
 
     config = configparser.ConfigParser()
-    config.read(scripts_file, encoding = 'utf-16')
+    with open(scripts_file, encoding='utf-16') as source:
+        config.read_file(source)
     scripts_file_dir = os.path.dirname(scripts_file)
 
     actions = config.sections()
