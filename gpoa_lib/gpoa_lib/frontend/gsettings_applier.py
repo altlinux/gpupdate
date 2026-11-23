@@ -38,6 +38,7 @@ from .applier_frontend import (
     check_windows_mapping_enabled,
 )
 from .appliers.gsettings import system_gsettings, user_gsettings
+from .gsettings_mapping import WINDOWS_GSETTINGS
 from ..applier_result import ApplierResult, ItemStatus, STATUS_APPLIED, STATUS_PARTIAL, RESULT_SUCCESS, RESULT_FAILED
 
 
@@ -238,38 +239,9 @@ class gsettings_applier_user(DualContextApplier):
         self.__module_enabled = check_enabled(self.storage, self.__module_name, self.__module_experimental)
         self.__windows_mapping_enabled = check_windows_mapping_enabled(self.storage)
 
-        self.__windows_settings = {}
-        self.windows_settings = []
-        mapping = [
-              # Disable or enable screen saver
-              GSettingsMapping(
-                  'Software/Policies/Microsoft/Windows/Control Panel/Desktop/ScreenSaveActive'
-                , 'org.mate.screensaver'
-                , 'idle-activation-enabled'
-              )
-              # Timeout in seconds for screen saver activation. The value of zero effectively disables screensaver start
-            , GSettingsMapping(
-                  'Software/Policies/Microsoft/Windows/Control Panel/Desktop/ScreenSaveTimeOut'
-                , 'org.mate.session'
-                , 'idle-delay'
-              )
-              # Enable or disable password protection for screen saver
-            , GSettingsMapping(
-                  'Software/Policies/Microsoft/Windows/Control Panel/Desktop/ScreenSaverIsSecure'
-                , 'org.mate.screensaver'
-                , 'lock-enabled'
-              )
-              # Specify image which will be used as a wallpaper
-            , GSettingsMapping(
-                  'Software/Microsoft/Windows/CurrentVersion/Policies/System/Wallpaper'
-                , 'org.mate.background'
-                , 'picture-filename'
-              )
-        ]
-        self.windows_settings.extend(mapping)
-
-        for element in self.windows_settings:
-            self.__windows_settings[element.hive_key] = element
+        self.windows_settings = [GSettingsMapping(path, *target)
+                                 for path, target in WINDOWS_GSETTINGS.items()]
+        self.__windows_settings = {setting.hive_key: setting for setting in self.windows_settings}
 
 
     def windows_mapping_append(self):

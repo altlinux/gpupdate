@@ -17,20 +17,11 @@ import sys
 from .applier_frontend import check_enabled, check_windows_mapping_enabled
 from ..storage.original_state import OriginalRequest, OriginalStateError, read_database
 from ..storage.registry_profile import _identity
+from .gsettings_mapping import WINDOWS_GSETTINGS
 
 
 GSETTINGS = 'Software/BaseALT/Policies/gsettings'
 CONTROL = 'Software/BaseALT/Policies/Control'
-WINDOWS_GSETTINGS = {
-    'Software/Policies/Microsoft/Windows/Control Panel/Desktop/ScreenSaveActive':
-        ('org.mate.screensaver', 'idle-activation-enabled'),
-    'Software/Policies/Microsoft/Windows/Control Panel/Desktop/ScreenSaveTimeOut':
-        ('org.mate.session', 'idle-delay'),
-    'Software/Policies/Microsoft/Windows/Control Panel/Desktop/ScreenSaverIsSecure':
-        ('org.mate.screensaver', 'lock-enabled'),
-    'Software/Microsoft/Windows/CurrentVersion/Policies/System/Wallpaper':
-        ('org.mate.background', 'picture-filename'),
-}
 BROWSERS = {
     'firefox': ('FirefoxApplier', 'Software/Policies/Mozilla/Firefox',
                 (('/etc/firefox/policies/policies.json', ''),)),
