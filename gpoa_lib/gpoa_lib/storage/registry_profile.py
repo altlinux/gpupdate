@@ -519,7 +519,7 @@ class RegistryProfileView:
         self._original_values = {}
         self._layers = []
         self._alias_choices = {}
-        self._alias_values = {}
+        self._alias_assignments = {}
         self._timeout = timeout
         self._registry = (self._read(uid, timeout=timeout, _variants=self._variants, _layers=self._layers)
                           if contextual else self._read(uid, timeout=timeout))
@@ -544,9 +544,9 @@ class RegistryProfileView:
             choice = selected[resource]
             for path in paths:
                 self._alias_choices[path.casefold()] = None if choice is None else choice.path.casefold()
-                self._alias_values.pop(path.casefold(), None)
+                self._alias_assignments.pop(path.casefold(), None)
             if choice is not None:
-                self._alias_values[choice.path.casefold()] = choice.value
+                self._alias_assignments[choice.path.casefold()] = choice
         return selected
 
     def assignment_active(self, path):
@@ -607,14 +607,19 @@ class RegistryProfileView:
         flat = {section.rstrip('/') + '/' + key: value
                 for section, values in self.get_storage().items()
                 for key, value in values.items()}
-        selected = filter_dict_keys(startswith.rstrip('%/\\'), flat)
+        branch = startswith.rstrip('%/\\')
+        selected = filter_dict_keys(branch, flat)
+        # A resolved assignment may use a different registry spelling from
+        # the caller's branch. Include it exactly once, with its native value.
+        selected = {path: value for path, value in selected.items()
+                    if path.casefold() not in self._alias_assignments}
+        for choice in self._alias_assignments.values():
+            if within_branch(choice.path, normalize_path(branch)):
+                selected[choice.path] = choice.value.unpack()
         result = gplist()
         for path, value in selected.items():
             if not self.assignment_active(path):
                 continue
-            variant = self._alias_values.get(path.casefold())
-            if variant is not None:
-                value = variant.unpack()
             entry = PregDconf(path.rpartition('/')[0], path.rpartition('/')[2],
                               find_preg_type(value), copy.deepcopy(value))
             self._decorate_entry(entry, path)
@@ -622,9 +627,8 @@ class RegistryProfileView:
         return result
 
     def _decorate_entry(self, entry, path):
-        variant = self._alias_values.get(path.casefold())
-        if variant is None:
-            variant = self._variants.get(path)
+        choice = self._alias_assignments.get(path.casefold())
+        variant = self._variants.get(path) if choice is None else choice.value
         if variant is not None and entry is not None:
             entry.native_variant = variant
             original = self._original_values.get(path.casefold())
@@ -636,7 +640,8 @@ class RegistryProfileView:
         normalized = path.replace('\\', '/').strip('/')
         if dictionary is None and not self.assignment_active(normalized):
             return None
-        variant = self._alias_values.get(normalized.casefold()) if dictionary is None else None
+        choice = self._alias_assignments.get(normalized.casefold()) if dictionary is None else None
+        variant = choice.value if choice is not None else None
         if variant is not None:
             value = variant.unpack()
             entry = (PregDconf(normalized.rpartition('/')[0], normalized.rpartition('/')[2],
