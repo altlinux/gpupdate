@@ -271,10 +271,10 @@ class ApplierPluginRunner:
         except (Exception, SystemExit) as exc:
             return Result.fail(str(exc))
 
-    def _read_data(self):
+    def _read_data(self, branches=()):
         return read_policy_data(self._data, self.db_name, self.uid,
                                 db_dir=DCONF_DB_DIR, db_path=self.db_path,
-                                registry_profile=self.registry_profile)
+                                registry_profile=self.registry_profile, profile_branches=branches)
 
     @staticmethod
     def _select_data(data, branches, selected):
@@ -351,7 +351,7 @@ class ApplierPluginRunner:
                 plugin_name, registry_path, keys)
             mode = entry.selection_mode if self._discovered else 'exact'
             data = select_handler_data(
-                self._read_data(), branches, selected,
+                self._read_data(branches), branches, selected,
                 selection_mode=mode, required_keys=entry.required_keys)
             cache = self._get_file_cache(username) if entry.file_cache else None
             args, kwargs = self._factory_arguments(

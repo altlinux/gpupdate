@@ -98,7 +98,9 @@ def check_batch_in_worker(request, username, send):
             request['data'], request['db_name'], request['uid'],
             db_dir=Path(request['db_dir']), db_path=request.get('db_path'),
             registry_profile=request.get('registry_profile', False),
-            profile_timeout=profile_timeout, profile_worker=True)
+            profile_timeout=profile_timeout, profile_worker=True,
+            profile_branches=tuple(branch for handler in request['handlers']
+                                   for branch in handler['entry']['branches']))
         source_error = None
     except (Exception, SystemExit) as exc:
         source = None

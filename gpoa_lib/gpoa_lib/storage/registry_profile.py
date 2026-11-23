@@ -433,7 +433,7 @@ def _managed_windows_ca():
 
 
 def read_registry_profile(uid=None, *, timeout=30, _worker=False, _variants=None, _layers=None,
-                          _plugin_source=False):
+                          _verify_windows_ca=False):
     """Capture registry parameters without consulting mutable GPO storage.
 
     Status calls this only after establishing the worker's target identity.
@@ -442,10 +442,12 @@ def read_registry_profile(uid=None, *, timeout=30, _worker=False, _variants=None
     profile = (Path('/etc/dconf/profile/system') if uid is None
                else Path('/run/dconf/user') / str(uid))
     values = _read_profile(profile, uid, timeout, worker=_worker, _variants=_variants, _layers=_layers)
-    if uid is None and _plugin_source:
+    if uid is None and _verify_windows_ca:
         # Explicit SDK runs must not use a stale or substituted transport, or
         # bypass the effective opt-in observed by ordinary Machine applies.
         project_windows_ca_snapshot(_managed_windows_ca(), values)
+    elif _verify_windows_ca:
+        return without_windows_ca_snapshot(values)
     return values
 
 

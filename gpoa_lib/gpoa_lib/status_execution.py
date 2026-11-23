@@ -133,7 +133,8 @@ def check_in_worker(request, username, send):
             request['data'], request['db_name'], request['uid'],
             db_dir=Path(request['db_dir']), db_path=request.get('db_path'),
             registry_profile=request.get('registry_profile', False),
-            profile_timeout=profile_timeout, profile_worker=True),
+            profile_timeout=profile_timeout, profile_worker=True,
+            profile_branches=request['branches']),
             request['branches'], request['keys'])
         keys = request['keys'] if request['keys'] is not None else [
             section + '/' + leaf for section, values in data.items()

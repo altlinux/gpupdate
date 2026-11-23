@@ -62,14 +62,19 @@ def validate_registry_profile(registry_profile, db_name=None, data=None, db_path
 
 def read_policy_data(data=None, db_name=None, uid=None, *, db_dir=Path('/etc/dconf/db'),
                      db_path=None, registry_profile=False,
-                     profile_timeout=30, profile_worker=False):
+                     profile_timeout=30, profile_worker=False, profile_branches=()):
     """Read a detached typed source; never fall back after a read failure."""
     validate_registry_profile(registry_profile, db_name, data, db_path)
     db_path = validate_db_path(db_path, db_name, data)
     if registry_profile:
         from .registry_profile import read_registry_profile
-        return read_registry_profile(uid, timeout=profile_timeout, _worker=profile_worker,
-                                     _plugin_source=True)
+        from .windows_ca_policy import WINDOWS_CA_TRANSPORT, without_windows_ca_snapshot
+        verify = any(within_branch(WINDOWS_CA_TRANSPORT, branch) or
+                     within_branch(branch, WINDOWS_CA_TRANSPORT)
+                     for branch in profile_branches)
+        values = read_registry_profile(uid, timeout=profile_timeout, _worker=profile_worker,
+                                       _verify_windows_ca=verify)
+        return values if verify else without_windows_ca_snapshot(values)
     if data is not None:
         return copy.deepcopy(data)
     if db_path is None and (not isinstance(db_name, str) or

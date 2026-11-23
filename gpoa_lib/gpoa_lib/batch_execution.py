@@ -43,7 +43,10 @@ def run_batch(runner, keys, *, _progress=None):
                                for key in group})
         if not errors:
             # One detached policy snapshot, not a new database read per group.
-            source = runner._read_data()
+            branches = tuple(branch for name in groups
+                             for branch in runner._catalog.get(name).branches)
+            source = (runner._read_data(branches) if runner.registry_profile
+                      else runner._read_data())
             for name, group in groups.items():
                 entry = runner._catalog.get(name)
                 try:
