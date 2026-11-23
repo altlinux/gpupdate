@@ -120,3 +120,28 @@ assert Path('/tmp/control-state').read_text().strip() == 'disabled'
 assert marker.exists(), 'independent late plugin was incorrectly suppressed'
 assert control_branch + '/example' not in read_database('/etc/dconf/db/default')
 ''')
+
+    def test_retry_captures_a_previously_blocked_first_assignment(self):
+        self.run_program('''
+write_policy(True)
+fault = Path('/tmp/fail-control-read')
+fault.touch()
+key = control_branch + '/example'
+for _ in range(2):
+    done = run_cli('--nodomain', '--registry-view=profile')
+    assert done.returncode != 0 and 'Original-state capture failed' in done.stderr, done.stderr
+    assert Path('/tmp/control-state').read_text().strip() == 'disabled'
+    assert key not in read_database('/etc/dconf/db/dirty_gpoa')
+done = run_cli('--noupdate', '--registry-view=legacy')
+assert done.returncode != 0 and 'Original-state capture is pending' in done.stderr, done.stderr
+assert Path('/tmp/control-state').read_text().strip() == 'disabled'
+fault.unlink()
+done = run_cli('--nodomain', '--registry-view=profile')
+assert done.returncode == 0, done.stdout + done.stderr
+assert Path('/tmp/control-state').read_text().strip() == 'enabled'
+assert read_database('/etc/dconf/db/default')[key].unpack() == 'disabled'
+write_policy(False)
+done = run_cli('--nodomain', '--registry-view=profile')
+assert done.returncode == 0, done.stdout + done.stderr
+assert Path('/tmp/control-state').read_text().strip() == 'disabled'
+''')
