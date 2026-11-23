@@ -19,6 +19,7 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from xml.etree.ElementTree import ParseError
 
 from gpt.gpt import gpt
@@ -109,6 +110,16 @@ class GptMergeTests(unittest.TestCase):
                     else:
                         policy.merge_machine()
                 self.assertEqual(registry_factory().get_networkshare(), [])
+
+    def test_unreadable_scripts_ini_fails_strict_merge(self):
+        path = self.root / 'Machine/Scripts/scripts.ini'
+        path.parent.mkdir(parents=True)
+        path.touch()
+        policy = gpt(str(self.root))
+        with patch('gpt.scriptsini.open', side_effect=PermissionError), \
+                self.assertLogs(level='ERROR'):
+            with self.assertRaises(PermissionError):
+                policy.merge_machine(strict=True)
 
     def test_unimplemented_mergers_do_not_silently_claim_application(self):
         from gpt.services import merge_services
