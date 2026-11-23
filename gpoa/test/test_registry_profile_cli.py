@@ -34,8 +34,28 @@ source_root = Path(gpoa_lib.__file__).resolve().parents[2]
 cli = source_root / 'gpoa/gpoa'
 env = dict(os.environ, PYTHONPATH=':'.join(str(source_root / part)
     for part in ('gpoa_lib', '', 'gpoa')), PYTHONDONTWRITEBYTECODE='1')
+CLI_IN_NAMESPACE = """
+import os, runpy, sys
+from pathlib import Path
+from unittest.mock import patch
+stat = Path.stat
+def fixture_stat(path, **options):
+    info = stat(path, **options)
+    # These inherited directories are read-only in the fixture. The outer
+    # user's namespace does not map their real owner to its root.
+    if (str(path) in ('/', '/etc', '/etc/dconf') and info.st_uid == 65534
+            and os.statvfs(path).f_flag & os.ST_RDONLY):
+        fields = list(info)
+        fields[4] = 0
+        return os.stat_result(fields)
+    return info
+sys.argv.pop(0)
+with patch.object(Path, 'stat', fixture_stat):
+    runpy.run_path(sys.argv[0], run_name='__main__')
+"""
 def run_cli(*arguments):
-    return subprocess.run([sys.executable, '-B', str(cli), *arguments],
+    wrapper = ['-c', CLI_IN_NAMESPACE] if os.geteuid() == 0 and Path('/').stat().st_uid == 65534 else []
+    return subprocess.run([sys.executable, '-B', *wrapper, str(cli), *arguments],
         env=env, capture_output=True, text=True, timeout=15)
 '''
 
@@ -87,34 +107,37 @@ config.write_text('[gpoa]\\nregistry-view = legacy\\n'
 '''
 
 COMPILER = '''
-compiler_directory = Path('/tmp/private-compiler')
-compiler_directory.mkdir()
-compiler = compiler_directory / 'dconf'
-compiler.write_text('#!' + sys.executable + '\\n'
-    'import os, subprocess, sys\\nfrom pathlib import Path\\n'
-    'counter = Path("/tmp/compile-count")\\n'
-    'if sys.argv[1] == "compile" and sys.argv[2] == "/etc/dconf/db/policy":\\n'
-    '    if counter.exists():\\n'
-    '        if os.environ.get("GPOA_TEST_FAIL_FINAL") == "1":\\n'
-    '            sys.exit(7)\\n'
-    '        source = Path("/etc/dconf/db/local.d/local.ini")\\n'
-    '        source.write_text(source.read_text().replace("local", "changed"))\\n'
-    '        subprocess.run(["/usr/bin/dconf", "compile", "/etc/dconf/db/local", '
-    '"/etc/dconf/db/local.d"], check=True)\\n'
-    '    counter.write_text("compiled")\\n'
-    'os.execv("/usr/bin/dconf", ["dconf", *sys.argv[1:]])\\n')
-compiler.chmod(0o700)
-env['PATH'] = str(compiler_directory) + os.pathsep + env.get('PATH', '')
+import os, subprocess, sys
+from pathlib import Path
+real = '/tmp/gpoa-real-dconf'
+counter = Path('/tmp/compile-count')
+if sys.argv[1] == 'compile' and Path(sys.argv[2]).parent.name.startswith('.gpupdate-compile-'):
+    if counter.exists():
+        if os.environ.get('GPOA_TEST_FAIL_FINAL') == '1':
+            sys.exit(7)
+        source = Path('/etc/dconf/db/local.d/local.ini')
+        source.write_text(source.read_text().replace("local", "changed"))
+        subprocess.run([real, 'compile', '/etc/dconf/db/local', '/etc/dconf/db/local.d'], check=True)
+    counter.write_text('compiled')
+os.execv(real, ['dconf', *sys.argv[1:]])
 '''
 
 
 @unittest.skipUnless(shutil.which('bwrap') and shutil.which('dconf'),
                      'bubblewrap and dconf are required for native CLI tests')
 class RegistryProfileCliTests(unittest.TestCase):
-    def run_program(self, program, *, runtime_profiles=False):
-        native.StorageWriterNativeTests.run_program(self,
-            'from pathlib import Path\n' + BOOTSTRAP + textwrap.dedent(program),
-            runtime_profiles=runtime_profiles)
+    def run_program(self, program, *, runtime_profiles=False, wrap_compiler=False):
+        with tempfile.TemporaryDirectory() as temporary:
+            binds = ()
+            if wrap_compiler:
+                compiler = Path(temporary) / 'dconf'
+                compiler.write_text('#!/usr/bin/python3\n' + COMPILER)
+                compiler.chmod(0o755)
+                binds = ('--ro-bind', '/usr/bin/dconf', '/tmp/gpoa-real-dconf',
+                         '--ro-bind', str(compiler), '/usr/bin/dconf')
+            native.StorageWriterNativeTests.run_program(self,
+                'from pathlib import Path\n' + BOOTSTRAP + textwrap.dedent(program),
+                runtime_profiles=runtime_profiles, binds=binds)
 
     def test_help_exposes_all_registry_view_modes(self):
         self.run_program('''
@@ -183,22 +206,22 @@ assert Path('/etc/dconf/db/policy').read_bytes() == before
 
     @unittest.skipUnless(os.geteuid() == 0, 'Machine CLI execution requires root')
     def test_final_save_does_not_recapture_the_profile_for_plugins(self):
-        self.run_program(FIXTURE + LOCAL_POLICY + COMPILER + '''
+        self.run_program(FIXTURE + LOCAL_POLICY + '''
 done = run_cli('--nodomain', '--registry-view=profile')
 assert done.returncode == 0, done.stdout + done.stderr
 assert json.loads(marker.read_text())[branch] == {'Setting': 'updated', 'Fallback': 'local'}
 actual = StorageAdapter.from_dconf_path('/etc/dconf/db/local').get_dict()
 assert actual[branch] == {'Fallback': 'changed'}, actual
-''')
+''', wrap_compiler=True)
 
     @unittest.skipUnless(os.geteuid() == 0, 'Machine CLI execution requires root')
     def test_failed_final_compilation_stops_plugin_execution(self):
-        self.run_program(FIXTURE + LOCAL_POLICY + COMPILER + '''
+        self.run_program(FIXTURE + LOCAL_POLICY + '''
 env['GPOA_TEST_FAIL_FINAL'] = '1'
 done = run_cli('--nodomain', '--registry-view=profile')
 assert done.returncode != 0, done.stdout + done.stderr
 assert not marker.exists(), 'a plugin ran after failed final compilation'
-''')
+''', wrap_compiler=True)
 
     @unittest.skipUnless(os.geteuid() == 0, 'Machine CLI execution requires root')
     def test_configuration_enables_profile_mode_and_cli_legacy_overrides_it(self):
