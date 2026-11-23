@@ -417,7 +417,7 @@ class Dconf_registry():
 
     @classmethod
     def filter_entries(cls, startswith, registry_dict = None):
-        if not registry_dict:
+        if registry_dict is None:
             registry_dict = cls.global_registry_dict
         if startswith[-1] == '%':
             startswith = startswith[:-1]
