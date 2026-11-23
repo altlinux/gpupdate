@@ -36,6 +36,7 @@ from gpoa.plugin import plugin_manager
 from gpoa_lib.storage.branch_filter import (
     BranchFilterError, check_cached_branch,
 )
+from gpoa_lib.storage.original_state import CAPTURE_PENDING, CAPTURE_PENDING_KEY
 from gpoa_lib.util.timing import TimedExecution
 from messages import message_with_code
 from storage import Dconf_registry
@@ -213,6 +214,7 @@ class gpoa_controller:
                             back.retrieve_and_store()
                         phase_timings['retrieve_and_store'] = round(t.elapsed, 3)
 
+                        self.mark_pending_originals()
                         with TimedExecution('save_dconf') as t:
                             save_dconf(self.username, self.is_machine, save_nodomain, **save_options)
                         phase_timings['save_dconf'] = round(t.elapsed, 3)
@@ -223,6 +225,8 @@ class gpoa_controller:
                             self.start_frontend()
                         phase_timings['frontend'] = round(t.elapsed, 3)
 
+                        if not getattr(self, '_original_failures', None):
+                            Dconf_registry.global_registry_dict.pop(CAPTURE_PENDING, None)
                         with TimedExecution('save_dconf_without_previous') as t:
                             save_dconf_without_previous(self.username, self.is_machine, save_nodomain,
                                                         **save_options)
@@ -268,19 +272,27 @@ class gpoa_controller:
         self._original_resets = []
         self._historical_gsettings = []
         if getattr(self, 'registry_view_mode', 'legacy') == 'legacy':
+            if self.noupdate or self.__args.nodomain:
+                from gpoa_lib.storage.original_state import read_database
+                suffix = '' if self.policy_uid is None else str(self.policy_uid)
+                policy = read_database(Path('/etc/dconf/db/policy' + suffix), missing_ok=True)
+                if CAPTURE_PENDING + '/' + CAPTURE_PENDING_KEY in policy:
+                    raise ApplicationPreflightError(
+                        'Original-state capture is pending; refresh policy in profile or policy mode')
             return
-        from pathlib import Path
         from gpoa_lib.storage.original_state import OriginalStateStore, read_database
         self._original_store = OriginalStateStore(self.policy_uid)
         suffix = '' if self.policy_uid is None else str(self.policy_uid)
         # Freeze history before the backend replaces policy or cached loading
         # discards Previous. All GVariant types count as existing keys.
         previous = read_database(Path('/etc/dconf/db/policy' + suffix), missing_ok=True)
+        stamp = previous.get(CAPTURE_PENDING + '/' + CAPTURE_PENDING_KEY)
+        pending = set(stamp.unpack()) if stamp is not None and stamp.get_type_string() == 'as' else set()
         self._original_previous = {}
         for path, value in previous.items():
             path = path.removeprefix('Previous/')
             folded = path.casefold()
-            if (folded.startswith('software/') and not folded.startswith(
+            if (folded not in pending and folded.startswith('software/') and not folded.startswith(
                     ('software/basealt/policies/preferences/', 'software/basealt/policies/gpopriority/'))):
                 self._original_previous.setdefault(path, value)
         if is_root():
@@ -294,6 +306,17 @@ class gpoa_controller:
                     SUPPORTED_HANDLERS, 'Original-state storage unavailable: ' + type(exc).__name__)
             if self.policy_uid is not None and self.registry_view_mode == 'profile':
                 Dconf_registry.apply_template(self.policy_uid, preserve_existing=True)
+
+    def mark_pending_originals(self):
+        if getattr(self, '_original_store', None) is None:
+            return
+        from gpoa_lib.frontend.original_state import pending_original_paths
+        data = Dconf_registry.global_registry_dict
+        keys = pending_original_paths(data, self._original_previous, is_machine=self.is_machine)
+        if keys:
+            # Publish with the policy itself so a retry can distinguish an
+            # interrupted first capture from pre-existing management.
+            data[CAPTURE_PENDING] = {CAPTURE_PENDING_KEY: keys}
 
     def prepare_originals(self):
         store = getattr(self, '_original_store', None)

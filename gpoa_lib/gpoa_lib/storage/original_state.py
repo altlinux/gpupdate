@@ -24,6 +24,8 @@ from .dconf_registry import decode_dconf_path, encode_dconf_path
 
 MAX_BYTES = 64 * 1024 * 1024
 _RECORDS = 'gpoa-original-state'
+CAPTURE_PENDING = 'GPUpdate/Diagnostics/OriginalCapturePending'
+CAPTURE_PENDING_KEY = 'Keys'
 
 
 class OriginalStateError(RuntimeError):

@@ -49,6 +49,28 @@ def _under(path, branch):
     return path.casefold().startswith(branch.casefold().rstrip('/') + '/')
 
 
+def pending_original_paths(data, previous, *, is_machine):
+    """List new policy inputs whose handlers must capture before changing them."""
+    branches = [GSETTINGS]
+    aliases = set()
+    if is_machine:
+        branches.extend((CONTROL, GSETTINGS + 'Locks', *(entry[1] for entry in BROWSERS.values())))
+    else:
+        aliases = {path.casefold() for path in WINDOWS_GSETTINGS}
+    historical = {path.casefold() for path in previous}
+    pending = set()
+    for branch, values in data.items():
+        if not isinstance(values, dict) or not branch.casefold().startswith('software/'):
+            continue
+        for key in values:
+            path = branch + '/' + key
+            folded = path.casefold()
+            if (folded not in historical and
+                    (folded in aliases or any(_under(path, candidate) for candidate in branches))):
+                pending.add(folded)
+    return sorted(pending)
+
+
 def _variant_string(value):
     from gi.repository import GLib
     return GLib.Variant('s', value)

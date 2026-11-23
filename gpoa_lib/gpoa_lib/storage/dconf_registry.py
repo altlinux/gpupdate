@@ -290,8 +290,17 @@ class Dconf_registry():
 
     @classmethod
     def update_dict_to_previous(cls):
+        from .original_state import CAPTURE_PENDING, CAPTURE_PENDING_KEY
+        pending = cls._dconf_db.get(CAPTURE_PENDING, {}).get(CAPTURE_PENDING_KEY)
         previous = without_windows_ca_snapshot(without_branch_metadata(cls._dconf_db))
         dict_clean_previous = remove_keys_with_prefix(previous)
+        if isinstance(pending, list) and all(type(key) is str for key in pending):
+            pending = set(pending)
+            dict_clean_previous = {
+                branch: {key: value for key, value in fields.items()
+                         if (branch + '/' + key).casefold() not in pending}
+                for branch, fields in dict_clean_previous.items()
+            }
         dict_with_previous = add_prefix_to_keys(dict_clean_previous)
         cls.global_registry_dict.update(dict_with_previous)
 
