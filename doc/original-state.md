@@ -42,6 +42,10 @@ A failed capture prevents construction/application of the affected handler.
 Independent handlers still run, and the invocation reports failure. A regular
 user may apply an already recorded original/dirty resource, but first capture
 into root-owned databases requires an administrator. Status does not capture.
+New assignments are marked pending before capture. A failed or interrupted pass
+does not turn them into previous management; a modern retry can still capture
+the untouched original. Refresh in `profile` or `policy` to clear a pending
+snapshot before using `legacy` with `--noupdate` or `--nodomain`.
 
 Per-UID originals are root-owned, not owned by the user. Their compiled databases
 grant only that UID read access through a POSIX ACL; the user's INI sources are
@@ -127,6 +131,13 @@ the --nodomain path. Local GPO output remains in policy, not a new local layer.
 Samba/local policy merging is strict in modern views: an unreadable assigned
 GPO is an update failure, never an apparent policy removal. No partial policy
 snapshot is published and no handler/Source restoration runs after that failure.
+Strict Samba retrieval downloads into fresh directories and checks `GPT.INI`
+against the GPO list. A same-version directory is reused only if its inventory
+and file contents still match the record made after download.
+
+Explicit `--nodomain` is not proof that domain Windows root CAs were withdrawn.
+It does not publish an authoritative Windows CA snapshot. A normal Machine
+refresh (including a configured `local` backend) can publish one.
 
 ## Source release gate
 
