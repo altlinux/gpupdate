@@ -77,7 +77,8 @@ class ApplierResult:
     items : list[ItemStatus]
         Per-item details. May be empty for stub results.
     error : str or None
-        Error message when ``status`` is ``'failed'``.
+        Error message. For compatibility, ``skipped()`` also mirrors the skip
+        reason here and identifies it separately in ``metadata['skip_reason']``.
     metadata : dict
         Arbitrary extra information (e.g. file counts, timing). The optional
         ``policy_diagnostic`` is safe for display to the invoking user and must
@@ -136,7 +137,8 @@ class ApplierResult:
     @classmethod
     def skipped(cls, name, reason=''):
         '''Create a result for a disabled or empty applier.'''
-        return cls(name=name, status=STATUS_SKIPPED, error=reason)
+        metadata = {'skip_reason': reason} if reason else {}
+        return cls(name=name, status=STATUS_SKIPPED, error=reason, metadata=metadata)
 
     @classmethod
     def failed(cls, name, error):

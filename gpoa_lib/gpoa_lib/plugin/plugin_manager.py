@@ -72,7 +72,11 @@ class plugin_manager:
                                         result.metadata.get('configuration_ready', True)) is True)
 
         def allows_packages(result):
-            return (result.status == 'skipped' or ready(result) or
+            if result.status == 'skipped':
+                return (not result.failed_count and
+                        (not result.error or result.error == result.metadata.get('skip_reason')) and
+                        result.metadata.get('packages_ready', True) is True)
+            return (ready(result) or
                     (result.status == 'partial' and not result.error and not result.failed_count and
                      result.skipped_count > 0 and 'packages_ready' not in result.metadata and
                      result.metadata.get('optional_policy_skips') is True))
@@ -256,7 +260,7 @@ class plugin_manager:
             try:
                 module = importlib.import_module('gpoa_lib.frontend_plugins.dm_applier')
                 plugin_obj = self._instantiate_plugin(module, 'dm_applier', Path(module.__file__))
-                if plugin_obj is not None:
+                if plugin_obj or (self._loading_early and plugin_obj is not None):
                     plugins.append(plugin_obj)
             except Exception as exc:
                 log('W45', {'plugin_file': 'dm_applier', 'error': str(exc)})
@@ -274,7 +278,7 @@ class plugin_manager:
             try:
                 self._loading_early = False
                 plugin_obj = self._load_plugin_from_file(file_path)
-                if plugin_obj:
+                if plugin_obj is not None:
                     plugins.append(plugin_obj)
             except Exception as exc:
                 if (getattr(self, 'phase', 'after_appliers') == 'before_packages'
@@ -341,7 +345,10 @@ class plugin_manager:
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
 
-        return self._instantiate_plugin(module, module_name, file_path)
+        plugin = self._instantiate_plugin(module, module_name, file_path)
+        if declared_phase == 'before_packages' and plugin is None:
+            raise ValueError('Enabled early plugin factory did not return an instance')
+        return plugin
 
     def _instantiate_plugin(self, module, module_name, file_path):
         # Find factory functions based on context
