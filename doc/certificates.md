@@ -90,7 +90,7 @@ identify the stage and exception type without recording arbitrary exception
 text. Certificate contents, Base64 DER and raw policy values are not logged.
 Read-only `status()` does not emit application events or change trust/state.
 
-## Migration from the external plugin
+## Migration from the external development plugin
 
 The packaged handler keeps the class `CertificatesApplier`, prerequisite module
 name `certificates_applier`, all registry branches, the owned anchor filenames,
@@ -111,11 +111,10 @@ handlers, does not consult GPO activation flags; User execution is unsupported.
 The plugin still runs in `before_packages`, not the display manager's late
 phase. User Packages prerequisites only inspect the separate Machine snapshot.
 
-Release packaging must add the runtime dependencies, retire or replace the old
-plugin RPM and migrate template ownership from `admx-basealt-certificates` to
-`admx-basealt` without conflicting RPM file ownership. Remove the temporary
-`gpoa-lib-windows-ca-transport = 1` marker only when no supported external RPM
-requires it. Moving source files does not by itself implement those RPM changes.
+Release packaging must include the built-in handler's runtime dependencies.
+Templates are provided by `admx-basealt`. The external plugin and template RPMs
+were never released, so no RPM replacement or template ownership migration is
+needed.
 
 ## Development
 
