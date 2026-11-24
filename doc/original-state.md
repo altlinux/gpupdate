@@ -47,6 +47,11 @@ does not turn them into previous management; a modern retry can still capture
 the untouched original. Refresh in `profile` or `policy` to clear a pending
 snapshot before using `legacy` with `--noupdate` or `--nodomain`.
 
+Cached application validates the target policy and its branch stamp before
+original-state bookkeeping or profile publication. An unavailable or malformed
+cache is a preflight failure requiring a refresh, never an empty policy. A User
+pass also rejects an unreadable existing Machine policy before these writes.
+
 Per-UID originals are root-owned, not owned by the user. Their compiled databases
 grant only that UID read access through a POSIX ACL; the user's INI sources are
 private to root. Other UIDs cannot read captured private settings, and the target
@@ -76,6 +81,11 @@ configuration semantics, not original JSON formatting or absence of an empty
 aggregate file. Non-public files and unsupported JSON layouts fail closed.
 Original browser file snapshots in non-Software sections are capture input only;
 they are not exposed as registry assignments to appliers.
+During upgrade, quarantine a top-level browser object if its own key or a
+descendant is in previous management history. Unrelated objects in the same file
+are captured independently; managed and recommended objects remain separate.
+Previously recorded dirty resources are not promoted to clean originals, and
+changes to the file after its first snapshot do not replace that snapshot.
 
 There are no new automatic original-state readers for Systemd, NTP, Polkit,
 CIFS, KDE, LAPS, firewall or GPP file/INI/folder/printer/script/package actions.
