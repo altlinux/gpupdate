@@ -44,12 +44,14 @@ def backend_factory(dc, username, is_machine, no_domain = False):
     config = GPConfig()
 
     if config.get_backend() == 'samba' and not no_domain:
+        dc_list = ()
         if not dc:
+            dc_list = config.get_dc_list()
             dc = config.get_dc()
             if dc:
                 ld = dict({'dc': dc})
                 log('D52', ld)
-        sc = smbcreds(dc)
+        sc = smbcreds(dc, dc_list=dc_list, dc_fallback=config.get_dc_fallback())
         domain = sc.get_domain()
         ldata = dict({'domain': domain, "username": username, 'is_machine': is_machine})
         log('I13', ldata)

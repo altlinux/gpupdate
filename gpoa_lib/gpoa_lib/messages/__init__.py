@@ -460,6 +460,9 @@ _DEBUG_MESSAGES = {
     332: 'Forked user context process completed',
     333: 'Plugins execution timing',
     334: 'Failed to read machine policy database for polkit conflict resolution',
+    335: 'Domain controller selected',
+    336: 'Domain controller candidate is unavailable',
+    337: 'Starting automatic domain controller discovery',
 }
 
 _WARNING_MESSAGES = {

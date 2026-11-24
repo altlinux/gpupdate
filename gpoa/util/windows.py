@@ -22,6 +22,7 @@ import optparse
 import os
 import random
 import re
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -53,51 +54,129 @@ from .samba import smbopts
 from .samba_gpt import refresh_gpt_snapshots, relative_gpt_path
 from .util import get_uid_by_username
 from .windows_vars import get_kerberos_domain_info
+from gpoa_lib.util.dc_lookup import lookup_dc
 
 
 class smbcreds (smbopts):
     strict_policy_retrieval = False
+    discovery_budget = 60.0
+    controller_timeout = 7.0
 
-    def __init__(self, dc_fqdn=None):
+    def __init__(self, dc_fqdn=None, *, dc_list=(), dc_fallback='auto'):
+        if dc_fqdn and dc_list:
+            raise ValueError('Specify either dc or dc_list')
+        if dc_fallback not in ('auto', 'none'):
+            raise ValueError('dc_fallback must be auto or none')
+        if dc_fallback == 'none' and not (dc_fqdn or dc_list):
+            raise ValueError('Disabling DC discovery requires a configured controller')
         smbopts.__init__(self, 'GPO Applier')
 
         self.creds = Credentials()
         self.creds.guess(self.lp)
         self.creds.set_machine_account()
 
-        self.set_dc(dc_fqdn)
         self.is_machine = True
-        self.sDomain = SiteDomainScanner(self.creds, self.lp, self.selected_dc)
-        self.dc_site_servers = self.sDomain.select_site_servers()
-        self.all_servers = self.sDomain.select_all_servers()
-        for element in self.dc_site_servers:
-            if element in self.all_servers:
-                self.all_servers.remove(element)
-        self.pdc_emulator_server = self.sDomain.select_pdc_emulator_server()
+        servers = (dc_fqdn,) if dc_fqdn else tuple(dc_list)
+        self._pending_dcs = [(server, 'config') for server in dict.fromkeys(servers)]
+        self._dc_fallback = dc_fallback
+        self._failed_dcs = set()
+        self._ready_dcs = {}
+        self._automatic_lookup_done = False
+        self._automatic_candidates_loaded = False
+        self._lookup_remaining = self.discovery_budget
+        self.dc_site_servers = []
+        self.all_servers = []
+        self.pdc_emulator_server = None
+        self._advance_controller()
 
     def get_dc(self):
         return self.selected_dc
 
     def set_dc(self, dc_fqdn):
-        '''
-        Force selection of the specified DC
-        '''
-        self.selected_dc = None
+        """Select an explicit controller without allowing site replacement."""
+        if dc_fqdn:
+            self._pending_dcs.insert(0, (dc_fqdn, 'config'))
+        self._advance_controller()
 
+    def _lookup_controller(self, server=None):
+        if self._lookup_remaining <= 0:
+            raise TimeoutError('DC discovery budget exhausted')
+        timeout = (min(self.controller_timeout, self._lookup_remaining)
+                   if server else self._lookup_remaining)
+        started = time.monotonic()
         try:
-            if dc_fqdn is not None:
-                logdata = {}
-                logdata['user_dc'] = dc_fqdn
-                log('D38', logdata)
+            return lookup_dc(self.lp, server=server, timeout=timeout)
+        finally:
+            self._lookup_remaining -= time.monotonic() - started
 
-                self.selected_dc = dc_fqdn
-            else:
-                self.selected_dc = get_dc_hostname(self.creds, self.lp)
-        except Exception as exc:
-            logdata = {}
-            logdata['msg'] = str(exc)
-            log('E10', logdata)
-            raise exc
+    def _load_automatic_candidates(self, scanner, bootstrap=None):
+        """Site servers precede the bootstrap DC; other sites require ScrollSysvolDC."""
+        self._automatic_candidates_loaded = True
+        self.dc_site_servers = scanner.select_site_servers()
+        self.pdc_emulator_server = scanner.select_pdc_emulator_server()
+        self.all_servers = scanner.select_all_servers() if check_scroll_enabled() else []
+        candidates = [(server, 'site') for server in self.dc_site_servers]
+        if bootstrap:
+            candidates.append((bootstrap, 'domain'))
+        candidates.extend((server, 'domain') for server in self.all_servers)
+        if self.pdc_emulator_server:
+            candidates.append((self.pdc_emulator_server, 'pdc'))
+        seen = set()
+        for server, source in candidates:
+            if not server:
+                continue
+            identity = server.rstrip('.').casefold()
+            if identity not in seen:
+                seen.add(identity)
+                self._pending_dcs.append((server, source))
+
+    def _advance_controller(self):
+        while True:
+            if not self._pending_dcs:
+                if self._dc_fallback == 'none' or self._lookup_remaining <= 0:
+                    raise OSError('No available configured DC; DC discovery is disabled '
+                                  'or its time budget is exhausted')
+                if not self._automatic_lookup_done:
+                    self._automatic_lookup_done = True
+                    log('D337', {'remaining': round(self._lookup_remaining, 3)})
+                    info = self._lookup_controller()
+                    server = info['server']
+                    self._pending_dcs.append((server, 'domain'))
+                    self._ready_dcs[server.rstrip('.').casefold()] = (info, None)
+                elif not self._automatic_candidates_loaded and hasattr(self, 'sDomain'):
+                    self._load_automatic_candidates(self.sDomain)
+                    continue
+                else:
+                    raise OSError('No available domain controller')
+            server, source = self._pending_dcs.pop(0)
+            identity = server.rstrip('.').casefold()
+            if identity in self._failed_dcs:
+                continue
+            started = time.monotonic()
+            try:
+                info, scanner = self._ready_dcs.get(identity, (None, None))
+                if info is None:
+                    info = self._lookup_controller(server)
+                if scanner is None:
+                    scanner = SiteDomainScanner(self.creds, self.lp, server)
+                self._ready_dcs[identity] = (info, scanner)
+                self.sDomain = scanner
+                if source == 'domain' and not self._automatic_candidates_loaded:
+                    self._load_automatic_candidates(scanner, bootstrap=server)
+                    continue
+                self.selected_dc = server
+                self._domain_info = info
+                Dconf_registry.set_info('samdb', scanner.samdb)
+                if source == 'config':
+                    log('D38', {'user_dc': server})
+                log('D335', {'dc': server, 'source': source,
+                             'elapsed': round(time.monotonic() - started, 3)})
+                return
+            except Exception as exc:
+                self._failed_dcs.add(identity)
+                log('D336', {'dc': server, 'source': source,
+                             'error_type': type(exc).__name__,
+                             'elapsed': round(time.monotonic() - started, 3)})
 
     def get_domain(self):
         '''
@@ -107,8 +186,7 @@ class smbcreds (smbopts):
         try:
             # Get CLDAP record about domain
             # Look and python/samba/netcmd/domain.py for more examples
-            res = netcmd_get_domain_infos_via_cldap(self.lp, None, self.selected_dc)
-            dns_domainname = res.dns_domain
+            dns_domainname = self._domain_info['domain']
             logdata = {'domain': dns_domainname}
             log('D18', logdata)
         except Exception as exc:
@@ -168,16 +246,15 @@ class smbcreds (smbopts):
                 logdata = {'username': username}
                 log('I1', logdata)
                 self.process_gpos(gpos, username, dconf_dict)
-            elif self.strict_policy_retrieval:
+            else:
                 raise OSError('Cannot connect to the policy controller')
 
         except Exception as exc:
             if self.selected_dc != self.pdc_emulator_server:
-                raise GetGPOListFail(exc)
+                raise GetGPOListFail(exc) from exc
             logdata = {'username': username, 'dc': self.selected_dc, 'exc': exc}
             log('E17', logdata)
-            if self.strict_policy_retrieval:
-                raise
+            raise
 
         return gpos
 
@@ -255,69 +332,26 @@ class smbcreds (smbopts):
         return self._strict_gpts[relative, int(gpo.version)]
 
     def update_gpos(self, username):
-
-        list_selected_dc = set()
-
-
-
-        if self.dc_site_servers:
-            self.selected_dc = self.dc_site_servers.pop()
-
-        self.all_servers = [dc for dc in self.all_servers if dc != self.selected_dc]
-        list_selected_dc.add(self.selected_dc)
-
-        try:
-            gpos = self.get_gpos(username)
-
-        except GetGPOListFail:
-            self.selected_dc = self.pdc_emulator_server
-            gpos = self.get_gpos(username)
-
-        while list_selected_dc:
-            logdata = {}
-            logdata['username'] = username
-            logdata['dc'] = self.selected_dc
+        """Retry acquisition, never policy application, on another controller."""
+        while True:
+            logdata = {'username': username, 'dc': self.selected_dc}
             try:
+                gpos = self.get_gpos(username)
                 log('D49', logdata)
                 if not self.is_machine and Dconf_registry.get_info('trust'):
                     self._refresh_gpos(Dconf_registry.get_info('pdc_dns_name'), gpos)
                 else:
                     self._refresh_gpos(self.selected_dc, gpos)
                 log('D50', logdata)
-                list_selected_dc.clear()
-            except NTSTATUSError as smb_exc:
-                logdata['smb_exc'] = str(smb_exc)
-                if not check_scroll_enabled():
-                    if self.pdc_emulator_server and self.selected_dc != self.pdc_emulator_server:
-                        self.selected_dc = self.pdc_emulator_server
-                        logdata['action'] = 'Selected pdc'
-                        logdata['pdc'] = self.selected_dc
-                        log('W11', logdata)
-                    else:
-                        log('F1', logdata)
-                        raise smb_exc
-                else:
-                    if self.dc_site_servers:
-                        self.selected_dc = self.dc_site_servers.pop()
-                    elif self.all_servers:
-                        self.selected_dc = self.all_servers.pop()
-                    else:
-                        self.selected_dc = self.pdc_emulator_server
-
-
-                    if self.selected_dc not in list_selected_dc:
-                        logdata['action'] = 'Search another dc'
-                        logdata['another_dc'] = self.selected_dc
-                        log('W11', logdata)
-                        list_selected_dc.add(self.selected_dc)
-                    else:
-                        log('F1', logdata)
-                        raise smb_exc
-            except Exception as exc:
-                logdata['exc'] = str(exc)
-                log('F1', logdata)
-                raise exc
-        return gpos
+                return gpos
+            except (GetGPOListFail, NTSTATUSError, OSError) as exc:
+                logdata['error_type'] = type(exc).__name__
+                log('W11', logdata)
+                self._failed_dcs.add(self.selected_dc.rstrip('.').casefold())
+                # A new controller must supply its own list and verified snapshot.
+                self._strict_gpts = {}
+                self._strict_cache = {}
+                self._advance_controller()
 
 
 class SiteDomainScanner:
@@ -389,8 +423,13 @@ class SiteDomainScanner:
         return servers
 
     def check_ip_in_subnets(self, ip_addresses, subnets_sites):
-        return next((subnets_sites[subnet] for subnet in subnets_sites.keys()
-                     if any(ip_address in subnet for ip_address in ip_addresses)), None)
+        matches = [subnet for subnet in subnets_sites
+                   if any(address.version == subnet.version and address in subnet
+                          for address in ip_addresses)]
+        if not matches:
+            return None
+        subnet = max(matches, key=lambda value: value.prefixlen)
+        return subnets_sites[subnet]
 
     def select_site_servers(self):
         try:
