@@ -1036,6 +1036,7 @@ input, installed dependencies and sufficient privileges.
 | `polkit` | Yes | No |
 | `gsettings` | Yes | No |
 | `dm` | Yes | No |
+| `certificates` | Yes | Yes |
 | `package` | No | No |
 
 For a valid status request, a known route without a checker returns
@@ -1046,6 +1047,12 @@ Reading a value through `StorageAdapter` does not confirm its application.
 
 Installed plugins may add capabilities. Use `list_handlers(detailed=True)` to
 inspect the current catalog; a declared entrypoint is not proof of runtime success.
+
+The packaged `certificates` route is Machine-only and requires the complete CA
+branches. Explicit execution forwards the SDK execution context; ordinary GPO
+activation remains opt-in through `Plugins=1` and `PluginsList`.
+See [CA policy and migration](doc/certificates.md). The old external
+`certificates_applier` module does not shadow this built-in route.
 
 ### Batch application by keys
 

@@ -433,6 +433,13 @@ See [API_REFERENCE_RU.md](API_REFERENCE_RU.md) for the Russian API reference.
 
 ## Plugin Development
 
+Certificates is a packaged Machine-only plugin in `gpoa-lib`, running before
+Packages. Ordinary GPO execution requires both `Plugins=1` and explicit
+`CertificatesApplier` membership in `PluginsList`; installing/upgrading the
+SDK alone does not activate trust changes. Its templates are in `admx-basealt`.
+See [CA policy and migration](doc/certificates.md)
+([Русский](doc/certificates.ru.md)).
+
 GPOA features a comprehensive plugin system. See documentation for detailed information:
 
 - [PLUGIN_DEVELOPMENT_GUIDE.md](PLUGIN_DEVELOPMENT_GUIDE.md) - English version
