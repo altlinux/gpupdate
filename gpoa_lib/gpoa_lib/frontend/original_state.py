@@ -293,7 +293,8 @@ class OriginalCapture:
         from gi.repository import GLib
         _, branch, files = BROWSERS[handler]
         dirty = read_database(self.store.directory / self.store.names[1], missing_ok=True)
-        previously_managed = any(_under(path, branch) for path in (*self.previous, *dirty))
+        history = self.previous | set(dirty)
+        previously_managed = any(_under(path, branch) for path in history)
         requests = []
         for number, (filename, suffix) in enumerate(files):
             resource = 'browser-file:' + filename
@@ -324,11 +325,14 @@ class OriginalCapture:
                 path = current_branch + '/' + key
                 observation = (None if key not in payload else GLib.Variant(
                     '(ss)', ('gpoa-json-v1', json.dumps(payload[key], ensure_ascii=False, allow_nan=False))))
-                aliases = (snapshot_path,) if original['status'] == 'dirty' else ()
-                if original['status'] == 'dirty':
+                # A whole-file snapshot can contain both old policy output and
+                # independent administrator settings. Quarantine known managed
+                # top-level objects, not every neighbour in the same JSON file.
+                if any(old.casefold() == path.casefold() or _under(old, path)
+                       for old in history):
                     self._extra_previous.add(path)
                 requests.append(OriginalRequest(path, 'browser:' + handler + suffix + ':' + key,
-                                                lambda value=observation: value, aliases))
+                                                lambda value=observation: value))
         return requests
 
     def capture(self):
