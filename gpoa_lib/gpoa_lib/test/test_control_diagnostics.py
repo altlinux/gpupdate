@@ -22,6 +22,7 @@ from pathlib import Path
 import errno
 import os
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -37,6 +38,9 @@ BRANCH = 'Software/BaseALT/Policies/Control'
 POPEN = subprocess.Popen
 TOOL = '''
 import os, sys, time
+def ready():
+    os.write(int(sys.argv[3]), b'1')
+    os.close(int(sys.argv[3]))
 if sys.argv[1] == 'missing':
     print('control: No such facility: missing', file=sys.stderr)
     raise SystemExit(1)
@@ -44,6 +48,7 @@ if sys.argv[1] == 'query-failure' and sys.argv[2] == 'list':
     raise SystemExit(9)
 if sys.argv[1] == 'query-timeout' or (sys.argv[1] == 'set-timeout' and sys.argv[2] != 'list'):
     print('Timed-out fixture diagnostic', file=sys.stderr, flush=True)
+    ready()
     time.sleep(30)
 if sys.argv[1] == 'descendant-timeout' and sys.argv[2] != 'list':
     child = os.fork()
@@ -51,6 +56,7 @@ if sys.argv[1] == 'descendant-timeout' and sys.argv[2] != 'list':
         time.sleep(30)
         os._exit(0)
     print('child=' + str(child), file=sys.stderr, flush=True)
+    ready()
     time.sleep(30)
 if sys.argv[2] == 'list':
     print('disabled enabled')
@@ -86,8 +92,29 @@ class ControlDiagnosticsTests(unittest.TestCase):
             raise FileNotFoundError(errno.ENOENT, 'No such file or directory', args[0])
         if args[1] == 'exec-denied' and args[2] != 'list':
             raise PermissionError(errno.EACCES, 'Permission denied', args[0])
+        hangs = args[1] == 'query-timeout' or (
+            args[1] in ('set-timeout', 'descendant-timeout') and args[2] != 'list')
+        if hangs:
+            read_fd, write_fd = os.pipe()
+            try:
+                try:
+                    child = POPEN([sys.executable, '-B', str(self.tool), *args[1:], str(write_fd)],
+                                  pass_fds=(write_fd,), **kwargs)
+                    self.children.append(child)
+                finally:
+                    os.close(write_fd)
+                self.assertTrue(select.select([read_fd], [], [], 5)[0],
+                                'The timeout fixture did not become ready')
+                self.assertEqual(os.read(read_fd, 1), b'1')
+            finally:
+                os.close(read_fd)
+            return child
         child = POPEN([sys.executable, '-B', str(self.tool), *args[1:]], **kwargs)
         self.children.append(child)
+        if args[1] in ('set-timeout', 'descendant-timeout') and args[2] == 'list':
+            # The short timeout targets the setter, not Python startup for the
+            # successful list query which precedes it.
+            child.wait(timeout=5)
         return child
 
     def cleanup_children(self):
@@ -223,7 +250,7 @@ class ControlDiagnosticsTests(unittest.TestCase):
             try:
                 state = Path('/proc', str(child), 'stat').read_text().rsplit(') ', 1)[1].split()[0]
                 return state not in ('Z', 'X')
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 return False
 
         try:
