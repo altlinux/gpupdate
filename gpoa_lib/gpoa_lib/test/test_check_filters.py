@@ -51,6 +51,17 @@ class FilterVariableTestCase(unittest.TestCase):
         self.assertTrue(FilterChecker.check_variable(filt))
 
 
+class FilterDomainIdentityTests(unittest.TestCase):
+    def test_domain_filter_does_not_discover_a_controller(self):
+        FilterChecker._domain_cache.clear()
+        self.addCleanup(FilterChecker._domain_cache.clear)
+        with patch('gpoa_lib.util.windows_vars.get_kerberos_identity', return_value={
+                'dns_domain': 'example.test', 'principal': 'HOST$@EXAMPLE.TEST'}), \
+                patch('gpoa_lib.util.windows_vars.get_kerberos_domain_info',
+                      side_effect=AssertionError('Domain filters do not need a DC')):
+            self.assertTrue(FilterChecker.check_domain(_FilterObj(name='EXAMPLE.TEST')))
+
+
 class FilterTimeTestCase(unittest.TestCase):
 
     @patch('datetime.datetime')
