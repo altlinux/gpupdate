@@ -72,6 +72,24 @@ contributions, disable mapping and successfully refresh Machine policy while
 the plugin is still enabled. An identical certificate still contributed by
 another applicable GPO or by the native ALT policy is retained.
 
+## Application logs
+
+Application events use the `CertificatesApplier` prefix and the
+`certificates_applier` translation domain:
+
+- INFO `I00001`: application started.
+- INFO `I00002` / `I00003`: trust updated / already matches the policy.
+- INFO `I00004`: no CA policy or managed anchors; application skipped.
+- WARNING `W00010`: invalid rows skipped and managed CA removals deferred.
+- ERROR `E00020` / `E00021`: policy validation / trust update failed.
+
+`desired_count` counts requested policy anchors, not all CAs trusted by the
+system. Partial results include the total `skipped_count`, whether managed
+trust changed, and a safe diagnostic for the first skipped row. Failure logs
+identify the stage and exception type without recording arbitrary exception
+text. Certificate contents, Base64 DER and raw policy values are not logged.
+Read-only `status()` does not emit application events or change trust/state.
+
 ## Migration from the external plugin
 
 The packaged handler keeps the class `CertificatesApplier`, prerequisite module
