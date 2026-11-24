@@ -196,13 +196,17 @@ class samba_backend(applier_backend):
 
     def _get_gpts(self, username=None):
         gpts = []
+        user_target = username is not None and not self._is_machine
         if not username:
             username = get_machine_name()
         log('I11', {'username': username})
         log('D45', {'username': username})
         # util.windows.smbcreds
         self.sambacreds.strict_policy_retrieval = self.strict_policy_retrieval
-        gpos = self.sambacreds.update_gpos(username)
+        if user_target:
+            gpos = self.sambacreds.update_gpos(username, account_sid=self.sid)
+        else:
+            gpos = self.sambacreds.update_gpos(username)
         log('I12')
         log('D46')
         for gpo in gpos:

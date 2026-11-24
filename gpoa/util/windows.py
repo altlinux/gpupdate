@@ -23,6 +23,8 @@ import os
 import random
 import re
 import time
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Optional
 
@@ -48,13 +50,24 @@ from util.system import with_privileges
 
 from storage import registry_factory
 
+from .ad_identity import AccountIdentityError, account_domain_sid, resolve_account
 from .exceptions import GetGPOListFail
 from .logging import log
 from .samba import smbopts
 from .samba_gpt import refresh_gpt_snapshots, relative_gpt_path
+from .sid import get_sid
 from .util import get_uid_by_username
 from .windows_vars import get_kerberos_domain_info
 from gpoa_lib.util.dc_lookup import lookup_dc
+
+
+@dataclass(frozen=True)
+class _GpoResult:
+    """A chain and its source; no source means trusted policy is explicitly disabled."""
+
+    gpos: list
+    server: Optional[str]
+    trusted: bool = False
 
 
 class smbcreds (smbopts):
@@ -195,46 +208,36 @@ class smbcreds (smbopts):
 
         return dns_domainname
 
-    def get_gpos(self, username):
+    def get_gpos(self, username, *, account_sid=None):
+        """Return a GPO list while keeping the original NSS identity intact."""
+        return self._get_gpo_result(username, account_sid=account_sid).gpos
+
+    def _get_gpo_result(self, username, *, account_sid=None):
         '''
         Get GPO list for the specified username for the specified DC
         hostname
         '''
         gpos = []
         dconf_dict = self.get_dconf_dict(username)
+        policy_name = username
+        trusted = False
+        if not self.is_machine:
+            if account_sid is None:
+                account_sid = get_sid(self.get_domain(), username)
+            trusted = account_domain_sid(account_sid) != str(self.sDomain.samdb.get_domain_sid())
+            if not trusted:
+                identity = resolve_account(self.sDomain.samdb, username, account_sid)
+                policy_name = identity.sam_account_name
 
-        if not self.is_machine and Dconf_registry.get_info('trust'):
-            dconf_dict_machine = self.get_dconf_dict()
-            allow_trust_user_policy = dconf_dict_machine.get(
-                'Software/BaseALT/Policies/GPUpdate', {}).get(
-                    'AllowTrustUserPolicy', False)
-            allow_trust_user_policy_win =  dconf_dict_machine.get(
-                'Software\\Policies\\Microsoft\\Windows\\System', {}).get(
-                    'AllowX-ForestPolicy-and-RUP', False)
-            if allow_trust_user_policy or allow_trust_user_policy_win:
-                try:
-                    info = with_privileges(username, get_kerberos_domain_info)
-                    pdc_dns_name = info.get('pdc_dns_name')
-                    if pdc_dns_name:
-                        Dconf_registry.set_info('pdc_dns_name', pdc_dns_name)
-                        if '@' in username:
-                            user_part, domain_part = username.rsplit('@', 1)
-                            pdc_parts = pdc_dns_name.lower().split('.')
-                            domain_parts = domain_part.lower().split('.')
-                            if pdc_parts[-len(domain_parts):] == domain_parts:
-                                username = user_part
-                        gpos = get_gpo_list(pdc_dns_name, self.creds, self.lp, username)
-                        logdata = {'username': username}
-                        log('I12', logdata)
-                        self.process_gpos(gpos, username, dconf_dict)
-                        return gpos
-                    if self.strict_policy_retrieval:
-                        raise OSError('No controller for trusted-domain policy')
-                except Exception as exc:
-                    log('D278', {'exc': str(exc)})
-                    if self.strict_policy_retrieval:
-                        raise
-                    return []
+        if trusted:
+            try:
+                return self._get_trusted_gpo_result(username, account_sid, dconf_dict)
+            except AccountIdentityError:
+                raise
+            except Exception as exc:
+                log('D278', {'exc': str(exc)})
+                raise AccountIdentityError(
+                    'Unable to retrieve trusted-domain policy: {}'.format(exc)) from exc
 
         try:
             log('I15')
@@ -242,7 +245,7 @@ class smbcreds (smbopts):
             ads = samba.gpo.ADS_STRUCT(self.selected_dc, self.lp, self.creds)
             if ads.connect():
                 log('D47')
-                gpos = ads.get_gpo_list(username)
+                gpos = ads.get_gpo_list(policy_name)
                 logdata = {'username': username}
                 log('I1', logdata)
                 self.process_gpos(gpos, username, dconf_dict)
@@ -251,12 +254,41 @@ class smbcreds (smbopts):
 
         except Exception as exc:
             if self.selected_dc != self.pdc_emulator_server:
-                raise GetGPOListFail(exc) from exc
+                raise GetGPOListFail(str(exc)) from exc
             logdata = {'username': username, 'dc': self.selected_dc, 'exc': exc}
             log('E17', logdata)
             raise
 
-        return gpos
+        return _GpoResult(gpos, self.selected_dc)
+
+    def _get_trusted_gpo_result(self, username, account_sid, dconf_dict):
+        machine_policy = self.get_dconf_dict()
+        allow = machine_policy.get('Software/BaseALT/Policies/GPUpdate', {}).get(
+            'AllowTrustUserPolicy', False)
+        allow_win = machine_policy.get(
+            'Software\\Policies\\Microsoft\\Windows\\System', {}).get(
+                'AllowX-ForestPolicy-and-RUP', False)
+        if not (allow or allow_win):
+            return _GpoResult([], None, trusted=True)
+
+        if self._lookup_remaining <= 0:
+            raise AccountIdentityError('Trusted-domain controller discovery budget exhausted')
+        started = time.monotonic()
+        try:
+            info = with_privileges(
+                username, partial(get_kerberos_domain_info, timeout=self._lookup_remaining))
+        finally:
+            self._lookup_remaining -= time.monotonic() - started
+        server = info.get('pdc_dns_name')
+        if not isinstance(server, str) or not server:
+            raise AccountIdentityError('No controller for trusted-domain policy')
+        samdb = SamDB(url='ldap://{}'.format(server), session_info=system_session(),
+                      credentials=self.creds, lp=self.lp)
+        identity = resolve_account(samdb, username, account_sid)
+        gpos = get_gpo_list(server, self.creds, self.lp, identity.sam_account_name)
+        log('I12', {'username': username})
+        self.process_gpos(gpos, username, dconf_dict)
+        return _GpoResult(gpos, server, trusted=True)
 
     def get_dconf_dict(self, username=None):
         """
@@ -331,27 +363,35 @@ class smbcreds (smbopts):
         relative = relative_gpt_path(samba_gp, gpo.file_sys_path)
         return self._strict_gpts[relative, int(gpo.version)]
 
-    def update_gpos(self, username):
+    def update_gpos(self, username, *, account_sid=None):
         """Retry acquisition, never policy application, on another controller."""
         while True:
             logdata = {'username': username, 'dc': self.selected_dc}
+            result = None
             try:
-                gpos = self.get_gpos(username)
+                result = self._get_gpo_result(username, account_sid=account_sid)
+                if result.server is None:
+                    return result.gpos
+                logdata['dc'] = result.server
                 log('D49', logdata)
-                if not self.is_machine and Dconf_registry.get_info('trust'):
-                    self._refresh_gpos(Dconf_registry.get_info('pdc_dns_name'), gpos)
-                else:
-                    self._refresh_gpos(self.selected_dc, gpos)
+                self._refresh_gpos(result.server, result.gpos)
                 log('D50', logdata)
-                return gpos
-            except (GetGPOListFail, NTSTATUSError, OSError) as exc:
+                return result.gpos
+            except (GetGPOListFail, NTSTATUSError, OSError, ldb.LdbError) as exc:
+                if result is not None and result.trusted:
+                    raise  # Machine-domain DC failover cannot repair a trusted-domain failure.
                 logdata['error_type'] = type(exc).__name__
                 log('W11', logdata)
                 self._failed_dcs.add(self.selected_dc.rstrip('.').casefold())
                 # A new controller must supply its own list and verified snapshot.
                 self._strict_gpts = {}
                 self._strict_cache = {}
-                self._advance_controller()
+                try:
+                    self._advance_controller()
+                except OSError as discovery_error:
+                    if isinstance(exc, GetGPOListFail) and exc.__cause__ is not None:
+                        raise exc.__cause__ from discovery_error
+                    raise exc from discovery_error
 
 
 class SiteDomainScanner:

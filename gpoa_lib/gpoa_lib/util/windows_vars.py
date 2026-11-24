@@ -192,7 +192,7 @@ def get_kerberos_identity():
         return {'Exception': type(exc).__name__}
 
 
-def get_kerberos_domain_info(*, controller=None):
+def get_kerberos_domain_info(*, controller=None, timeout=None):
     if Credentials is None or Net is None or LoadParm is None:
         return {'Exception': 'samba libraries not available'}
     try:
@@ -204,7 +204,9 @@ def get_kerberos_domain_info(*, controller=None):
         realm = creds.get_realm()
         if realm:
             lp.set('realm', realm)
-        info = lookup_dc(lp, server=controller, timeout=7.0 if controller else 60.0)
+        if timeout is None:
+            timeout = 7.0 if controller else 60.0
+        info = lookup_dc(lp, server=controller, timeout=timeout)
 
         return {
             "pdc_dns_name": info['server'],
