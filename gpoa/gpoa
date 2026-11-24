@@ -25,6 +25,8 @@ import locale
 from pathlib import Path
 import sys
 
+from gi.repository import GLib
+
 _gpoa_dir = os.path.dirname(os.path.realpath(__file__))
 _gpoa_parent = os.path.dirname(_gpoa_dir)
 if _gpoa_parent not in sys.path:
@@ -163,13 +165,24 @@ class gpoa_controller:
         if self.policy_uid is not None:
             machine = Path(Dconf_registry._path_bin_system)
             if machine.exists() or machine.is_symlink():
-                machine_data = Dconf_registry.get_dictionary_from_dconf_file_db(
-                    strict=True)
+                try:
+                    machine_data = Dconf_registry.get_dictionary_from_dconf_file_db(
+                        strict=True)
+                except (GLib.Error, OSError, ValueError, SyntaxError, TypeError) as exc:
+                    raise ApplicationPreflightError(
+                        'Machine policy is unavailable or invalid; refresh Machine policy') from exc
                 check_cached_branch(machine_data, target='Machine')
-        self.prepare_original_history()
         if self.noupdate:
             from gpt.cached import load_cached_policy
-            load_cached_policy(self.username, self.policy_uid, self.is_machine)
+            try:
+                load_cached_policy(self.username, self.policy_uid, self.is_machine)
+            except BranchFilterError:
+                raise
+            except (GLib.Error, OSError, ValueError, SyntaxError, TypeError) as exc:
+                raise ApplicationPreflightError(
+                    'Cached policy is unavailable or invalid; refresh policy') from exc
+        self.prepare_original_history()
+        if self.noupdate:
             self.prepare_registry_view()
             self.prepare_originals()
             self.start_frontend()
