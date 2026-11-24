@@ -694,10 +694,16 @@ if result:
 | Parameter       | Type        | Description |
 |----------------|-------------|-------------|
 | `applier_name` | `str`       | Key in the internal applier map (see table below). |
-| `prefix`       | `str`       | Override base prefix. Applier name is appended: `prefix + '/' + applier_name`. |
+| `prefix`       | `str`       | Policy-mode source filter: appends the literal `applier_name` to the normalized prefix. Does not change the handler's registry branch; rejected in explicit mode. |
 | `keys`         | `list[str]` | Specific registry keys to load. |
 
 **Returns:** `Result` -- `result.data` holds the applier instance on success.
+
+Prefix filtering is case-sensitive. For example, `prefix='Software/MyOrg/Policies'`
+with handler `'control'` selects `Software/MyOrg/Policies/control`, but Control
+still reads `Software/BaseALT/Policies/Control`. This is not a branch-relocation
+API and can leave the handler without input. Prefer `keys` in canonical branches
+or a `StorageAdapter` filtered to the handler's actual branch.
 
 ---
 
@@ -736,7 +742,7 @@ if result.data is not None:
         if item.result != 'success':
             print(item.key, item.result, item.detail)
 
-runner.run('gsettings', prefix='Software/MyOrg')
+runner.run('gsettings')  # Reads the handler's canonical branches from my_dict.
 ```
 
 **Returns:** `Result`
@@ -835,7 +841,8 @@ ApplierPluginRunner(db_name=None, uid=None, data=None, force=False,
                      registrations=None, *, db_path=None, registry_profile=False)
 PluginRegistration(name, module, branches, contexts=('machine',), file_cache=False,
                    activation_contract='independent', status_factory=None,
-                   selection_mode='branch', required_keys=())
+                   selection_mode='branch', required_keys=(),
+                   execution_phase='after_appliers')
 ```
 
 - `data`: section dictionary; takes precedence over `db_name`, even when empty.
@@ -870,6 +877,10 @@ PluginRegistration(name, module, branches, contexts=('machine',), file_cache=Fal
 - `required_keys=()`: exact application dependencies within declared branches.
   They must already be selected and present; the SDK never adds them silently.
   Read-only checks do not expand their selection to application dependencies.
+- `execution_phase='after_appliers'`: a trusted-code declaration of
+  `'after_appliers'` or `'before_packages'`; it is not supplied by policy data
+  and does not activate a plugin or grant authorization. See
+  [execution phases and Packages prerequisites](PLUGIN_DEVELOPMENT_GUIDE.md#execution-phases-and-packages-prerequisites).
 - `module`: a simple entrypoint basename in `/usr/lib/gpoa/plugins`, not an
   arbitrary filesystem path or import expression. Only the selected trusted
   entrypoint is loaded. Application methods cache modules and their Python
@@ -1166,8 +1177,11 @@ The packaged `control` route has a read-only checker: it queries the facility's
 state list and current state, interpreting numeric expectations by the same
 index convention as application. It never sends a setter command. Invalid
 assignments, unavailable queries and unknown observed states are `error`, not
-compliance. Other packaged routes currently return `not_implemented`; an
-explicit key selection is retained as per-key unsupported observations.
+compliance. The Machine-only `certificates` route also has a checker: it compares
+local system CA trust and saved management state with the selected policy. It
+does not certify repository access or APT index readiness. Other packaged routes
+without checkers return `not_implemented`; an explicit key selection is retained
+as per-key unsupported observations.
 
 Call `runner.status(...)` directly, **not** `check()`/`create()` first: those are
 application APIs and may import/construct stateful appliers. Status never routes
@@ -1327,13 +1341,16 @@ Direct calls on an existing object do not provide those guarantees.
 
 #### `get_dict_registry(prefix='')` *(final)*
 
-Get a dict from the registry for the given prefix.
+Get one registry section by its exact dictionary key, not a recursive subtree.
 
 | Parameter | Type  | Description |
 |----------|-------|-------------|
-| `prefix` | `str` | Registry key prefix. Default: `''` (all data). |
+| `prefix` | `str` | Exact section name. Default: `''`; returns `{}` unless the input contains that section. |
 
 **Returns:** `dict`
+
+For the complete section dictionary, use `self.dict_dconf_db`. The method does
+not normalize case or separators in section names.
 
 #### `run(**kwargs)` *(abstract)*
 
@@ -1504,31 +1521,46 @@ class my_applier_user(DualContextApplier):
 
 `gpoa_lib.plugin.plugin_manager.plugin_manager`
 
-Internal class that discovers, loads, and runs plugins from
-`/usr/lib/gpoa/plugins/` (external plugin path).
+Internal class that discovers, loads, and runs packaged and external plugins
+for one execution phase. External plugins normally live in `/usr/lib/gpoa/plugins/`.
+Standalone consumers should prefer `ApplierPluginRunner`.
 
 ### Constructor
 
 ```python
-plugin_manager(is_machine, username)
+plugin_manager(is_machine, username, *, registry_view=None,
+               phase='after_appliers', plugin_dirs=None, plugins_disabled=False)
 ```
 
 | Parameter    | Type  | Description |
 |-------------|-------|-------------|
 | `is_machine` | `bool` | `True` for machine context, `False` for user. |
 | `username`   | `str`  | Target username. |
+| `registry_view` | object or `None` | Selected CLI registry-view snapshot; `None` uses the existing policy database path. |
+| `phase` | `str` | Only `'after_appliers'` (default) or `'before_packages'`; loads the matching plugins, not both phases. |
+| `plugin_dirs` | iterable of paths or `None` | Trusted external plugin directories; `None` uses `/usr/lib/gpoa/plugins/`. Packaged routes remain separate. |
+| `plugins_disabled` | `bool` | Disable plugin execution regardless of policy activation switches. |
+
+The ordinary controller runs a separate `phase='before_packages'` manager
+before Packages and an `after_appliers` manager later. The default constructor
+alone does not execute early plugins such as Certificates.
 
 ### Methods
 
 #### `run()`
 
-Execute all loaded plugins.  Uses `apply()` for machine context,
+Execute the plugins loaded for this phase. Uses `apply()` for machine context,
 `apply_user()` for user context.  Results are collected in
 ``self.results`` as a ``list[ApplierResult]``.
 
+The early phase requires structured results and is not executed twice by the
+same manager. After `run()`, `packages_ready` reports whether the early results
+and declared prerequisites permit Packages. This is configuration readiness,
+not proof of repository reachability or current APT indexes.
+
 #### `load_plugins()`
 
-Discover and instantiate plugins from the plugins directory.
+Discover and instantiate enabled packaged/external plugins for the selected phase.
 
 **Returns:** `list[plugin]`
 

@@ -123,15 +123,15 @@ class ApplierRunner:
     '''
     High-level API for running appliers externally via gpoa_lib.
 
-    Convention: last part of key path = applier name.
-    Example: prefix='Software/MyOrg/Policies' + applier 'control'
-             -> 'Software/MyOrg/Policies/Control'
+    Policy-mode prefix filtering appends the literal applier name to the
+    supplied prefix, preserving case. It does not relocate a handler's
+    canonical registry branch. Prefer canonical inputs or exact key selection.
 
     Usage:
         runner = ApplierRunner(db_name='mydb')
         runner.run('control')
-        runner.run('control', prefix='Software/MyOrg/Policies')
-        runner.run('control', keys=['Software/X/key1', 'Software/X/key2'])
+        runner.run('control', keys=[
+            'Software/BaseALT/Policies/Control/sshd-gssapi-auth'])
     '''
 
     def __init__(self, db_name=None, uid=None, data=None, force=False, *,
@@ -243,8 +243,9 @@ class ApplierRunner:
 
         Args:
             applier_name: Name from APPLIER_MAP (see list_appliers())
-            prefix: Override base prefix. Applier name is appended automatically.
-                    Example: prefix='Software/MyOrg/Policies' -> 'Software/MyOrg/Policies/Control'
+            prefix: Policy-mode source filter; appends the literal applier name.
+                    Does not change the handler's registry branch. Rejected in
+                    explicit mode. Filtering is case-sensitive.
             keys: List of specific registry keys to use
 
         Returns:

@@ -46,14 +46,16 @@ CLI entry points, backends and GPT parsers remain under `gpoa/`.
   whole-branch requirements and dependencies. Reports retain routing and handler
   results; preflight does not provide a transaction or automatic rollback.
 - **Independent status**: read-only OS observations are separate from configured
-  values and application results. Only packaged `control` has a checker;
-  unsupported checks are not successful compliance.
+  values and application results. Packaged checkers cover `control` and Machine
+  `certificates`; unsupported checks are not successful compliance. CA status
+  observes local trust and saved state, not repository/network availability.
 - **Explicit database paths**: storage and runners accept an absolute `db_path`,
   including temporary binary dconf databases, without changing active profiles.
   Named calls, key batches and status use the same selected source.
-- **Opt-in profile inputs**: ordinary `gpoa --registry-view=profile` shares a fixed
-  registry snapshot across appliers and plugins, also with `--noupdate`. The
-  default remains `legacy`; GPP/Preferences and explicit SDK sources are unchanged.
+- **Default profile inputs**: ordinary `gpoa` shares a fixed effective registry
+  snapshot across appliers and plugins, also with `--noupdate`. `profile` is the
+  default; `--registry-view=legacy` explicitly selects the compatibility path.
+  GPP/Preferences and explicit SDK sources are unchanged.
   SDK runners opt in independently with `registry_profile=True`, capturing a
   fresh effective profile per call and one shared snapshot per key batch.
 - **Failure reporting and safety**: retain application failure causes, reject
@@ -117,8 +119,8 @@ CLI entry points, backends and GPT parsers remain under `gpoa/`.
 git clone https://github.com/altlinux/gpupdate.git
 cd gpupdate
 
-# Build RPM packages (produces gpupdate and gpoa-lib)
-rpmbuild -ba gpupdate.spec
+# Build RPM packages using the source archive rules in .gear/rules
+gear-rpm -ba
 
 # Install both packages
 rpm -ivh ~/rpmbuild/RPMS/noarch/gpupdate-*.rpm ~/rpmbuild/RPMS/noarch/gpoa-lib-*.rpm
@@ -126,6 +128,12 @@ rpm -ivh ~/rpmbuild/RPMS/noarch/gpupdate-*.rpm ~/rpmbuild/RPMS/noarch/gpoa-lib-*
 # Or install only the library
 rpm -ivh ~/rpmbuild/RPMS/noarch/gpoa-lib-*.rpm
 ```
+
+Install the ALT gear/RPM build tools and the spec's build dependencies first.
+Gear prepares `Source0` from the selected Git tree; a normal invocation does not
+include uncommitted changes. Use a packaging tree whose spec and SDK versions
+match. A direct `rpmbuild -ba gpupdate.spec` requires the matching
+`gpupdate-%version.tar` to have been prepared in RPM's source directory already.
 
 ### Dependencies
 - Python 3.8+
@@ -367,7 +375,9 @@ writer.compile()
 installed plugins. The SDK inspects Python branch/factory declarations without
 importing plugins; applications need no handler table or registration files.
 
-Only the packaged `control` handler currently implements read-only status.
+The packaged `control` and Machine-only `certificates` handlers implement
+read-only status. Certificates checks local CA trust and saved management state;
+it does not certify repository access or APT index readiness.
 See the [SDK support table](API_REFERENCE.md#built-in-application-and-status-support)
 for the distinction between application and observation capabilities.
 
@@ -584,9 +594,27 @@ while retaining staged publication and the checked-transfer error contract.
 
 [Описание настройки на русском](doc/domain-controller-selection_RU.md).
 
-`gpupdate` reports failed oddjob executions with a nonzero exit status. Requested
-machine and user updates are still attempted independently. Existing transport
-failure codes are retained; execution failures use code 4 (computer) or 5 (user).
+### Qualified user names
+
+Samba policy retrieval keeps the original NSS username for UID/home lookup and
+user execution. Names such as `DOMAIN\user` and `user@domain` are resolved to a
+SID, then the account's `sAMAccountName` is read from AD on the appropriate
+controller. The domain is not added twice, and a successful SID lookup fallback
+does not imply a trusted-domain account. A missing or inconsistent identity is
+an error, not a reason to use a same-named account in another domain.
+See [подробности и проверку полных имён](doc/qualified-user-names_RU.md).
+
+### Execution and cached-policy results
+
+`gpupdate` maps failed direct child executions and nonzero oddjob replies to a
+nonzero exit status. Requested machine and user updates are attempted
+independently. Existing transport failure codes are retained; reported execution
+failures use code 4 (computer) or 5 (user). End-to-end oddjob reporting depends on
+the installed helper forwarding the child status: helpers that discard it can
+return success even when `gpoa` failed. A zero D-Bus reply alone therefore does
+not prove successful application. Administrative checks can use direct
+`gpupdate --system` execution, but this still applies policies and is not a
+harmless smoke test.
 
 `gpoa --noupdate` applies the selected target's cached policy without contacting
 the backend or saving a refreshed database. An unprivileged invocation applies
@@ -609,8 +637,21 @@ update already running or stop the script services.
 ### FreeIPA setup and upgrades
 
 For an enabled installation using the `freeipa` backend, even
-`gpupdate-setup update` (including the RPM post-install invocation) runs
-`ipa-client-samba --unattended` and verifies the machine CIFS credentials. An
+`gpupdate-setup update` (including the RPM post-install invocation) first checks
+server policy readiness, before running setup commands or changing local state:
+
+1. `/etc/krb5.keytab` must provide usable `host/<machine FQDN>@<REALM>` keys.
+   An isolated `kinit -k` must succeed.
+2. A separate `python -m gpoa.util.freeipa_probe` process must authenticate to
+   FreeIPA RPC, find `gpmaster_show_pdc`, and obtain a nonempty configured Policy
+   Master. A server without the GPO API needs server-side `ipa-gpo-install`;
+   an unconfigured master must be configured by the domain administrator.
+3. Each host-authentication/probe command has a 15-second timeout. Its private
+   temporary credential cache is removed on success and failure; caller
+   credentials are not replaced.
+
+Only after that preflight does setup run `ipa-client-samba --unattended` and
+verify the machine CIFS credentials. An
 "already configured" response alone is not enough: `/etc/samba/samba.keytab`
 must contain usable `cifs/<machine FQDN>@<REALM>` keys and the Kerberos KDC must
 be reachable. Verification uses `kinit -k` with a 15-second timeout and a private
@@ -625,6 +666,9 @@ or commands already executed. A fresh `enable` has different bootstrap/cleanup
 semantics and should not be substituted for retrying an existing installation's
 `update`. Restore KDC/keytab availability and retry the administrative update;
 offline FreeIPA setup verification cannot succeed.
+If the server preflight fails, CIFS verification and all setup commands are
+skipped, and failure cleanup does not disable existing policies. This applies
+both to an implicit configured FreeIPA backend and an explicit `--backend freeipa`.
 
 ### Authentication prerequisites
 

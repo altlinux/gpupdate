@@ -134,14 +134,22 @@ if result:
     result.data.apply()
 ```
 
-### Method 2: ApplierRunner from dconf database + custom prefix
+### Method 2: ApplierRunner with a filtered canonical branch
 ```python
-from gpoa_lib import ApplierRunner
+from gpoa_lib import ApplierRunner, StorageAdapter
 
-runner = ApplierRunner(db_name='mydb')
-# Looks under: Software/MyOrg/Policies/Control (applier name appended)
-runner.run('control', prefix='Software/MyOrg/Policies')
+storage = StorageAdapter.from_dconf_db_prefix(
+    'mydb', prefix='Software/BaseALT/Policies/Control',
+)
+runner = ApplierRunner(data=storage.get_dict())
+runner.run('control')
 ```
+
+Filtering preserves original section names; it does not relocate them.
+Control reads `Software/BaseALT/Policies/Control`, not a custom `MyOrg` branch.
+The legacy runner's `prefix` argument appends the literal lowercase handler name
+and filters case-sensitively; it does not change the handler's registry branch.
+Prefer canonical branch filtering as above, or exact `keys` as below.
 
 ### Method 3: ApplierRunner from dconf database + specific keys
 ```python
@@ -191,18 +199,20 @@ ctrl = control_applier(storage)
 ctrl.apply()
 ```
 
-### Method 7: StorageAdapter from dconf + custom prefix
+### Method 7: Inspect a custom subtree without applying it
 ```python
 from gpoa_lib import StorageAdapter
-from gpoa_lib.frontend import control_applier
 
 storage = StorageAdapter.from_dconf_db_prefix(
     'mydb',
     prefix='Software/MyOrg/Policies/Control',
 )
-ctrl = control_applier(storage)
-ctrl.apply()
+print(storage.get_dict())
 ```
+
+These custom sections are not inputs to the built-in Control handler.
+Use a plugin that declares and consumes that branch, or explicitly translate
+your authorized input into the canonical Control section before application.
 
 ## List Available Appliers
 

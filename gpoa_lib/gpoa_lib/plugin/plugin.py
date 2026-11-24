@@ -135,7 +135,7 @@ class plugin(ABC):
 
     @final
     def get_dict_registry(self, prefix=''):
-        """Get the dictionary from the registry"""
+        """Read one exact section; an absent section (including '') gives {}."""
         return  string_to_literal_eval(self.dict_dconf_db.get(prefix,{}))
 
     def _init_plugin_log(self, message_dict=None, locale_dir=None, domain=None):
