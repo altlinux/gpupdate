@@ -26,7 +26,29 @@ from unittest.mock import ANY, mock_open, patch
 from gpoa_lib.frontend.appliers.envvar import Envvar
 from gpoa_lib.util import sid
 from gpoa_lib.util.util import get_machine_name, get_user_info
-from gpoa_lib.util.windows_vars import WindowsVarExpander, expand_windows_var
+from gpoa_lib.util.windows_vars import (
+    WindowsVarExpander, expand_windows_var, get_kerberos_identity,
+    get_kerberos_domain_info,
+)
+
+
+class WindowsDomainInfoTests(unittest.TestCase):
+    def test_explicit_controller_uses_bounded_lookup_in_the_current_credential_realm(self):
+        with patch('gpoa_lib.util.windows_vars.Credentials') as credentials, \
+                patch('gpoa_lib.util.windows_vars.LoadParm') as loadparm, \
+                patch('gpoa_lib.util.windows_vars.Net') as net, \
+                patch('gpoa_lib.util.windows_vars.lookup_dc', create=True) as lookup:
+            credentials.return_value.get_realm.return_value = 'USER.EXAMPLE.TEST'
+            credentials.return_value.get_principal.return_value = 'user@USER.EXAMPLE.TEST'
+            lookup.return_value = {'server': 'dc.user.example.test',
+                                   'domain': 'user.example.test'}
+            info = get_kerberos_domain_info(controller='dc.user.example.test')
+            self.assertEqual(info['pdc_dns_name'], 'dc.user.example.test')
+            self.assertEqual(info['principal'], 'user@USER.EXAMPLE.TEST')
+            loadparm.return_value.set.assert_called_once_with('realm', 'USER.EXAMPLE.TEST')
+            lookup.assert_called_once_with(loadparm.return_value,
+                                           server='dc.user.example.test', timeout=7.0)
+            net.assert_not_called()
 
 
 class WindowsComputerNameTests(unittest.TestCase):
@@ -35,8 +57,8 @@ class WindowsComputerNameTests(unittest.TestCase):
         self.addCleanup(WindowsVarExpander._build_map.cache_clear)
         for target, kwargs in (
                 ('gpoa_lib.util.util.smbopts', {}),
-                ('gpoa_lib.util.windows_vars.get_kerberos_domain_info',
-                 {'return_value': {'pdc_dns_name': 'dc.example.test'}}),
+                ('gpoa_lib.util.windows_vars.get_kerberos_identity',
+                 {'return_value': {'dns_domain': 'example.test'}}),
                 ('gpoa_lib.util.windows_vars.xdg_get_desktop', {'return_value': '/fixture/Desktop'}),
                 ('gpoa_lib.util.windows_vars.get_homedir', {'return_value': '/fixture/home'}),
                 ('gpoa_lib.util.windows_vars.get_sid', {'return_value': 'fixture-sid'})):
@@ -80,7 +102,7 @@ class WindowsUserSidDemandTests(unittest.TestCase):
         passwd.start()
         self.addCleanup(passwd.stop)
         for target, value in (
-                ('get_kerberos_domain_info', {'pdc_dns_name': 'dc.example.test'}),
+                ('get_kerberos_identity', {'dns_domain': 'example.test'}),
                 ('get_machine_name', 'CLIENT42$'),
                 ('xdg_get_desktop', '/fixture/Desktop'),
                 ('get_homedir', '/fixture/home'),
@@ -101,6 +123,33 @@ class WindowsUserSidDemandTests(unittest.TestCase):
                     self.lookup.reset_mock()
                     expand_windows_var(text, username)
                     self.lookup.assert_not_called()
+
+    def test_local_macros_never_discover_domain_controllers(self):
+        with patch('gpoa_lib.util.windows_vars.Net') as net, \
+                patch('gpoa_lib.util.windows_vars.get_kerberos_domain_info') as domain:
+            for text, expected in (
+                    ('%HOME%', '/fixture/home/'),
+                    ('%DesktopDir%', '/fixture/Desktop/'),
+                    ('%APPDATA%', '/fixture/home/.config/'),
+                    ('%USERNAME%', 'fixture-user'),
+                    ('%COMPUTERNAME%', 'CLIENT42'),
+                    ('%UNKNOWN%', '%UNKNOWN%')):
+                with self.subTest(text=text):
+                    WindowsVarExpander.clear_cache()
+                    self.assertEqual(expand_windows_var(text, 'fixture-user'), expected)
+            domain.assert_not_called()
+            net.assert_not_called()
+
+    def test_domain_macro_uses_credential_realm_without_discovering_a_dc(self):
+        with patch('gpoa_lib.util.windows_vars.Credentials') as credentials, \
+                patch('gpoa_lib.util.windows_vars.Net') as net, \
+                patch('gpoa_lib.util.windows_vars.get_kerberos_identity',
+                      wraps=get_kerberos_identity):
+            credentials.return_value.get_realm.return_value = 'SUB.EXAMPLE.TEST'
+            credentials.return_value.get_principal.return_value = 'fixture-user@SUB.EXAMPLE.TEST'
+            self.assertEqual(expand_windows_var('%DOMAINNAME%', 'fixture-user'),
+                             'sub.example.test')
+            net.assert_not_called()
 
     def test_sid_is_resolved_only_when_explicitly_requested_after_an_ordinary_macro(self):
         self.assertEqual(expand_windows_var('%HOME%', 'fixture-user'), '/fixture/home/')
