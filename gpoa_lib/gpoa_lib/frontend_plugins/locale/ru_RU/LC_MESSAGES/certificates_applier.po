@@ -1,0 +1,38 @@
+# Russian translations for the packaged CertificatesApplier.
+# Copyright (C) 2026 BaseALT Ltd.
+# This file is distributed under the same license as gpupdate.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: certificates_applier\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-11-24 12:00+0000\n"
+"PO-Revision-Date: 2026-11-24 12:00+0000\n"
+"Last-Translator: BaseALT developers\n"
+"Language-Team: Russian\n"
+"Language: ru_RU\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+msgid "Certificate policy application started"
+msgstr "Начато применение политики сертификатов"
+
+msgid "System CA trust updated"
+msgstr "Обновлено системное доверие CA"
+
+msgid "System CA trust is unchanged"
+msgstr "Системное доверие CA не изменилось"
+
+msgid "No CA policy or managed anchors; application skipped"
+msgstr "Нет политики CA и управляемых анкоров; применение пропущено"
+
+msgid "CA policy rows were skipped; managed CA removals deferred"
+msgstr "Строки политики CA пропущены; удаление управляемых CA отложено"
+
+msgid "Certificate policy validation failed"
+msgstr "Ошибка проверки политики сертификатов"
+
+msgid "System CA trust update failed"
+msgstr "Ошибка обновления системного доверия CA"
