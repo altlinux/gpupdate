@@ -534,6 +534,56 @@ gpupdate/
 
 ## Operational behaviour
 
+### Samba domain controller selection
+
+Configure preferred controllers in `/etc/gpupdate/gpupdate.ini`:
+
+```ini
+[samba]
+dc-list =
+    dc01.example.org
+    dc02.example.org
+dc-fallback = auto
+```
+
+The list is tried in order. A working controller is reused for subsequent GPO
+lists in the same backend instance; site detection does not replace it. LDAP
+or SYSVOL acquisition failures advance to the next controller and retrieve its
+GPO list again, before any settings are applied.
+
+`dc-fallback=auto` is the default. After the list fails, Samba discovery and the
+existing AD-site preference are used. Without a list, discovery starts
+immediately. Set `dc-fallback=none` to prohibit automatic selection outside the
+configured list. Exhaustion is an error, not a successful empty policy; previous
+policy state is not published as removed.
+
+Use fully qualified DNS host names separated by whitespace or commas (up to
+32 entries). Matching is case-insensitive; duplicates and a trailing DNS root
+dot are normalized. An explicitly empty or invalid list is an error. The old
+`dc=hostname` setting remains supported as a single preferred controller; do
+not combine it with `dc-list`. `dc-fallback=none` requires a configured server.
+
+DNS/CLDAP discovery runs in a separate process group: up to 7 seconds per
+specified host and a shared 60-second discovery budget, including automatic
+fallback. Exhausting that budget can prevent fallback from starting. These are
+discovery limits, **not** a deadline for LDAP authentication, SYSVOL transfer,
+Kerberos, or the complete policy update; those operations retain their own
+timeouts. Debug logs show the selection source, controller, attempt time and
+failure type, without credentials.
+
+Automatic site detection still requires a bootstrap DC. `ScrollSysvolDC`
+retains its role in enabling retries across other sites; there is no strict
+`site-only` setting in this change. The list controls GPO-source selection in
+the machine's domain, not all network destinations: trusted-domain policy,
+KDC selection and SMB/DFS referrals are separate mechanisms.
+
+Local Windows path macros and domain targeting filters no longer discover a
+DC. `%DOMAINNAME%` uses the current credential realm rather than parsing a DC
+hostname. SMB file transfers use bounded 64-KiB reads instead of 4-KiB reads,
+while retaining staged publication and the checked-transfer error contract.
+
+[Описание настройки на русском](doc/domain-controller-selection_RU.md).
+
 `gpupdate` reports failed oddjob executions with a nonzero exit status. Requested
 machine and user updates are still attempted independently. Existing transport
 failure codes are retained; execution failures use code 4 (computer) or 5 (user).
