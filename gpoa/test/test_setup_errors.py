@@ -42,6 +42,7 @@ class SetupErrorsTests(unittest.TestCase):
                             ('Ini_file', Mock(modified=True))):
             self.stack.enter_context(patch.object(self.module, name, return_value=value))
         self.stack.enter_context(patch.object(self.module.os.path, 'isdir', return_value=True))
+        self.server = self.stack.enter_context(patch.object(self.module, 'verify_freeipa_server'))
         self.verify = self.stack.enter_context(patch.object(self.module, 'verify_freeipa_cifs'))
         self.stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
         self.original_runcmd = self.module.runcmd
@@ -63,6 +64,7 @@ class SetupErrorsTests(unittest.TestCase):
             with self.subTest(backend=backend):
                 self.command.reset_mock()
                 self.verify.reset_mock()
+                self.server.reset_mock()
                 self.module.enable_gp(None, backend)
                 self.config.set_backend.assert_called_with(backend)
                 commands = [call.args[0] for call in self.command.call_args_list]
@@ -70,6 +72,7 @@ class SetupErrorsTests(unittest.TestCase):
                     ['/usr/sbin/ipa-client-samba', '--unattended'] in commands,
                     backend == 'freeipa')
                 self.assertEqual(self.verify.call_count, int(backend == 'freeipa'))
+                self.assertEqual(self.server.call_count, int(backend == 'freeipa'))
                 self.assertIn(['/bin/systemctl', '--global', 'enable',
                                'gpupdate-user.timer'], commands)
 
@@ -133,6 +136,15 @@ class SetupErrorsTests(unittest.TestCase):
         with patch.object(self.module, 'disable_gp', side_effect=RuntimeError('cleanup failed')):
             with self.assertRaisesRegex(RuntimeError, 'command missing.*cleanup failed'):
                 self.module.enable_gp(None, 'freeipa')
+
+    def test_missing_server_fails_before_local_changes(self):
+        self.server.side_effect = RuntimeError('Group Policy Master not found')
+        with patch.object(self.module, 'disable_gp') as disable:
+            with self.assertRaisesRegex(RuntimeError, 'Group Policy Master not found'):
+                self.module.enable_gp(None, 'freeipa')
+        self.command.assert_not_called()
+        self.verify.assert_not_called()
+        disable.assert_not_called()
 
     def test_samba_config_write_failure_is_reported(self):
         with patch.object(self.module, 'Ini_file', return_value=Mock(modified=False)), \
@@ -331,6 +343,64 @@ class FreeIPACifsVerificationTests(unittest.TestCase):
         self.opts = Mock()
         self.opts.get_machine_name.return_value = 'ws.ipa.alt'
         self.opts.get_realm.return_value = 'IPA.ALT'
+
+    def test_server_probe_uses_host_ticket_and_cleans_cache(self):
+        temporary_directory = tempfile.TemporaryDirectory
+        with tempfile.TemporaryDirectory() as directory:
+            user_cache = Path(directory, 'user-cache')
+            user_cache.write_text('user ticket')
+            calls = []
+
+            def fake_run(command, **kwargs):
+                calls.append((command, kwargs))
+                cache = kwargs['env']['KRB5CCNAME'][5:]
+                self.assertNotEqual(cache, str(user_cache))
+                if command[0] == 'kinit':
+                    Path(cache).write_text('host ticket')
+                else:
+                    self.assertEqual(command[2:],
+                                     ['-m', 'gpoa.util.freeipa_probe'])
+                return subprocess.CompletedProcess(command, 0, '')
+
+            with patch.object(self.module.tempfile, 'TemporaryDirectory',
+                              side_effect=lambda **kw: temporary_directory(dir=directory, **kw)), \
+                    patch.object(self.module.os.path, 'isfile', return_value=True), \
+                    patch.object(self.module, 'ipaopts', return_value=self.opts), \
+                    patch.dict(os.environ, {'KRB5CCNAME': 'FILE:' + str(user_cache)}), \
+                    patch.object(self.module.subprocess, 'run', side_effect=fake_run):
+                self.module.verify_freeipa_server()
+                self.assertEqual(os.environ['KRB5CCNAME'], 'FILE:' + str(user_cache))
+            self.assertEqual(calls[0][0], ['kinit', '-k', '-t',
+                                           '/etc/krb5.keytab', 'host/ws.ipa.alt@IPA.ALT'])
+            self.assertEqual(len(calls), 2)
+            self.assertEqual([call[1]['timeout'] for call in calls], [15, 15])
+            self.assertEqual(list(Path(directory).iterdir()), [user_cache])
+            self.assertEqual(user_cache.read_text(), 'user ticket')
+
+    def test_server_probe_failure_and_timeout_clean_host_cache(self):
+        temporary_directory = tempfile.TemporaryDirectory
+        for fail_at in ('kinit', 'probe', 'timeout'):
+            with self.subTest(fail_at=fail_at), tempfile.TemporaryDirectory() as directory:
+                def fake_run(command, **kwargs):
+                    cache = kwargs['env']['KRB5CCNAME'][5:]
+                    Path(cache).write_text('host ticket')
+                    if fail_at == 'kinit' and command[0] == 'kinit':
+                        return subprocess.CompletedProcess(command, 1, 'KDC unavailable')
+                    if command[0] != 'kinit' and fail_at == 'probe':
+                        return subprocess.CompletedProcess(command, 1, 'GPO master missing')
+                    if command[0] != 'kinit' and fail_at == 'timeout':
+                        raise subprocess.TimeoutExpired(command, 15, output=b'no response')
+                    return subprocess.CompletedProcess(command, 0, '')
+
+                with patch.object(self.module.tempfile, 'TemporaryDirectory',
+                                  side_effect=lambda **kw: temporary_directory(dir=directory, **kw)), \
+                        patch.object(self.module.os.path, 'isfile', return_value=True), \
+                        patch.object(self.module, 'ipaopts', return_value=self.opts), \
+                        patch.object(self.module.subprocess, 'run', side_effect=fake_run):
+                    with self.assertRaisesRegex(RuntimeError,
+                                                'KDC unavailable|GPO master missing|no response'):
+                        self.module.verify_freeipa_server()
+                self.assertEqual(list(Path(directory).iterdir()), [])
 
     def test_kinit_isolated_cache_cleaned_on_success_and_failure(self):
         temporary_directory = tempfile.TemporaryDirectory

@@ -200,6 +200,35 @@ def require_unit_enabled(unit_name, unit_global=False):
             unit_name, ' globally' if unit_global else ''))
 
 
+def verify_freeipa_server():
+    """Check the server's GPO master before changing local policy state."""
+    keytab = '/etc/krb5.keytab'
+    if not os.path.isfile(keytab):
+        raise RuntimeError('FreeIPA host keytab is missing: {}'.format(keytab))
+    opts = ipaopts()
+    principal = 'host/{}@{}'.format(opts.get_machine_name(), opts.get_realm())
+    with tempfile.TemporaryDirectory(prefix='gpupdate-setup-krb5-') as directory:
+        env = os.environ.copy()
+        env['KRB5CCNAME'] = 'FILE:{}'.format(os.path.join(directory, 'krb5cc'))
+        for command, description in (
+                (['kinit', '-k', '-t', keytab, principal], 'FreeIPA host kinit'),
+                ([sys.executable, '-B', '-m', 'gpoa.util.freeipa_probe'],
+                 'FreeIPA Group Policy server check')):
+            try:
+                result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                        text=True, check=False, timeout=15)
+            except subprocess.TimeoutExpired as exc:
+                output = exc.output or b''
+                if isinstance(output, bytes):
+                    output = output.decode(errors='replace')
+                raise RuntimeError('{} timed out after 15 seconds: {}'.format(
+                    description, output.strip())) from exc
+            if result.returncode:
+                raise RuntimeError('{} failed ({}): {}'.format(
+                    description, result.returncode, result.stdout.strip()))
+
+
 def verify_freeipa_cifs():
     """Prove that the machine CIFS principal can obtain a ticket in isolation."""
     keytab = '/etc/samba/samba.keytab'
@@ -314,6 +343,9 @@ def enable_gp(policy_name, backend_type, bootstrap=True):
                       Should be True for 'enable', False for 'update'.
     '''
     config = GPConfig()
+    selected_backend = backend_type if backend_type is not None else config.get_backend()
+    if selected_backend == 'freeipa':
+        verify_freeipa_server()
     previous_config = deepcopy(config.full_config) if not bootstrap else None
     try:
         _enable_gp(policy_name, backend_type, bootstrap, config)
