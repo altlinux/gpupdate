@@ -45,6 +45,8 @@ class BuiltinHandler:
     plugin: bool = False
     supported: bool = True
     status_factory: str = None
+    execution_phase: str = 'after_appliers'
+    entity: str = None
 
 
 def builtin_handlers():
@@ -100,6 +102,16 @@ def builtin_handlers():
                        'create_machine_applier',
                        (BASE + 'DisplayManager',),
                        extra=('file_cache',), plugin=True),
+        BuiltinHandler('certificates', 'frontend_plugins.certificates_applier',
+                       'create_machine_applier',
+                       (BASE + 'Certificates/TrustedCA',
+                        BASE + 'Certificates/ByPolicy',
+                        BASE + 'Certificates/Transport',
+                        BASE + 'Certificates/WindowsRoots'),
+                       plugin=True, extra=('execution_context',),
+                       status_factory='create_certificates_checker',
+                       execution_phase='before_packages',
+                       entity='CertificatesApplier'),
     )
     return {entry.name: entry for entry in specs}
 
@@ -125,7 +137,8 @@ class HandlerCatalog:
     @classmethod
     def discover(cls, directory):
         from .plugin_discovery import scan_plugins
-        scan = scan_plugins(directory)
+        # This former external module must not shadow the packaged CA writer.
+        scan = scan_plugins(directory, exclude_modules=('certificates_applier',))
         result = cls((item.registration for item in scan.descriptions),
                      builtins=True)
         result.descriptions = {
@@ -145,7 +158,7 @@ class HandlerCatalog:
                           for context in entry.contexts})
             entities = ({context: list(names) for context, names
                          in description.entities.items()} if description else
-                        {context: [entry.factory] if builtin else []
+                         {context: [entry.entity or entry.factory] if builtin else []
                          for context in entry.contexts})
             result.append({
                 'name': entry.name,
@@ -158,7 +171,8 @@ class HandlerCatalog:
                 'required_keys': list(getattr(entry, 'required_keys', ())),
                 'application_supported': entry.supported if builtin else any(
                     context in factories for context in entry.contexts),
-                'status_factory': entry.status_factory})
+                'status_factory': entry.status_factory,
+                'execution_phase': entry.execution_phase})
         return result
 
     def get(self, name):

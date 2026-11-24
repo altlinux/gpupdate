@@ -86,4 +86,12 @@ class ControlChecker(FrontendPlugin):
 def create_control_checker(data, *, username=None, registry_path=None,
                            execution_context=None):
     return ControlChecker(data, username, None, registry_path,
-                          execution_context=execution_context)
+                           execution_context=execution_context)
+
+
+def create_certificates_checker(data, *, username=None, registry_path=None,
+                                execution_context=None):
+    from .frontend_plugins.certificates_applier import create_status_checker
+
+    return create_status_checker(data, username=username, registry_path=registry_path,
+                                 execution_context=execution_context)

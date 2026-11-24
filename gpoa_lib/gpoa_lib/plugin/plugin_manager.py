@@ -196,11 +196,14 @@ class plugin_manager:
             selected = string_to_literal_eval(flags.get('PluginsList'))
             names = description.entities.get('machine', ())
             if (self.plugins_disabled or not enabled or not names or
+                    path is None and not isinstance(selected, list) or
                     isinstance(selected, list) and any(entity not in selected for entity in names)):
                 return result
             entry = description.registration
+            options = ({'builtin_name': entry.name} if path is None else
+                       {'plugin_dir': path.parent})
             report = execute_status(entry, data=select_policy_data(machine, entry.branches, None),
-                                    plugin_dir=path.parent)
+                                     **options)
             result.metadata['readiness_status'] = report.status
             field = ('packages_ready' if 'packages_ready' in report.metadata else
                      'configuration_ready')
@@ -251,6 +254,9 @@ class plugin_manager:
             if plugin_dir.exists() and plugin_dir.is_dir():
                 plugins.extend(self._load_plugins_from_directory(plugin_dir))
 
+        if getattr(self, 'phase', 'after_appliers') == 'before_packages':
+            self._load_packaged_certificates(plugins)
+
         # External replacements take precedence over the packaged implementation.
         # Import by package name: built-in plugins use relative imports.
         if (getattr(self, 'phase', 'after_appliers') == 'after_appliers'
@@ -266,6 +272,35 @@ class plugin_manager:
                 log('W45', {'plugin_file': 'dm_applier', 'error': str(exc)})
 
         return plugins
+
+    def _load_packaged_certificates(self, plugins):
+        # Packaging code with the SDK must not turn Plugins=1 into CA consent.
+        if (not self.check_enabled_plugin('CertificatesApplier') or
+                self.is_machine and (not isinstance(self.plugins_list, list) or
+                                     'CertificatesApplier' not in self.plugins_list)):
+            return
+        from ..handler_catalog import builtin_handlers
+        from ..plugin_inspection import PluginDescription
+        from ..plugin_registration import PluginRegistration
+        spec = builtin_handlers()['certificates']
+        module_name = spec.module.rsplit('.', 1)[1]
+        if not self.is_machine:
+            if module_name in self.required_before_packages:
+                entry = PluginRegistration(spec.name, 'builtin_status', spec.branches,
+                                           spec.contexts, status_factory=spec.status_factory)
+                description = PluginDescription(entry, {'status': spec.status_factory},
+                                                 {'machine': [spec.entity]})
+                self._machine_prerequisites[module_name] = (None, description)
+            return
+        try:
+            module = importlib.import_module('gpoa_lib.' + spec.module)
+            obj = self._instantiate_plugin(module, module_name, Path(module.__file__))
+            if obj is None:
+                raise ValueError('Packaged Certificates factory returned no instance')
+            plugins.append(obj)
+        except Exception as exc:
+            self.results.append(ApplierResult.failed(
+                spec.entity, 'Packaged Certificates could not be loaded: ' + type(exc).__name__))
 
     def _load_plugins_from_directory(self, directory):
         """Load plugins from a specific directory"""
@@ -292,6 +327,8 @@ class plugin_manager:
     def _load_plugin_from_file(self, file_path):
         """Load a single plugin from a Python file"""
         module_name = file_path.stem
+        if module_name == 'certificates_applier':
+            return None  # The packaged writer owns this module and its journal.
 
         fd = os.open(file_path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
         with os.fdopen(fd, 'rb') as stream:

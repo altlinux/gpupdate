@@ -31,7 +31,7 @@ def trusted_file(path, *, directory=False):
         raise ValueError('Untrusted plugin installation: ' + str(path))
 
 
-def scan_plugins(directory):
+def scan_plugins(directory, *, exclude_modules=()):
     directory = Path(directory)
     try:
         trusted_file(directory, directory=True)
@@ -39,6 +39,8 @@ def scan_plugins(directory):
         return PluginScan()
     paths = []
     for path in directory.iterdir():
+        if path.stem in exclude_modules:
+            continue
         if path.suffix == '.py' and path.name != '__init__.py':
             paths.append(path)
             if len(paths) > MAX_PLUGINS:

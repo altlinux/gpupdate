@@ -66,7 +66,9 @@ class BuiltinPlugin(PluginBase):
         module = importlib.import_module('gpoa_lib.' + entry.module)
         factory = getattr(module, entry.factory)
         if entry.plugin:
-            self.applier = factory(data, username, cache)
+            kwargs = ({'execution_context': execution_context}
+                      if 'execution_context' in entry.extra else {})
+            self.applier = factory(data, username, cache, **kwargs)
         else:
             args = [StorageAdapter.from_dict(data)]
             for extra in entry.extra:
