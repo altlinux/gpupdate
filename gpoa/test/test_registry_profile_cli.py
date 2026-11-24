@@ -147,6 +147,69 @@ class RegistryProfileCliTests(unittest.TestCase):
             assert '{legacy,profile,policy}' in done.stdout, done.stdout
         ''')
 
+    def test_missing_user_cache_fails_without_traceback_or_publication(self):
+        self.run_program(FIXTURE + '''
+import pwd
+account = pwd.getpwnam('nobody') if os.getuid() == 0 else pwd.getpwuid(os.getuid())
+assert account.pw_uid > 0
+assert not Path('/etc/dconf/db/policy' + str(account.pw_uid)).exists()
+def snapshot():
+    return {str(path): path.read_bytes() for root in ('/etc/dconf', '/run/dconf')
+            for path in Path(root).rglob('*') if path.is_file()}
+before = snapshot()
+for mode in ('profile', 'policy', 'legacy'):
+    done = run_cli(account.pw_name, '--noupdate', '--registry-view=' + mode)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert 'Traceback' not in done.stderr, done.stderr
+    assert 'refresh policy' in done.stderr, done.stderr
+    assert not marker.exists(), 'a plugin ran without a user policy cache'
+    assert snapshot() == before, 'rejecting a missing cache published state or a profile'
+''')
+
+    def test_corrupt_user_cache_fails_without_traceback_or_publication(self):
+        self.run_program(FIXTURE + '''
+import pwd
+account = pwd.getpwnam('nobody') if os.getuid() == 0 else pwd.getpwuid(os.getuid())
+assert account.pw_uid > 0
+cache = Path('/etc/dconf/db/policy' + str(account.pw_uid))
+preferences = 'Software/BaseALT/Policies/Preferences/' + account.pw_name
+for malformed in (False, True):
+    if malformed:
+        StorageWriter('policy', uid=account.pw_uid).write({preferences: {'Files': '['}}).compile()
+    else:
+        cache.write_bytes(b'not a GVDB policy database')
+    before = {str(path): path.read_bytes() for root in ('/etc/dconf', '/run/dconf')
+              for path in Path(root).rglob('*') if path.is_file()}
+    for mode in ('profile', 'policy', 'legacy'):
+        done = run_cli(account.pw_name, '--noupdate', '--registry-view=' + mode)
+        assert done.returncode == 1, done.stdout + done.stderr
+        assert 'Traceback' not in done.stderr, done.stderr
+        assert 'refresh policy' in done.stderr, done.stderr
+        assert not marker.exists(), 'a plugin ran with an invalid user policy cache'
+        after = {str(path): path.read_bytes() for root in ('/etc/dconf', '/run/dconf')
+                 for path in Path(root).rglob('*') if path.is_file()}
+        assert after == before, 'rejecting an invalid cache published state or a profile'
+''')
+
+    def test_corrupt_machine_cache_blocks_user_before_publication(self):
+        self.run_program(FIXTURE + '''
+import pwd
+account = pwd.getpwnam('nobody') if os.getuid() == 0 else pwd.getpwuid(os.getuid())
+assert account.pw_uid > 0
+StorageWriter('policy', uid=account.pw_uid).write({settings: flags}).compile()
+Path('/etc/dconf/db/policy').write_bytes(b'not a GVDB machine policy database')
+before = {str(path): path.read_bytes() for root in ('/etc/dconf', '/run/dconf')
+          for path in Path(root).rglob('*') if path.is_file()}
+done = run_cli(account.pw_name, '--noupdate', '--registry-view=policy')
+assert done.returncode == 1, done.stdout + done.stderr
+assert 'Traceback' not in done.stderr, done.stderr
+assert 'refresh Machine policy' in done.stderr, done.stderr
+assert not marker.exists(), 'a plugin ran with a corrupt Machine prerequisite'
+after = {str(path): path.read_bytes() for root in ('/etc/dconf', '/run/dconf')
+         for path in Path(root).rglob('*') if path.is_file()}
+assert after == before, 'rejecting a corrupt Machine cache published state or a profile'
+''')
+
     def test_profile_saves_preserve_user_profiles_without_generating_fallbacks(self):
         self.run_program(FIXTURE + '''
 sys.path[:0] = [str(source_root), str(source_root / 'gpoa')]
