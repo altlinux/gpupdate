@@ -179,6 +179,62 @@ class OriginalCaptureTests(unittest.TestCase):
                 assert actual == original, (handler, actual)
         ''')
 
+    def test_browser_upgrade_preserves_unrelated_settings_without_restoring_old_policy(self):
+        self.run_program('''
+            import json
+            import importlib
+            from gpoa_lib.util.util import get_machine_name
+
+            for handler, (flag, branch, oldfiles) in BROWSERS.items():
+                flags.update(dict.fromkeys(flags, 0))
+                flags[flag] = 1
+                root = Path('/tmp') / (handler + '-upgrade'); root.mkdir()
+                files = []
+                original = {'Local': '007', 'OldManaged': {'Enabled': True}}
+                for filename, suffix in oldfiles:
+                    directory = root / ('recommended' if suffix else 'managed')
+                    directory.mkdir()
+                    target = directory / 'policies.json'
+                    payload = {'policies': original} if handler in ('firefox', 'thunderbird') else original
+                    target.write_text(json.dumps(payload))
+                    files.append((str(target), suffix))
+                previous = {branch.upper() + '/OLDMANAGED/Enabled': GLib.Variant('b', True)}
+                store.remember_previous(previous)
+                module = importlib.import_module('gpoa_lib.frontend.' + handler + '_applier')
+                factory = getattr(module, handler + '_applier')
+                def apply():
+                    applier = factory(RegistryProfileView(Dconf_registry), get_machine_name())
+                    prefix = '_' + factory.__name__
+                    if handler in ('firefox', 'thunderbird'):
+                        setattr(applier, prefix + '__' + handler + '_policies', str(root / 'managed'))
+                    else:
+                        setattr(applier, prefix + '__managed_policies_path', str(root / 'managed'))
+                        setattr(applier, prefix + '__recommended_policies_path', str(root / 'recommended'))
+                    result = applier.apply()
+                    assert result.status == 'applied', (handler, result)
+
+                with patch.dict(BROWSERS, {handler: (flag, branch, tuple(files))}):
+                    for pass_number, configured in enumerate((True, True, False)):
+                        data = {settings: flags, branch: {'New': 1}} if configured else {settings: flags}
+                        selected = view(data)
+                        failures = OriginalCapture(selected, store, previous=previous).capture()
+                        assert failures == {}, (handler, failures)
+                        apply()
+                        for filename, suffix in files:
+                            actual = json.loads(Path(filename).read_text())
+                            if handler in ('firefox', 'thunderbird'):
+                                actual = actual['policies']
+                            expected = dict(original) if suffix else {'Local': '007'}
+                            if configured and not suffix:
+                                expected['New'] = True
+                            assert actual == expected, (handler, suffix, configured, actual)
+                            if pass_number == 0:
+                                changed = {'Local': 'later manual edit', 'Injected': True}
+                                if handler in ('firefox', 'thunderbird'):
+                                    changed = {'policies': changed}
+                                Path(filename).write_text(json.dumps(changed))
+        ''')
+
     def test_gsettings_user_absence_is_not_the_machine_effective_value(self):
         self.run_program('''
             import os, subprocess
