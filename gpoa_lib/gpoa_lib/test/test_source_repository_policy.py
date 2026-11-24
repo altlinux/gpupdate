@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""One repository per GPO; independent, atomic contributions in native dconf."""
+"""Independent, atomic Source contributions in native dconf."""
 
 import shutil
 import unittest
@@ -26,14 +26,22 @@ def compiled(fields):
         'invalid' if fields.get('Invalid') else SOURCE_REPOSITORY_FORMAT,
         str(fields.get('Enabled', '')), fields.get('URL', ''), fields.get('Vendor', ''),
         *fields.get('Directories', [])]}
-def load(rows, number=1, name='Same display name', domain='example.test', info=True, path='fixture.pol'):
+def load(rows, number=1, name='Same display name', domain='example.test', info=True, path='fixture.pol',
+         username=None):
     entries = []
     for location, field, value in rows:
         entry = preg.entry(); entry.keyname = location.replace('/', chr(92))
         entry.valuename = field; entry.type = 4 if type(value) is int else 1; entry.data = value
         entries.append(entry)
     policy = preg.file(); policy.entries = entries; policy.num_entries = len(entries)
-    load_preg_dconf(ndr_unpack(preg.file, ndr_pack(policy)), path, name, None,
+    from pathlib import Path
+    from gpoa_lib.util.preg import load_preg
+    if Path(path).is_absolute():
+        Path(path).write_bytes(ndr_pack(policy))
+        parsed = load_preg(path)
+    else:
+        parsed = ndr_unpack(preg.file, ndr_pack(policy))
+    load_preg_dconf(parsed, path, name, username,
                     origin(number, domain) if info else None)
 def form(url='https://repo.example.test/custom', vendor='example', directory='noarch'):
     return [(branch, 'Enabled', 1), (branch, 'URL', url), (branch, 'Vendor', vendor),
@@ -45,6 +53,55 @@ def form(url='https://repo.example.test/custom', vendor='example', directory='no
                      'bubblewrap and dconf are required')
 class SourceRepositoryPolicyTests(unittest.TestCase):
     run_program = native.StorageWriterNativeTests.run_program
+
+    def test_registry_pol_debug_does_not_copy_literal_apt_rows(self):
+        self.run_program(BOOTSTRAP + '''
+from unittest import TestCase
+line = 'rpm [example] https://private-test.invalid/p11 noarch extra'
+with TestCase().assertLogs(level='DEBUG') as captured:
+    load([(branch, 'ListEnabled', 1), (branch + '/Entries', 'Entry1', line)],
+         path='/tmp/source-list.pol')
+assert any('Entry1' in message for message in captured.output), captured.output
+assert all('private-test.invalid' not in message for message in captured.output), captured.output
+assert Dconf_registry.global_registry_dict[one][SOURCE_REPOSITORY_VALUE] == ['3', '1', line]
+''')
+
+    def test_complete_apt_rows_keep_numeric_order_and_legacy_gpos_survive(self):
+        self.run_program(BOOTSTRAP + '''
+entries = branch + '/Entries'
+first = 'rpm [first] https://first.example.test/p11 x86_64 classic'
+second = 'rpm [second] https://other.example.test/p11 noarch extra'
+third = 'rpm [third] https://third.example.test/p11 noarch extra'
+load([(branch, 'ListEnabled', 1), (entries, '**delvals.', ' '),
+      (entries, 'Entry10', third), (entries, 'Entry2', second),
+      (entries, 'Entry1', first)], 1)
+load(form('https://legacy.example.test'), 2)
+StorageWriter('policy').write(Dconf_registry.global_registry_dict).compile()
+data = StorageAdapter.from_dconf_db('policy').get_dict()
+assert data[one] == {SOURCE_REPOSITORY_VALUE: ['3', '1', first, second, third]}, data
+assert data[two][SOURCE_REPOSITORY_VALUE][:3] == ['2', '1', 'https://legacy.example.test']
+assert entries not in data
+''')
+
+    def test_malformed_literal_records_do_not_fall_back_to_the_legacy_form(self):
+        self.run_program(BOOTSTRAP + '''
+entries = branch + '/Entries'
+line = 'rpm [example] https://repo.example.test/p11 noarch extra'
+for rows, expected in (
+    ([(entries, 'Entry1', line), (entries, 'entry1', line)], 'invalid'),
+    ([(entries, 'Entry1', 7)], 'invalid'),
+    ([(entries, 'Entry65', line)], 'invalid'),
+    ([(entries, 'EntryX', line)], 'invalid'),
+    (form() + [(entries, 'Entry1', line)], 'mixed-formats'),
+):
+    Dconf_registry.reset()
+    load([(branch, 'ListEnabled', 1), *rows])
+    assert Dconf_registry.global_registry_dict[one][SOURCE_REPOSITORY_VALUE] == [expected]
+
+Dconf_registry.reset()
+load([(branch, 'ListEnabled', 1), (entries, 'Entry1', line), (entries, 'Entry2', 'x' * 4097)])
+assert Dconf_registry.global_registry_dict[one][SOURCE_REPOSITORY_VALUE] == ['3', '1', line, '']
+''')
 
     def test_different_gpos_with_identical_display_names_both_survive(self):
         self.run_program(BOOTSTRAP + '''
@@ -179,14 +236,14 @@ load(form('https://lower.example.test', 'lower'), 1)
 lower = Dconf_registry.global_registry_dict[one]
 StorageWriter('default').write({one: lower}).compile()
 Dconf_registry.reset()
-load([(branch, 'Enabled', 1), (branch, 'URL', 'https://incomplete.example.test')], 1)
+load([(branch, 'ListEnabled', 1), (branch + '/Entries', '**delvals.', ' ')], 1)
 load(form('https://second.example.test'), 2)
 higher = Dconf_registry.global_registry_dict[one]
 second = Dconf_registry.global_registry_dict[two]
 StorageWriter('policy').write({one: higher, two: second}).compile()
 selected = RegistryProfileView(Dconf_registry).get_policy_data()
 assert selected[one] == higher and selected[two] == second, selected
-assert selected[one][SOURCE_REPOSITORY_VALUE][3:] == [''], selected
+assert selected[one][SOURCE_REPOSITORY_VALUE] == ['3', '1'], selected
 StorageWriter('default').write({'Locks/' + one: {SOURCE_REPOSITORY_VALUE: 1}}).compile()
 selected = RegistryProfileView(Dconf_registry).get_policy_data()
 assert selected[one] == lower and selected[two] == second, selected
@@ -221,4 +278,73 @@ assert values[location(1)] == data[location(1)]
 StorageWriter('default').write({'Locks/' + location(1): {APT_VENDORS_VALUE: 1}}).compile()
 values = RegistryProfileView(Dconf_registry).get_policy_data()
 assert values[location(1)] == lower and values[location(2)] == data[location(2)]
+''')
+
+    def test_protocol_policy_uses_only_the_winning_gpo_list(self):
+        self.run_program(BOOTSTRAP + '''
+root = 'Software/BaseALT/Policies/APTTransport'
+rows = root + '/Protocols'
+load([(root, 'Enabled', 1), (rows, '**delvals.', ' '),
+      (rows, 'Protocol1', 'http'), (rows, 'Protocol2', 'ftp')], 1)
+load([(root, 'Enabled', 1), (rows, '**delvals.', ' '), (rows, 'Protocol1', 'rsync')], 2)
+StorageWriter('policy').write(Dconf_registry.global_registry_dict).compile()
+data = StorageAdapter.from_dconf_db('policy').get_dict()
+assert data[root] == {'ProtocolParameters': ['1', '1', 'rsync']}, data
+assert rows not in data
+
+load([(root, 'Enabled', 0), (rows, '**del.Protocol1', ' ')], 3)
+load([(rows, '**delvals.', ' ')], 4)  # Not Configured does not override Disabled.
+assert Dconf_registry.global_registry_dict[root] == {'ProtocolParameters': ['1', '0']}
+load([(rows, 'Protocol1', 'ftp')], 5)
+assert Dconf_registry.global_registry_dict[root] == {'ProtocolParameters': ['invalid']}
+''')
+
+    def test_bad_protocol_lists_fail_closed_without_interrupting_other_transport(self):
+        self.run_program(BOOTSTRAP + '''
+root = 'Software/BaseALT/Policies/APTTransport'
+rows = root + '/Protocols'
+for fields in (
+    [(root, 'Enabled', 1)],
+    [(root, 'Enabled', '1'), (rows, 'Protocol1', 'http')],
+    [(root, 'Enabled', 2)],
+    [(root, 'Enabled', 1), (root, 'enabled', 0)],
+    [(root, 'Enabled', 1), (rows, 'Protocol1', 'http'), (rows, 'protocol1', 'ftp')],
+    [(root, 'Enabled', 1), (rows, 'Protocol1', 'http'), (rows, 'Protocol2', 'http')],
+    [(root, 'Enabled', 1), (rows, 'Protocol1', 'ssh')],
+    [(root, 'Enabled', 1), (rows, 'Protocol1', 'HTTP')],
+    [(root, 'Enabled', 1), (rows, 'Protocol1', 1)],
+    [(root, 'Enabled', 1), (rows, 'Protocol4', 'http')],
+    [(root, 'Enabled', 1), (root + '/Other', 'Protocol1', 'http')],
+):
+    Dconf_registry.reset()
+    load([(root, 'Enabled', 1), (rows, 'Protocol1', 'http')], 1)
+    load([*fields, ('Software/Example/Independent', 'Keep', 1)], 2)
+    assert Dconf_registry.global_registry_dict[root] == {'ProtocolParameters': ['invalid']}
+    assert Dconf_registry.global_registry_dict['Software/Example/Independent']['Keep'] == 1
+    StorageWriter('policy').clear().write(Dconf_registry.global_registry_dict).compile()
+    assert StorageAdapter.from_dconf_db('policy').get_dict()[root] == {'ProtocolParameters': ['invalid']}
+
+Dconf_registry.reset()
+load([(root, 'Enabled', 1), (rows, 'Protocol1', 'http')], username='fixture-user')
+assert root not in Dconf_registry.global_registry_dict
+assert rows not in Dconf_registry.global_registry_dict
+''')
+
+    def test_native_profile_protocol_fallback_and_locks_select_a_whole_list(self):
+        self.run_program(BOOTSTRAP + '''
+from pathlib import Path
+from gpoa_lib.storage.registry_profile import RegistryProfileView
+root = 'Software/BaseALT/Policies/APTTransport'
+value = 'ProtocolParameters'
+rows = root + '/Protocols'
+Path('/etc/dconf/profile/system').write_text('system-db:policy\\nsystem-db:default\\n')
+load([(root, 'Enabled', 1), (rows, 'Protocol1', 'http'), (rows, 'Protocol2', 'ftp')], 1)
+lower = Dconf_registry.global_registry_dict[root]
+StorageWriter('default').write({root: lower}).compile()
+Dconf_registry.reset()
+load([(root, 'Enabled', 1), (rows, 'Protocol1', 'rsync')], 2)
+StorageWriter('policy').write(Dconf_registry.global_registry_dict).compile()
+assert RegistryProfileView(Dconf_registry).get_policy_data()[root][value] == ['1', '1', 'rsync']
+StorageWriter('default').write({'Locks/' + root: {value: 1}}).compile()
+assert RegistryProfileView(Dconf_registry).get_policy_data()[root] == lower
 ''')
