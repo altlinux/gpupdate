@@ -212,6 +212,51 @@ class SetupErrorsTests(unittest.TestCase):
                 self.assertEqual([call.args[0] for call in self.command.call_args_list],
                                  [['/usr/sbin/ipa-client-samba', '--unattended']])
 
+    def test_update_server_failure_preserves_sources_without_starting_setup(self):
+        self.server.side_effect = RuntimeError('Group Policy Master not found')
+        for policy, backend in ((None, None), ('replacement', 'freeipa')):
+            with self.subTest(policy=policy, backend=backend), \
+                    tempfile.TemporaryDirectory() as directory:
+                config, path = self.make_config(directory)
+                original = path.read_bytes()
+                self.server.reset_mock()
+                self.command.reset_mock()
+                self.verify.reset_mock()
+                with patch.object(self.module, 'GPConfig', return_value=config), \
+                        patch.object(self.module, 'disable_gp') as disable:
+                    with self.assertRaisesRegex(RuntimeError, 'Group Policy Master not found'):
+                        self.module.act_update(policy, backend)
+                self.server.assert_called_once_with()
+                self.command.assert_not_called()
+                self.verify.assert_not_called()
+                disable.assert_not_called()
+                self.assertEqual(path.read_bytes(), original)
+                self.assertEqual(config.get_backend(), 'freeipa')
+                self.assertEqual(config.get_local_policy_template(), 'custom')
+
+    def test_update_checks_readiness_only_for_the_effective_freeipa_backend(self):
+        def check_before_setup():
+            self.command.assert_not_called()
+            self.config.set_backend.assert_not_called()
+            self.config.set_local_policy_template.assert_not_called()
+
+        self.server.side_effect = check_before_setup
+        for configured in ('freeipa', 'samba', 'local'):
+            for requested in (None, 'freeipa', 'samba', 'local'):
+                with self.subTest(configured=configured, requested=requested):
+                    self.config.reset_mock()
+                    self.config.get_backend.return_value = configured
+                    self.server.reset_mock()
+                    self.command.reset_mock()
+                    self.verify.reset_mock()
+                    self.module.act_update(None, requested)
+                    expected = int((requested or configured) == 'freeipa')
+                    self.assertEqual(self.server.call_count, expected)
+                    self.assertEqual(self.verify.call_count, expected)
+                    self.assertEqual(self.config.set_backend.call_count,
+                                     int(requested is not None))
+                    self.config.set_local_policy_template.assert_not_called()
+
     def test_update_command_failure_preserves_existing_configuration(self):
         failures = [
             ['/usr/sbin/control', 'system-policy', 'gpupdate'],
