@@ -36,6 +36,7 @@ from .logging import log
 from .sid import get_sid
 from .util import get_homedir, get_machine_name, get_user_info
 from .xdg import xdg_get_desktop
+from .dc_lookup import lookup_dc
 
 
 def _sid_domain_for_user(domain, username):
@@ -77,7 +78,10 @@ class WindowsVarExpander:
 
         include_user_sid = any(match.group(1).upper() == 'LDAPUSERSID'
                                for match in cls._PATTERN.finditer(text))
-        variables = cls._build_map(username, include_user_sid=include_user_sid)
+        include_domain = include_user_sid or any(
+            match.group(1).upper() == 'DOMAINNAME' for match in cls._PATTERN.finditer(text))
+        variables = cls._build_map(username, include_user_sid=include_user_sid,
+                                   include_domain=include_domain)
         unknown = []
 
         def _replace(match: re.Match) -> str:
@@ -93,7 +97,7 @@ class WindowsVarExpander:
     @classmethod
     @lru_cache(maxsize=32)
     def _build_map(cls, username: Optional[str] = None, *,
-                   include_user_sid: bool = False) -> dict[str, str]:
+                   include_user_sid: bool = False, include_domain: bool = False) -> dict[str, str]:
         if username:
             homedir      = get_homedir(username)
             start_menu   = os.path.join(homedir, '.local', 'share', 'applications')
@@ -108,9 +112,8 @@ class WindowsVarExpander:
         desktop = xdg_get_desktop(username, homedir)
         tmp     = os.path.join(tempfile.gettempdir(), username) if username else tempfile.gettempdir()
 
-        info   = get_kerberos_domain_info()
-        pdc    = info.get('pdc_dns_name', '')
-        domain = pdc.split('.', 1)[-1] if '.' in pdc else ''
+        info   = get_kerberos_identity() if include_domain else {}
+        domain = info.get('dns_domain', '')
         machine_name = get_machine_name()
         if machine_name.endswith('$'):
             machine_name = machine_name[:-1]
@@ -172,23 +175,42 @@ def transform_windows_path(text):
 
     return result
 
-def get_kerberos_domain_info():
+def get_kerberos_identity():
+    """Read the current credential realm without discovering a controller.
+
+    This deliberately has no process-global cache: a privilege or credential
+    change can select a different realm, including a trusted user domain.
+    """
+    if Credentials is None:
+        return {'Exception': 'samba libraries not available'}
+    try:
+        creds = Credentials()
+        creds.guess()
+        realm = creds.get_realm() or ''
+        return {'dns_domain': realm.lower(), 'principal': creds.get_principal()}
+    except Exception as exc:
+        return {'Exception': type(exc).__name__}
+
+
+def get_kerberos_domain_info(*, controller=None):
     if Credentials is None or Net is None or LoadParm is None:
         return {'Exception': 'samba libraries not available'}
     try:
         creds = Credentials()
         creds.guess()
         lp = LoadParm()
+        lp.load_default()
 
         realm = creds.get_realm()
-
-        net = Net(creds, lp, server=None)
-        info = net.finddc(flags=0, domain=realm)
+        if realm:
+            lp.set('realm', realm)
+        info = lookup_dc(lp, server=controller, timeout=7.0 if controller else 60.0)
 
         return {
-            "pdc_dns_name": info.pdc_dns_name,
+            "pdc_dns_name": info['server'],
+            "dns_domain": info['domain'],
             "principal": creds.get_principal(),
         }
 
     except Exception as exc:
-        return {'Exception':exc}
+        return {'Exception': type(exc).__name__}
