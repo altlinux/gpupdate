@@ -130,7 +130,10 @@ def _user_file_scenario(target, action='R', missing_source=False, disabled=False
             patched('gpoa_lib.util.windows_vars.get_homedir', return_value=HOME)
             patched('gpoa_lib.util.windows_vars.get_machine_name', return_value='fixture-host')
             patched('gpoa_lib.util.windows_vars.xdg_get_desktop', return_value=HOME + '/Desktop')
-            patched('gpoa_lib.util.windows_vars.get_kerberos_domain_info', return_value={})
+            patched('gpoa_lib.util.windows_vars.get_kerberos_domain_info',
+                    side_effect=AssertionError('Local file paths must not discover DCs'))
+            patched('gpoa_lib.util.windows_vars.get_kerberos_identity',
+                    side_effect=AssertionError('Local file paths must not read domain credentials'))
             patched('gpoa_lib.util.windows_vars.get_sid', return_value='fixture-sid')
             patched('gpoa_lib.util.windows_vars.tempfile.gettempdir', return_value=directory)
             patched('gpoa_lib.util.secure_paths.pwd.getpwnam', return_value=account)
