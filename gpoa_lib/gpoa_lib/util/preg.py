@@ -23,7 +23,7 @@ try:
     from samba.gp_parse.gp_pol import GPPolParser
 except ImportError:
     GPPolParser = None
-from ..storage.dconf_registry import load_preg_dconf
+from ..storage.dconf_registry import SOURCE_LIST_REGISTRY_KEY, load_preg_dconf
 
 from .logging import log
 
@@ -100,7 +100,14 @@ class entry:
         self.valuename = e_valuename
         self.type = e_type
         self.data = e_data
-        logged_data = f'<{len(e_data)} bytes>' if isinstance(e_data, bytes) else e_data
+        key = e_keyname.replace('\\', '/').strip('/').casefold()
+        if key == SOURCE_LIST_REGISTRY_KEY.casefold():
+            # Even an invalid row can contain a URL with credentials.
+            logged_data = '<APT source row>'
+        elif isinstance(e_data, bytes):
+            logged_data = f'<{len(e_data)} bytes>'
+        else:
+            logged_data = e_data
         logdata = {'keyname': self.keyname, 'valuename': self.valuename,
                    'type': self.type, 'data': logged_data}
         log('D22', logdata)
