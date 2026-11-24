@@ -552,7 +552,7 @@ class FilterChecker:
             if cache_key in cls._domain_cache:
                 return cls._domain_cache[cache_key]
 
-            from .windows_vars import get_kerberos_domain_info
+            from .windows_vars import get_kerberos_identity
             from .system import with_privileges
 
             result = {'netbios': '', 'fqdn': ''}
@@ -561,11 +561,11 @@ class FilterChecker:
                 if is_uc:
                     uname = username or get_process_user()
                     if is_root():
-                        info = with_privileges(uname, get_kerberos_domain_info)
+                        info = with_privileges(uname, get_kerberos_identity)
                     else:
-                        info = get_kerberos_domain_info()
+                        info = get_kerberos_identity()
                 else:
-                    info = get_kerberos_domain_info()
+                    info = get_kerberos_identity()
 
                 if 'Exception' not in info:
                     result['netbios'] = info.get('domain_name', '')
