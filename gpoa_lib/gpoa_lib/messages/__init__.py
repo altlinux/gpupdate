@@ -514,7 +514,7 @@ _WARNING_MESSAGES = {
     40: 'Last command not found',
     41: 'Error getting user login times',
     42: 'Invalid timezone in reference datetime',
-    43: 'wbinfo SID lookup failed; will try as trusted domain user',
+    43: 'wbinfo SID lookup failed; will try the original account name',
     44: 'Plugin is not valid API object',
     45: 'Error loading plugin from file',
     46: 'Plugin failed to apply with user privileges',

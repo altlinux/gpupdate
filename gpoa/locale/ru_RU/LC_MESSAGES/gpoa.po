@@ -1294,8 +1294,8 @@ msgstr "Ошибка получения времени входа пользов
 msgid "Invalid timezone in reference datetime"
 msgstr "Некорректный часовой пояс в reference datetime"
 
-msgid "wbinfo SID lookup failed; will try as trusted domain user"
-msgstr "Ошибка получения SID через wbinfo; будет предпринята попытка как для пользователя доверенного домена"
+msgid "wbinfo SID lookup failed; will try the original account name"
+msgstr "Ошибка получения SID через wbinfo; будет предпринята попытка с исходным именем учётной записи"
 
 msgid "Plugin is not valid API object"
 msgstr "Плагин не является допустимым объектом API"
