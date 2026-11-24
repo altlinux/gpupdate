@@ -30,7 +30,8 @@ from ..util.util import get_machine_name
 
 
 class fs_file_cache:
-    __read_blocksize = 4096
+    # Each read may require a synchronous SMB round trip.
+    __read_blocksize = 64 * 1024
 
     def __init__(self, cache_name, username = None):
         self.cache_name = cache_name
