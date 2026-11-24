@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Machine-only system CA policy, with a read-only readiness check."""
+import os
+
+from gpoa_lib import ApplierResult, FrontendPlugin
+from gpoa_lib.applier_result import ItemStatus
+from gpoa_lib.plugin_status import PluginStatusItem, PluginStatusResult, aggregate_status
+from gpoa_lib.storage.resource_state import ResourceStateStore
+from .certificates.trust import (AnchorStore, BRANCH, NAMESPACE, TrustError,
+                                      hashes_of, policy_keys, read_policy, reconcile,
+                                      require_windows_snapshot, saved_record)
+
+registry_branches = ('Software/BaseALT/Policies/Certificates/TrustedCA',
+                     'Software/BaseALT/Policies/Certificates/ByPolicy',
+                     'Software/BaseALT/Policies/Certificates/Transport',
+                     'Software/BaseALT/Policies/Certificates/WindowsRoots')
+contexts = ('machine',)
+execution_phase = 'before_packages'
+selection_mode = 'branch'
+activation_contract = 'context'
+
+
+def _skipped_diagnostic(skipped):
+    field, reason = skipped[0]
+    return f'{field}: {reason} ({len(skipped)} skipped; CA removals deferred)'
+
+
+class CertificatesApplier(FrontendPlugin):
+    def __init__(self, data, username, file_cache, registry_path, *, execution_context,
+                 anchors, state_store):
+        super().__init__(data, username, file_cache, registry_path, execution_context=execution_context)
+        self.anchors = anchors or AnchorStore()
+        self.state = state_store or ResourceStateStore()
+        self.requires_root = anchors is None
+        self.is_machine = True
+
+    def set_context(self, is_machine, username=None):
+        self.is_machine = is_machine
+
+    def run(self):
+        validating = True
+        try:
+            if not self.is_machine or self.requires_root and os.geteuid() != 0:
+                raise TrustError('System CA changes require the privileged Machine context')
+            desired, skipped, windows = read_policy(self.dict_dconf_db, self._registry_path or BRANCH)
+            validating = False
+            changed = reconcile(desired, self.anchors, self.state, allow_removals=not skipped,
+                                windows=windows)
+            if skipped:
+                result = ApplierResult(self.plugin_name, 'partial',
+                                       items=[ItemStatus(field, 'add', 'skipped', reason)
+                                              for field, reason in skipped])
+                result.metadata.update(changed=bool(changed), configuration_ready=False,
+                                       optional_policy_skips=True,
+                                       policy_diagnostic=_skipped_diagnostic(skipped))
+                return result
+            if changed is None:
+                return ApplierResult.skipped(self.plugin_name, 'No CA policy or managed anchors')
+            result = ApplierResult.applied(self.plugin_name)
+            result.metadata.update(changed=changed, configuration_ready=True)
+        except Exception as exc:
+            detail = str(exc) if isinstance(exc, TrustError) else type(exc).__name__
+            result = ApplierResult.failed(self.plugin_name, detail)
+            result.metadata['configuration_ready'] = False
+            if isinstance(exc, TrustError):
+                result.metadata['policy_diagnostic'] = (
+                    detail + '; system trust not changed' if validating else detail)
+        return result
+
+
+class CertificatesStatus(FrontendPlugin):
+    def __init__(self, data, username, registry_path, *, execution_context, anchors, state_store):
+        super().__init__(data, username, None, registry_path, execution_context=execution_context)
+        self.anchors = anchors or AnchorStore()
+        self.state = state_store or ResourceStateStore()
+
+    def run(self):
+        raise RuntimeError('Read-only CA status factory')
+
+    def status(self):
+        branch = self._registry_path or BRANCH
+        metadata = {'configuration_ready': False, 'observation_layer': 'system_ca_trust'}
+        keys = policy_keys(self.dict_dconf_db, branch)
+        if not keys:
+            return PluginStatusResult('CertificatesApplier', 'error', detail='No selected CA policy keys',
+                                      metadata=metadata)
+        verdict, detail = 'non_compliant', 'Managed CA configuration differs from policy'
+        try:
+            desired, skipped, windows = read_policy(self.dict_dconf_db, branch)
+            if skipped:
+                field, reason = skipped[0]
+                raise TrustError(f'{field}: {reason} ({len(skipped)} invalid CA rows)')
+            record = saved_record(self.state.records(NAMESPACE))
+            require_windows_snapshot(record, windows)
+            if (record and 'pending' not in record and record.get('committed') == hashes_of(desired) and
+                    all(self.anchors.read(key) == value for key, value in desired.items()) and
+                    self.anchors.contains(desired)):
+                verdict, detail = 'compliant', ''
+                # An empty transport proves withdrawal, not a CA prerequisite.
+                metadata['configuration_ready'] = bool(desired)
+        except TrustError as exc:
+            verdict, detail = 'error', str(exc)
+            metadata['policy_diagnostic'] = detail
+        except Exception:
+            verdict, detail = 'error', 'System CA trust could not be observed'
+        return aggregate_status('CertificatesApplier', keys,
+                                [PluginStatusItem(key, verdict, detail=detail) for key in keys],
+                                metadata=metadata)
+
+
+def create_machine_applier(data, username=None, fs_file_cache=None, registry_path=None, *,
+                           execution_context=None, anchors=None, state_store=None):
+    return CertificatesApplier(data, username, fs_file_cache, registry_path,
+                               execution_context=execution_context, anchors=anchors, state_store=state_store)
+
+
+def create_status_checker(data, *, username=None, registry_path=None, execution_context=None,
+                          anchors=None, state_store=None):
+    return CertificatesStatus(data, username, registry_path, execution_context=execution_context,
+                              anchors=anchors, state_store=state_store)
