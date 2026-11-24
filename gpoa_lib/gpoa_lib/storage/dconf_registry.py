@@ -896,10 +896,18 @@ def get_previous_value(key_source, key_valuename):
 _SOURCE_POLICY_BRANCH = 'Software/BaseALT/Policies/Sources'
 SOURCE_REPOSITORY_BRANCH = _SOURCE_POLICY_BRANCH + '/ByPolicy'
 SOURCE_REPOSITORY_VALUE = 'RepositoryParameters'
-SOURCE_REPOSITORY_FORMAT = '2'
+SOURCE_REPOSITORY_FORMAT = '2'  # Legacy URL/vendor/directory form.
+SOURCE_LIST_FORMAT = '3'
+SOURCE_LIST_REGISTRY_KEY = _SOURCE_POLICY_BRANCH + '/Entries'
+SOURCE_LIST_MAX_ROWS = 64
+SOURCE_LIST_MAX_LINE_CHARS = 4096
 APT_VENDORS_BRANCH = 'Software/BaseALT/Policies/APTVendors'
 APT_VENDORS_VALUE = 'VendorParameters'
 APT_VENDORS_FORMAT = '1'
+APT_TRANSPORT_BRANCH = 'Software/BaseALT/Policies/APTTransport'
+APT_TRANSPORT_VALUE = 'ProtocolParameters'
+APT_TRANSPORT_FORMAT = '1'
+APT_EXTRA_PROTOCOLS = frozenset({'http', 'ftp', 'rsync'})
 _CA_BRANCH = 'Software/BaseALT/Policies/Certificates/TrustedCA'
 CA_RECORD_BRANCH = 'Software/BaseALT/Policies/Certificates/ByPolicy'
 CA_RECORD_VALUE = 'AnchorParameters'
@@ -930,11 +938,7 @@ def _gpo_record_key(branch, name, source):
 
 
 def _load_source_repository(entry, records):
-    """Keep standard ADMX fields and explicit directory pairs as one record.
-
-    Directory names are data, not dconf keys. Alternating name/value strings
-    preserve slashes, macro-like names and pairs with identical names/values.
-    """
+    """Keep ADMX list entries, or legacy form fields, together for this GPO."""
     path = entry.keyname.replace('\\', '/').strip('/')
     root = _source_repository_root(path)
     if root is None:
@@ -943,17 +947,30 @@ def _load_source_repository(entry, records):
     if entry.valuename.casefold().startswith('**del'):
         return True
     suffix = path[len(root):].casefold()
-    if suffix == '/directories':
+    if path.casefold() == SOURCE_LIST_REGISTRY_KEY.casefold():
+        rows = values.setdefault('Entries', {})
+        match = re.fullmatch(r'entry([1-9][0-9]?)', entry.valuename, re.ASCII | re.IGNORECASE)
+        number = int(match[1]) if match else 0
+        if (not 1 <= number <= SOURCE_LIST_MAX_ROWS or number in rows or entry.type != REG_SZ or
+                type(entry.data) is not str):
+            values['Invalid'] = 1
+        elif len(entry.data) > SOURCE_LIST_MAX_LINE_CHARS:
+            # A placeholder preserves the row's position without storing its
+            # contents. The enabled list parser rejects the empty line.
+            rows[number] = ''
+        else:
+            rows[number] = entry.data
+    elif suffix == '/directories':
         rows = values.setdefault('Directories', _MultiString())
         if entry.type != REG_SZ or type(entry.data) is not str:
             values['Invalid'] = 1
         else:
             rows.extend((entry.valuename, entry.data))
     elif not suffix:
-        field = {'enabled': 'Enabled', 'url': 'URL', 'vendor': 'Vendor'}.get(
-            entry.valuename.casefold())
-        expected = REG_DWORD if field == 'Enabled' else REG_SZ
-        value_type = int if field == 'Enabled' else str
+        field = {'enabled': 'Enabled', 'listenabled': 'ListEnabled',
+                 'url': 'URL', 'vendor': 'Vendor'}.get(entry.valuename.casefold())
+        expected, value_type = ((REG_DWORD, int) if field in ('Enabled', 'ListEnabled')
+                                else (REG_SZ, str))
         if field is None or entry.type != expected or type(entry.data) is not value_type:
             values['Invalid'] = 1
         elif field in values:
@@ -1019,6 +1036,46 @@ def _merge_apt_vendors(target, values, policy_name, gpo_info, pathfile):
         _put_gpo_record(target, root, APT_VENDORS_VALUE, parameters, policy_name)
 
 
+def _load_apt_transport(entry, values):
+    path = entry.keyname.replace('\\', '/').strip('/').casefold()
+    branch = APT_TRANSPORT_BRANCH.casefold()
+    if path != branch and not path.startswith(branch + '/'):
+        return False
+    if values is None or entry.valuename.casefold().startswith('**del'):
+        return True
+    if (path == branch and entry.valuename.casefold() == 'enabled' and
+            entry.type == REG_DWORD and type(entry.data) is int and
+            entry.data in (0, 1) and 'Enabled' not in values):
+        values['Enabled'] = entry.data
+    elif path == branch + '/protocols':
+        rows = values.setdefault('Protocols', {})
+        match = re.fullmatch(r'protocol([1-3])', entry.valuename, re.ASCII | re.IGNORECASE)
+        if (match and match[1] not in rows and entry.type == REG_SZ and
+                type(entry.data) is str and entry.data in APT_EXTRA_PROTOCOLS and
+                entry.data not in rows.values()):
+            rows[match[1]] = entry.data
+        else:
+            values['Invalid'] = True
+    else:
+        values['Invalid'] = True
+    return True
+
+
+def _merge_apt_transport(target, values, policy_name):
+    if not values:
+        return  # Deletion-only entries do not configure this singleton policy.
+    enabled = values.get('Enabled')
+    rows = values.get('Protocols', {})
+    if values.get('Invalid') or enabled is None or (enabled == 1 and not rows):
+        parameters = _MultiString(['invalid'])
+    else:
+        parameters = _MultiString([APT_TRANSPORT_FORMAT, str(enabled)])
+        if enabled:
+            parameters.extend(rows[index] for index in sorted(rows))
+    # GPOs are loaded in precedence order. Replace the entire previous list.
+    _put_gpo_record(target, APT_TRANSPORT_BRANCH, APT_TRANSPORT_VALUE, parameters, policy_name)
+
+
 def _collect_ca_entry(entry, values):
     path = entry.keyname.replace('\\', '/').strip('/').casefold()
     branch = _CA_BRANCH.casefold()
@@ -1050,12 +1107,10 @@ def _merge_ca_entries(target, values, policy_name, gpo_info, pathfile):
 
 
 def _merge_source_repositories(target, records, policy_name, gpo_info, pathfile):
-    """Collect one atomic repository per GPO, including native profile layers.
+    """Collect one complete Source contribution per GPO.
 
-    A single string array prevents dconf fallback/locks from composing fields
-    across policy/default layers. Its fixed header is format, enabled, URL,
-    vendor, followed by ordered directory/component pairs. Invalid records
-    remain explicit errors rather than becoming missing/Not Configured input.
+    Keep the same dconf value for both formats so a native lock or fallback
+    selects a whole record. Never combine old fields with complete APT lines.
     """
     for values in records.values():
         root, known_origin = _record_location(SOURCE_REPOSITORY_BRANCH, policy_name,
@@ -1066,10 +1121,22 @@ def _merge_source_repositories(target, records, policy_name, gpo_info, pathfile)
             target.pop(root, None)
             target.pop('Source/' + root, None)
             continue
-        parameters = _MultiString([
-            'invalid' if values.get('Invalid') or not known_origin else SOURCE_REPOSITORY_FORMAT,
-            str(values.get('Enabled', '')), values.get('URL', ''), values.get('Vendor', ''),
-            *values.get('Directories', [])])
+        valid = known_origin and not values.get('Invalid')
+        if 'ListEnabled' in values or 'Entries' in values:
+            if {'Enabled', 'URL', 'Vendor', 'Directories'} & values.keys():
+                parameters = _MultiString(['mixed-formats'])
+            elif not valid:
+                parameters = _MultiString(['invalid'])
+            else:
+                rows = values.get('Entries', {})
+                parameters = _MultiString([
+                    SOURCE_LIST_FORMAT, str(values.get('ListEnabled', '')),
+                    *(rows[index] for index in sorted(rows))])
+        else:
+            parameters = _MultiString([
+                SOURCE_REPOSITORY_FORMAT if valid else 'invalid',
+                str(values.get('Enabled', '')), values.get('URL', ''), values.get('Vendor', ''),
+                *values.get('Directories', [])])
         _put_gpo_record(target, root, SOURCE_REPOSITORY_VALUE, parameters, policy_name)
 
 
@@ -1082,6 +1149,7 @@ def load_preg_dconf(pregfile, pathfile, policy_name, username, gpo_info):
     dd = dict()
     repositories = {}
     vendors = {}
+    transport = {} if username is None else None
     certificates = {}
     windows_cas = [] if username is None else None
     for i in pregfile.entries:
@@ -1089,7 +1157,8 @@ def load_preg_dconf(pregfile, pathfile, policy_name, username, gpo_info):
             continue
         if windows_cas is not None and collect_windows_ca(i, windows_cas):
             continue
-        if _load_source_repository(i, repositories) or _load_apt_vendor(i, vendors):
+        if (_load_source_repository(i, repositories) or _load_apt_vendor(i, vendors) or
+                _load_apt_transport(i, transport)):
             continue
         # Keep the flat projection for readers that predate CA records.
         _collect_ca_entry(i, certificates)
@@ -1165,6 +1234,7 @@ def load_preg_dconf(pregfile, pathfile, policy_name, username, gpo_info):
                               gpo_info, pathfile)
     _merge_apt_vendors(Dconf_registry.global_registry_dict, vendors, policy_name,
                        gpo_info, pathfile)
+    _merge_apt_transport(Dconf_registry.global_registry_dict, transport, policy_name)
     _merge_ca_entries(Dconf_registry.global_registry_dict, certificates, policy_name, gpo_info,
                       pathfile)
     if windows_cas:
