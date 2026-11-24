@@ -43,6 +43,8 @@ def _skipped_diagnostic(skipped):
 
 
 class CertificatesApplier(FrontendPlugin):
+    domain = 'certificates_applier'
+
     def __init__(self, data, username, file_cache, registry_path, *, execution_context,
                  anchors, state_store):
         super().__init__(data, username, file_cache, registry_path, execution_context=execution_context)
@@ -50,12 +52,28 @@ class CertificatesApplier(FrontendPlugin):
         self.state = state_store or ResourceStateStore()
         self.requires_root = anchors is None
         self.is_machine = True
+        self._init_plugin_log(message_dict={
+            'i': {
+                1: 'Certificate policy application started',
+                2: 'System CA trust updated',
+                3: 'System CA trust is unchanged',
+                4: 'No CA policy or managed anchors; application skipped',
+            },
+            'w': {
+                10: 'CA policy rows were skipped; managed CA removals deferred',
+            },
+            'e': {
+                20: 'Certificate policy validation failed',
+                21: 'System CA trust update failed',
+            },
+        }, domain=self.domain)
 
     def set_context(self, is_machine, username=None):
         self.is_machine = is_machine
 
     def run(self):
         validating = True
+        self.log('I1')
         try:
             if not self.is_machine or self.requires_root and os.geteuid() != 0:
                 raise TrustError('System CA changes require the privileged Machine context')
@@ -70,12 +88,20 @@ class CertificatesApplier(FrontendPlugin):
                 result.metadata.update(changed=bool(changed), configuration_ready=False,
                                        optional_policy_skips=True,
                                        policy_diagnostic=_skipped_diagnostic(skipped))
+                self.log('W10', {'desired_count': len(desired), 'skipped_count': len(skipped),
+                                 'changed': bool(changed),
+                                 'diagnostic': _skipped_diagnostic(skipped)})
                 return result
             if changed is None:
+                self.log('I4')
                 return ApplierResult.skipped(self.plugin_name, 'No CA policy or managed anchors')
             result = ApplierResult.applied(self.plugin_name)
             result.metadata.update(changed=changed, configuration_ready=True)
+            self.log('I2' if changed else 'I3', {'desired_count': len(desired)})
         except Exception as exc:
+            # Exception text can contain paths, subprocess output or policy data.
+            # The event code identifies the stage without publishing that text.
+            self.log('E20' if validating else 'E21', {'error_type': type(exc).__name__})
             detail = str(exc) if isinstance(exc, TrustError) else type(exc).__name__
             result = ApplierResult.failed(self.plugin_name, detail)
             result.metadata['configuration_ready'] = False
