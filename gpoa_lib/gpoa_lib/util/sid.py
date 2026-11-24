@@ -31,6 +31,7 @@ _trust_info_callback = None
 
 
 def set_trust_info_callback(callback):
+    """Retain the legacy registration API; SID spelling no longer implies trust."""
     global _trust_info_callback
     _trust_info_callback = callback
 
@@ -39,28 +40,26 @@ def wbinfo_getsid(domain, user):
     '''
     Get SID using wbinfo
     '''
-    username = '{}\\{}'.format(domain.upper(), user)
-    sid = pysss_nss_idmap.getsidbyname(username)
+    username = user if '\\' in user or '@' in user else '{}\\{}'.format(domain.upper(), user)
+    try:
+        sid = pysss_nss_idmap.getsidbyname(username)
+    except Exception:
+        sid = {}  # A winbind-only host need not have a running SSSD responder.
 
     if username in sid:
         return sid[username]['sid']
 
-    wbinfo_cmd = ['wbinfo', '-n', username]
-    try:
-        output = subprocess.check_output(wbinfo_cmd, stderr=subprocess.STDOUT, timeout=10)
-        if _trust_info_callback:
-            _trust_info_callback('trust', False)
-        return output.split()[0].decode('utf-8')
-    except Exception as exc:
-        log('W43', {'exc': str(exc)})
-    try:
-        wbinfo_cmd[-1] = user
-        output = subprocess.check_output(wbinfo_cmd, timeout=10)
-        if _trust_info_callback:
-            _trust_info_callback('trust', True)
-    except Exception as exc:
-        raise exc
-    return output.split()[0].decode('utf-8')
+    candidates = list(dict.fromkeys((username, user)))
+    for index, candidate in enumerate(candidates):
+        try:
+            output = subprocess.check_output(
+                ['wbinfo', '-n', candidate], stderr=subprocess.STDOUT, timeout=10)
+            # A successful spelling says nothing about the account's domain.
+            return output.split()[0].decode('utf-8')
+        except Exception as exc:
+            if index == len(candidates) - 1:
+                raise
+            log('W43', {'exc': str(exc)})
 
 
 def get_local_sid_prefix():
@@ -297,4 +296,3 @@ def sid2descr(sid):
     sids['S-1-5-80']     = 'NT Service'
 
     return sids.get(sid, None)
-
