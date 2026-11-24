@@ -33,6 +33,17 @@ from gpoa_lib.util.windows_vars import (
 
 
 class WindowsDomainInfoTests(unittest.TestCase):
+    def test_domain_lookup_honors_the_callers_remaining_discovery_budget(self):
+        with patch('gpoa_lib.util.windows_vars.Credentials') as credentials, \
+                patch('gpoa_lib.util.windows_vars.LoadParm') as loadparm, \
+                patch('gpoa_lib.util.windows_vars.lookup_dc') as lookup:
+            credentials.return_value.get_realm.return_value = 'USER.EXAMPLE.TEST'
+            lookup.return_value = {'server': 'dc.user.example.test',
+                                   'domain': 'user.example.test'}
+            self.assertEqual(get_kerberos_domain_info(timeout=2.5)['pdc_dns_name'],
+                             'dc.user.example.test')
+            lookup.assert_called_once_with(loadparm.return_value, server=None, timeout=2.5)
+
     def test_explicit_controller_uses_bounded_lookup_in_the_current_credential_realm(self):
         with patch('gpoa_lib.util.windows_vars.Credentials') as credentials, \
                 patch('gpoa_lib.util.windows_vars.LoadParm') as loadparm, \
