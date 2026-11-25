@@ -16,7 +16,10 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import shutil
+import subprocess
 import unittest
+from unittest.mock import MagicMock, patch
 
 from gpoa_lib.storage.dconf_registry import (
     Dconf_registry,
@@ -59,6 +62,153 @@ class GplistTestCase(unittest.TestCase):
     def test_count_empty(self):
         gl = gplist()
         self.assertEqual(gl.count(), 0)
+
+
+class SingleRegistryEntryTests(unittest.TestCase):
+    path = '/Software/Example/Enabled'
+
+    def setUp(self):
+        self.enterContext(patch.multiple(
+            Dconf_registry, _gpt_read_flag=False, _dconf_db={},
+            _Dconf_registry__dconf_dict_flag=False,
+            _Dconf_registry__dconf_dict={}, list_keys=[],
+            _envprofile='system', _username=None,
+            global_registry_dict={Dconf_registry._GpoPriority: {}},
+        ))
+
+    @staticmethod
+    def process(output, error='', returncode=0):
+        process = MagicMock(returncode=returncode)
+        process.__enter__.return_value = process
+        process.communicate.return_value = output, error
+        process.poll.return_value = returncode
+        return process
+
+    def test_single_entry_retains_legacy_string_conversion(self):
+        for output, expected in (
+                ('1\n', '1'), ("'1'\n", '1'), ('0\n', '0'),
+                ('true\n', 'true\n'), ('True\n', 'True'), ("''\n", ''),
+                ("'None'\n", 'None'),
+                ("['one', 'two']\n", "['one', 'two']")):
+            with self.subTest(output=output), \
+                    patch('subprocess.Popen', return_value=self.process(output)) as spawn:
+                entry = Dconf_registry.get_single_entry(self.path)
+                self.assertEqual(entry.data, expected)
+                self.assertEqual(entry.keyname, 'Software/Example')
+                self.assertEqual(entry.valuename, 'Enabled')
+                self.assertEqual(entry.type, 1)
+                self.assertEqual(spawn.call_count, 1)
+
+    def test_loaded_profile_is_used_even_when_the_key_is_absent(self):
+        Dconf_registry._Dconf_registry__dconf_dict_flag = True
+        Dconf_registry._Dconf_registry__dconf_dict = {
+            'Software/Example': {'Enabled': '0'},
+        }
+        with patch('subprocess.Popen', return_value=self.process('1\n')) as spawn:
+            self.assertEqual(Dconf_registry.get_single_entry(self.path).data, '0')
+            self.assertIsNone(Dconf_registry.get_single_entry('/Software/Example/Missing').data)
+            self.assertIsNone(Dconf_registry.get_single_entry('/Software/Other/Missing'))
+        self.assertEqual(spawn.call_count, 0)
+
+    def test_single_entry_encodes_the_path_without_changing_the_registry_name(self):
+        with patch('subprocess.Popen', return_value=self.process('1\n')) as spawn:
+            entry = Dconf_registry.get_single_entry(r'\Software\Example\1Enabled')
+        self.assertEqual(spawn.call_args.args[0], [
+            'dconf', 'read', '/Software/Example/gpupdate-numseg-1Enabled',
+        ])
+        self.assertEqual(entry.keyname, 'Software/Example')
+        self.assertEqual(entry.valuename, '1Enabled')
+
+    def test_single_read_failure_retains_the_legacy_database_fallback(self):
+        for output, error, returncode in (('1\n', 'read failed', 0), ('1\n', '', 1)):
+            for cached, expected in ((None, None), (0, '0'), (1, '1')):
+                with self.subTest(error=error, returncode=returncode, cached=cached):
+                    Dconf_registry._dconf_db = {'Software/Example': {'Enabled': cached}}
+                    process = self.process(output, error, returncode)
+                    with patch('subprocess.Popen', return_value=process):
+                        entry = Dconf_registry.get_single_entry(self.path)
+                    if expected is None:
+                        self.assertIsNone(entry)
+                    else:
+                        self.assertEqual(entry.data, expected)
+
+    def test_unavailable_dconf_does_not_enable_an_absent_entry(self):
+        with patch('subprocess.Popen', side_effect=FileNotFoundError('dconf')), \
+                self.assertLogs(level='ERROR'):
+            self.assertIsNone(Dconf_registry.get_single_entry(self.path))
+
+    def test_absent_single_entry_does_not_restore_a_cached_value(self):
+        Dconf_registry._dconf_db = {'Software/Example': {'Enabled': 1}}
+        process = MagicMock(returncode=0)
+        process.__enter__.return_value = process
+        process.communicate.return_value = '', ''
+        process.poll.return_value = 0
+        with patch('subprocess.Popen', return_value=process):
+            self.assertIsNone(Dconf_registry.get_single_entry(self.path))
+
+    def test_timed_out_single_read_is_terminated_and_reaped(self):
+        command = ['dconf', 'read', self.path]
+        process = MagicMock(args=command, returncode=-9)
+        process.__enter__.return_value = process
+        process.communicate.side_effect = [
+            subprocess.TimeoutExpired(command, 10), ('', ''),
+        ]
+        with patch('subprocess.Popen', return_value=process), \
+                self.assertLogs(level='ERROR'):
+            self.assertIsNone(Dconf_registry.get_single_entry(self.path))
+
+        self.assertEqual(process.kill.call_count, 1)
+        self.assertEqual(process.wait.call_count, 1)
+
+
+@unittest.skipUnless(shutil.which('bwrap') and shutil.which('dconf'),
+                     'bubblewrap and dconf are required for native single-entry tests')
+class SingleRegistryEntryNativeTests(unittest.TestCase):
+    def run_program(self, program):
+        from gpoa_lib.test.test_storage_writer_native import StorageWriterNativeTests
+        StorageWriterNativeTests.run_program(self, program)
+
+    def test_single_entry_honors_locks_and_repeated_profile_layers_at_any_size(self):
+        self.run_program('''
+            import subprocess
+            from pathlib import Path
+            from unittest.mock import patch
+            from gpoa_lib.storage import registry_factory
+            branch = 'Software/Example'
+            StorageWriter('local').write({branch: {'Enabled': 1},
+                'Locks/' + branch: {'Enabled': 1}}).compile()
+            Path('/etc/dconf/profile/system').write_text(
+                'system-db:policy\\nsystem-db:local\\nsystem-db:policy\\n')
+            for size in (0, 100, 3000):
+                values = {'Enabled': 0, **{f'other{i}': i for i in range(size)}}
+                StorageWriter('policy').clear().write({branch: values}).compile()
+                storage = registry_factory()
+                with patch.object(subprocess, 'Popen', wraps=subprocess.Popen) as spawn:
+                    entry = storage.get_single_entry('/' + branch + '/Enabled')
+                assert entry.data == '1', entry.data
+                assert spawn.call_count == 1, spawn.call_count
+        ''')
+
+    def test_single_entry_does_not_populate_or_replace_the_full_profile_snapshot(self):
+        self.run_program('''
+            import subprocess
+            from pathlib import Path
+            from unittest.mock import patch
+            from gpoa_lib.storage import registry_factory
+            branch = 'Software/Example'
+            Path('/etc/dconf/profile/system').write_text('system-db:policy\\n')
+            writer = StorageWriter('policy').write({branch: {'Enabled': 0}})
+            writer.compile()
+            storage = registry_factory()
+            assert storage.get_single_entry('/' + branch + '/Enabled').data == '0'
+            writer.write({branch: {'Enabled': 1, 'Other': 42}}).compile()
+            assert storage.get_hklm_entry('/' + branch + '/Other').data == '42'
+            writer.write({branch: {'Enabled': 0}}).compile()
+            with patch.object(subprocess, 'Popen', wraps=subprocess.Popen) as spawn:
+                entry = storage.get_single_entry('/' + branch + '/Enabled')
+            assert entry.data == '1', entry.data
+            assert spawn.call_count == 0, spawn.call_count
+        ''')
 
 
 class DconfRegistryStateTestCase(unittest.TestCase):
