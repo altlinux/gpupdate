@@ -525,6 +525,7 @@ class RegistryProfileView:
         self._timeout = timeout
         self._registry = (self._read(uid, timeout=timeout, _variants=self._variants, _layers=self._layers)
                           if contextual else self._read(uid, timeout=timeout))
+        self._registry_flat = flatten_dictionary(self._registry)
         self._contextual = contextual
         self._machine_registry = (self._read(None, timeout=timeout)
                                   if contextual and uid is not None else None)
@@ -638,6 +639,22 @@ class RegistryProfileView:
 
     filter_hkcu_entries = filter_hklm_entries
 
+    def _entry_adapter(self, path, dictionary=None):
+        if dictionary is None:
+            normalized = path.replace('\\', '/').lstrip('/')
+            section, _, name = normalized.rpartition('/')
+            if _registry_section(section):
+                if normalized in self._registry_flat:
+                    value = self._registry_flat[normalized]
+                elif name in self._registry.get(section, {}):
+                    # Native dictionaries remain readable as one registry value.
+                    value = self._registry[section][name]
+                else:
+                    return StorageAdapter(data={})
+                return StorageAdapter(data={section: {name: copy.deepcopy(value)}})
+        # GPP/history stay live, and explicit dictionaries retain their contract.
+        return StorageAdapter(data=self.get_storage(dictionary))
+
     def get_entry(self, path, dictionary=None, preg=True):
         normalized = path.replace('\\', '/').strip('/')
         if dictionary is None and not self.assignment_active(normalized):
@@ -649,7 +666,7 @@ class RegistryProfileView:
             entry = (PregDconf(normalized.rpartition('/')[0], normalized.rpartition('/')[2],
                                find_preg_type(value), value) if preg else value)
         else:
-            entry = StorageAdapter(data=self.get_storage(dictionary)).get_entry(path, preg=preg)
+            entry = self._entry_adapter(path, dictionary).get_entry(path, preg=preg)
         if preg and dictionary is None:
             self._decorate_entry(entry, normalized)
         return entry
@@ -663,7 +680,7 @@ class RegistryProfileView:
         return self.get_entry(path, preg=False)
 
     def check_enable_key(self, path):
-        return StorageAdapter(data=self.get_storage()).check_enable_key(path)
+        return self._entry_adapter(path).check_enable_key(path)
 
 
 class RegistryPolicyView(RegistryProfileView):
