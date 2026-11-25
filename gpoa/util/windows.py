@@ -502,7 +502,7 @@ class SiteDomainScanner:
 def check_scroll_enabled():
     storage = registry_factory()
     enable_scroll = '/Software/BaseALT/Policies/GPUpdate/ScrollSysvolDC'
-    entry = storage.get_hklm_entry(enable_scroll)
+    entry = storage.get_single_entry(enable_scroll)
     if entry and entry.data:
         try:
             return bool(int(entry.data))
