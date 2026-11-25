@@ -19,6 +19,7 @@
 """Storage contract for GPO applicability by ALT branch."""
 
 from pathlib import Path
+import platform
 import re
 import shlex
 
@@ -28,7 +29,10 @@ BRANCH_LIST_KEY = FILTER_KEY + '/Branches'
 DIAGNOSTICS = 'GPUpdate/Diagnostics'
 SKIPPED_GPOS = DIAGNOSTICS + '/SkippedGPOs'
 SNAPSHOT = DIAGNOSTICS + '/BranchFilterSnapshot'
-_BRANCH = re.compile(r'(?:p[1-9][0-9]{0,5}|sisyphus)\Z', re.ASCII)
+_NUMBER = r'[1-9][0-9]{0,5}'
+_BRANCH = re.compile(
+    rf'p{_NUMBER}(?:_loongarch64)?|c{_NUMBER}f{_NUMBER}|'
+    r'sisyphus(?:_e2k|_riscv64|_loongarch64)?', re.ASCII)
 _OS_RELEASE = (Path('/etc/os-release'), Path('/usr/lib/os-release'))
 
 
@@ -42,8 +46,7 @@ def _branch(value):
     return None
 
 
-def current_branch():
-    """Use ALT's packaged branch identifier, never product or APT versions."""
+def _release_branch():
     from .registry_profile import _read_file
 
     for path in _OS_RELEASE:
@@ -64,8 +67,69 @@ def current_branch():
             tokens = []
         if len(fields) == len(tokens) == 1 and _branch(tokens[0]):
             return tokens[0]
-        break
-    raise BranchFilterError('Cannot determine ALT branch from ALT_BRANCH_ID')
+        raise BranchFilterError('Invalid ALT_BRANCH_ID in ALT release data')
+    return None
+
+
+def _port_arch(arch):
+    if re.fullmatch(r'e2k(?:v[0-9]+)?', arch):
+        return 'e2k'
+    if arch in ('loongarch64', 'riscv64'):
+        return arch
+    return None
+
+
+def _rpm_text(value):
+    if isinstance(value, bytes):
+        return value.decode('ascii')
+    return value if isinstance(value, str) else ''
+
+
+def _installed_rpm_branch(port):
+    try:
+        import rpm
+    except ImportError:
+        raise BranchFilterError(
+            'Cannot read installed RPM metadata for ALT branch') from None
+
+    branches = set()
+    try:
+        transaction = rpm.TransactionSet()
+        for header in transaction.dbMatch('name', 'rpm'):
+            arch = _rpm_text(header['arch'])
+            if not arch or arch == 'noarch' or _port_arch(arch) != port:
+                continue
+            branch, _, build = _rpm_text(header['disttag']).partition('+')
+            if (_branch(branch) and re.fullmatch(r'[0-9]+(?:\.[0-9]+)*', build) and
+                    branch.partition('_')[2] == (port or '')):
+                branches.add(branch)
+            else:
+                branches.add(None)
+    except (rpm.error, OSError, UnicodeError):
+        raise BranchFilterError(
+            'Cannot read installed RPM metadata for ALT branch') from None
+    if len(branches) == 1 and None not in branches:
+        return branches.pop()
+    raise BranchFilterError(
+        'Cannot determine ALT branch from ALT_BRANCH_ID or installed RPM DISTTAG')
+
+
+def current_branch():
+    """Resolve a precise ALT branch, without consulting product or APT versions."""
+    release = _release_branch()
+    if release is not None and ('_' in release or release.startswith('c')):
+        return release
+
+    # The architecture is a guard, not a source of branch names. On a port
+    # generic branding (e.g. sisyphus) cannot identify its actual repository.
+    port = _port_arch(platform.machine())
+    if release is not None and port is None:
+        return release
+
+    installed = _installed_rpm_branch(port)
+    if release is not None and installed.partition('_')[0] != release:
+        raise BranchFilterError('ALT_BRANCH_ID and installed RPM DISTTAG disagree')
+    return installed
 
 
 def _normalize(path):
