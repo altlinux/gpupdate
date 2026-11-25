@@ -97,6 +97,7 @@ class AliasPriorityTests(unittest.TestCase):
             capture = OriginalCapture(selected, OriginalStateStore(1001), uid=1001)
             assert capture.user_alias_conflict(selected) is None
             assert selected.get_hkcu_entry(canonical) is None
+            assert selected.check_enable_key(canonical) is True
             assert selected.get_hkcu_entry(windows + '/ScreenSaveActive').data == 0
             assert selected.get_policy_data()[GSETTINGS]['org.mate.screensaver.idle-activation-enabled'] == 1
             assert before == {name: Path('/etc/dconf/db/' + name).read_bytes() for name in before}
@@ -112,6 +113,7 @@ class AliasPriorityTests(unittest.TestCase):
             capture = OriginalCapture(selected, OriginalStateStore(1001), uid=1001)
             assert capture.user_alias_conflict(selected) is None
             assert selected.get_hkcu_entry(windows + '/ScreenSaveActive').data == 0
+            assert selected.check_enable_key(windows + '/ScreenSaveActive') is True
             assert selected.get_policy_data()[windows]['ScreenSaveActive'] == 1
         ''')
 
