@@ -521,6 +521,34 @@ class Dconf_registry():
     def get_hklm_entry(cls, hive_key, dictionary = None):
         return cls.get_entry(hive_key, dictionary)
 
+    @classmethod
+    def get_single_entry(cls, path):
+        """Read one legacy registry entry without loading both Software trees."""
+        if cls._gpt_read_flag or cls.__dconf_dict_flag:
+            return cls.get_entry(path)
+        normalized = path.replace('\\', '/').lstrip('/')
+        key, _, name = normalized.rpartition('/')
+        value = cls._dconf_db.get(key, {}).get(name)
+        try:
+            process = subprocess.run(
+                ['dconf', 'read', '/' + encode_dconf_path(normalized)],
+                env=get_dconf_envprofile(), stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True, timeout=10)
+            if process.stderr or process.returncode:
+                error = process.stderr or f'dconf read exited with status {process.returncode}'
+                log('D327', {'key': path, 'error': error})
+            else:
+                if not process.stdout.strip():
+                    return None
+                value = str(string_to_literal_eval(string_to_literal_eval(process.stdout)))
+        except Exception as exc:
+            log('E70', {'key': path, 'exc': exc})
+        if value is None:
+            return None
+        # The legacy full-profile reader exposes dconf values as strings.
+        value = str(value)
+        return PregDconf(key, convert_string_dconf(name), find_preg_type(value), value)
+
 
 
     @classmethod
