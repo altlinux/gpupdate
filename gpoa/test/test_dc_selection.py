@@ -21,10 +21,82 @@ from pathlib import Path
 import tempfile
 import ipaddress
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
-from util.windows import smbcreds, SiteDomainScanner
+from util.windows import check_scroll_enabled, smbcreds, SiteDomainScanner
+from gpoa_lib.storage.dconf_registry import Dconf_registry
 from gpoa_lib.util.config import GPConfig
+
+
+class ScrollSysvolDCTests(unittest.TestCase):
+    flag = '/Software/BaseALT/Policies/GPUpdate/ScrollSysvolDC'
+
+    def setUp(self):
+        self.enterContext(patch.multiple(
+            Dconf_registry, _gpt_read_flag=False, _dconf_db={},
+            _Dconf_registry__dconf_dict_flag=False,
+            _Dconf_registry__dconf_dict={}, list_keys=[],
+            _envprofile=None, _username=None,
+            global_registry_dict={Dconf_registry._GpoPriority: {}},
+        ))
+
+    def test_cold_flag_lookup_reads_only_the_flag_in_the_system_profile(self):
+        directories = {
+            '/Software/': 'BaseALT/\n',
+            '/Software/BaseALT/': 'Policies/\n',
+            '/Software/BaseALT/Policies/': 'GPUpdate/\n',
+            '/Software/BaseALT/Policies/GPUpdate/': (
+                'ScrollSysvolDC\n' + ''.join(f'unrelated{i}\n' for i in range(20))),
+            '/SOFTWARE/': '',
+        }
+
+        def start(command, **options):
+            if command[1] == 'list':
+                output = directories.get(command[2], '')
+                error = '' if command[2] in directories else 'Not a directory'
+            else:
+                output = '1\n' if command[2] == self.flag else '0\n'
+                error = ''
+            process = MagicMock(args=command, returncode=0)
+            process.__enter__.return_value = process
+            process.communicate.return_value = output, error
+            process.poll.return_value = 0
+            return process
+
+        with patch('subprocess.Popen', side_effect=start) as spawn:
+            self.assertTrue(check_scroll_enabled())
+
+        self.assertEqual(spawn.call_count, 1)
+        self.assertEqual(spawn.call_args.args[0], ['dconf', 'read', self.flag])
+        self.assertEqual(spawn.call_args.kwargs['env']['DCONF_PROFILE'], 'system')
+
+    def test_loaded_gpt_flag_is_used_without_reading_dconf(self):
+        Dconf_registry._gpt_read_flag = True
+        Dconf_registry.global_registry_dict[self.flag.rpartition('/')[0][1:]] = {
+            'ScrollSysvolDC': 1,
+        }
+        process = MagicMock(returncode=0)
+        process.__enter__.return_value = process
+        process.communicate.return_value = '0\n', ''
+        with patch('subprocess.Popen', return_value=process) as spawn:
+            enabled = check_scroll_enabled()
+
+        self.assertEqual(spawn.call_count, 0)
+        self.assertTrue(enabled)
+
+    def test_cold_flag_keeps_the_legacy_value_interpretation(self):
+        for output, expected in (
+                ('1\n', True), ("'1'\n", True), ('0\n', False),
+                ("'0'\n", False), ('', False), ("''\n", False),
+                ('true\n', False), ('True\n', False), ("'invalid'\n", False)):
+            with self.subTest(output=output):
+                process = MagicMock(returncode=0)
+                process.__enter__.return_value = process
+                process.communicate.return_value = output, ''
+                process.poll.return_value = 0
+                with patch('subprocess.Popen', return_value=process) as spawn:
+                    self.assertIs(check_scroll_enabled(), expected)
+                self.assertEqual(spawn.call_count, 1)
 
 
 class ControllerSelectionTests(unittest.TestCase):
@@ -180,6 +252,36 @@ class ControllerSelectionTests(unittest.TestCase):
         self.assertEqual(creds.update_gpos('HOST$'), [])
         self.assertEqual(creds.get_dc(), 'auto.example.test')
         self.assertEqual(self.attempted_servers(), [None, 'site.example.test'])
+
+    def test_real_scroll_flag_controls_automatic_failover_to_other_sites(self):
+        self.scanner.return_value.select_site_servers.return_value = []
+        self.scanner.return_value.select_pdc_emulator_server.return_value = None
+        for value, allowed in (('0\n', False), ('1\n', True)):
+            with self.subTest(value=value), patch.multiple(
+                    Dconf_registry, _gpt_read_flag=False, _dconf_db={},
+                    _Dconf_registry__dconf_dict_flag=False,
+                    _Dconf_registry__dconf_dict={}, _envprofile=None, _username=None):
+                self.lookup.reset_mock()
+                self.scanner.return_value.select_all_servers.reset_mock()
+                self.ads.return_value.connect.side_effect = [False, True]
+                process = MagicMock(returncode=0)
+                process.__enter__.return_value = process
+                process.communicate.return_value = value, ''
+                process.poll.return_value = 0
+                with patch('util.windows.check_scroll_enabled', check_scroll_enabled), \
+                        patch('subprocess.Popen', return_value=process) as spawn:
+                    creds = smbcreds()
+                    if allowed:
+                        self.assertEqual(creds.update_gpos('HOST$'), [])
+                        self.assertEqual(creds.get_dc(), 'outside.example.test')
+                    else:
+                        with self.assertRaises(OSError):
+                            creds.update_gpos('HOST$')
+                self.assertEqual(spawn.call_count, 1)
+                self.assertEqual(
+                    self.scanner.return_value.select_all_servers.call_count, int(allowed))
+                self.assertEqual(self.attempted_servers(),
+                                 [None, 'outside.example.test'] if allowed else [None])
 
 
 class ControllerBackendConfigTests(unittest.TestCase):
