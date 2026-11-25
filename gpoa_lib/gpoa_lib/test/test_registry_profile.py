@@ -40,6 +40,121 @@ class RegistryProfileTests(unittest.TestCase):
             assert StorageAdapter.from_dconf_path('/etc/dconf/db/policy').get_dict() == before
         ''')
 
+    def test_scalar_lookup_does_not_copy_unrelated_managed_values(self):
+        self.run_program('''
+            class CountedList(list):
+                copies = 0
+                def __deepcopy__(self, memo):
+                    type(self).copies += 1
+                    return list(self)
+
+            unrelated = CountedList(range(3000))
+            Dconf_registry.global_registry_dict['Previous/Software/Unrelated'] = {
+                'Items': unrelated,
+            }
+            view = RegistryProfileView(Dconf_registry)
+            CountedList.copies = 0
+            assert view.get_key_value(branch + '/count') == 2
+            assert CountedList.copies == 0, CountedList.copies
+        ''')
+
+    def test_enable_check_does_not_copy_unrelated_managed_values(self):
+        self.run_program('''
+            class CountedList(list):
+                copies = 0
+                def __deepcopy__(self, memo):
+                    type(self).copies += 1
+                    return list(self)
+
+            Dconf_registry.global_registry_dict['Previous/Software/Unrelated'] = {
+                'Items': CountedList(range(3000)),
+            }
+            view = RegistryProfileView(Dconf_registry)
+            CountedList.copies = 0
+            assert view.check_enable_key(branch + '/count') is True
+            assert CountedList.copies == 0, CountedList.copies
+        ''')
+
+    def test_scalar_lookup_has_bounded_temporary_memory_for_a_large_profile(self):
+        self.run_program('''
+            import tracemalloc
+            StorageWriter('local').write({branch: {
+                f'unrelated{index}': index for index in range(3000)
+            }}).compile()
+            view = RegistryProfileView(Dconf_registry)
+            assert view.get_key_value(branch + '/count') == 2
+            tracemalloc.start()
+            try:
+                assert view.get_entry(branch + '/count').data == 2
+                assert view.get_key_value(branch + '/missing') is None
+                assert view.check_enable_key(branch + '/count') is True
+                current, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+            assert peak < 64 * 1024, peak
+        ''')
+
+    def test_scalar_results_match_full_snapshot_and_detach_native_containers(self):
+        self.run_program('''
+            typed = Path('/etc/dconf/db/local.d/lookup-types')
+            typed.write_text('[' + branch + ']\\n'
+                "enabled=true\\nnames=['one', 'два']\\n"
+                "options={'count': <uint32 7>, 'disabled': <false>, "
+                "'nested': <{'leaf': <9>}>}\\nempty=@a{sv} {}\\n")
+            StorageWriter('local').compile()
+            view = RegistryProfileView(Dconf_registry, contextual=True)
+            reference = StorageAdapter(data=view.get_storage())
+            for path in (
+                    branch + '/count', '/' + branch + '/count',
+                    branch.replace('/', chr(92)) + chr(92) + 'count',
+                    branch + '/missing', branch + '/enabled', branch + '/names',
+                    branch + '/names/', branch + '/options', branch + '/empty',
+                    branch + '/options/count', branch + '/options/nested/leaf',
+                    branch + '/options/nested'):
+                assert view.get_key_value(path) == reference.get_key_value(path), path
+                actual = view.get_entry(path)
+                expected = reference.get_entry(path)
+                if expected is None:
+                    assert actual is None, path
+                else:
+                    assert (actual.keyname, actual.valuename, actual.type, actual.data) == (
+                        expected.keyname, expected.valuename, expected.type, expected.data), path
+            entry = view.get_entry(branch + '/options')
+            assert entry.native_variant.get_type_string() == 'a{sv}'
+            entry.data['nested']['leaf'] = 99
+            names = view.get_key_value(branch + '/names')
+            names.append('changed')
+            assert view.get_key_value(branch + '/options/nested/leaf') == 9
+            assert view.get_key_value(branch + '/names') == ['one', 'два']
+            assert view.check_enable_key(branch + '/enabled') is True
+        ''')
+
+    def test_registry_snapshot_keeps_managed_history_live_and_explicit_inputs_detached(self):
+        self.run_program('''
+            preferences = 'Software/BaseALT/Policies/Preferences/Machine'
+            previous = 'Previous/' + branch
+            diagnostics = 'GPUpdate/Diagnostics/Test'
+            Dconf_registry.global_registry_dict.update({
+                preferences: {'Files': 'before'}, previous: {'count': 1},
+                diagnostics: {'Hidden': 1},
+            })
+            view = RegistryProfileView(Dconf_registry)
+            assert view.get_key_value(preferences + '/Files') == 'before'
+            Dconf_registry.global_registry_dict[preferences]['Files'] = 'after'
+            Dconf_registry.global_registry_dict[previous]['count'] = 3
+            Dconf_registry.global_registry_dict[branch]['count'] = 99
+            assert view.get_key_value(preferences + '/Files') == 'after'
+            assert view.get_key_value(previous + '/count') == 3
+            assert view.get_key_value(branch + '/count') == 2
+            assert view.get_key_value(diagnostics + '/Hidden') is None
+            supplied = {branch: {'count': 7, 'names': ['supplied']}}
+            assert view.get_entry(branch + '/count', supplied, preg=False) == 7
+            entry = view.get_entry(branch + '/names', supplied)
+            entry.data.append('changed')
+            assert supplied[branch]['names'] == ['supplied']
+            assert view.get_entry(branch + '/count', {}, preg=False) is None
+        ''')
+
     def test_dconf_locks_and_repeated_layers_are_resolved_before_snapshotting(self):
         self.run_program('''
             StorageWriter('local').write({'Locks/' + branch: {'shared': 1}}).compile()
