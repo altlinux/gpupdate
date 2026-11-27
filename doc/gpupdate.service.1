@@ -14,4 +14,33 @@
 .\"
 .\" You should have received a copy of the GNU General Public License
 .\" along with this program.  If not, see <http://www.gnu.org/licenses/>.
-
+.TH GPUPDATE.SERVICE 1
+.
+.SH NAME
+gpupdate.service \- system service requesting Machine Group Policy application
+.
+.SH SYNOPSIS
+.B systemctl start gpupdate.service
+.
+.SH DESCRIPTION
+The system unit runs \fB/usr/bin/gpupdate\fR as root without a user argument.
+This requests Machine policy through oddjobd/D-Bus, not the direct
+\fB--system\fR runner. Starting the service can retrieve policy and change
+system settings; it is not a read-only health check.
+.PP
+The unit is a oneshot ordered after network-online, SSSD, oddjobd and logind,
+and before the display manager. The matching \fBgpupdate.timer\fR schedules
+activation 60 minutes after manager startup and after the previous activation.
+Boot enablement and timer activation are separate systemd settings.
+.PP
+To pause scheduled requests without changing enablement, stop the timer.
+This does not stop an already running policy pass. The 600-second D-Bus client
+deadline cannot cancel a server-side \fBgpoa\fR either. User timers, PAM login
+updates and the separate policy-script services are independent.
+.PP
+An inactive oneshot service does not by itself indicate failure. Inspect its
+exit status and journal, accounting for the installed oddjob helper's ability
+to forward child failures as described in \fBgpupdate\fR(1).
+.
+.SH "SEE ALSO"
+gpupdate(1), gpoa(1), systemd.service(5), systemd.timer(5)

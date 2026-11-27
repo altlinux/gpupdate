@@ -17,10 +17,31 @@
 .TH GPUPDATE-USER.SERVICE 1
 .
 .SH NAME
-gpupdate-user.service \- "systemd --user" unit for systemd designed to
-run gpupdate with user privileges.
+gpupdate-user.service \- user service requesting the caller's Group Policy application
 .
-.SH SYNOPSYS
-.B gpupdate-user.service
+.SH SYNOPSIS
+.B systemctl --user start gpupdate-user.service
 .
 .SH DESCRIPTION
+The user unit runs \fB/usr/bin/gpupdate --target USER\fR in an existing user
+manager. It requests that user's policy through oddjobd/D-Bus, with the usual
+system authorization; it does not request Machine policy. Running this unit
+in root's user manager without an explicit target user is rejected rather
+than redirected to Machine policy.
+.PP
+The unit is a oneshot. The matching \fBgpupdate-user.timer\fR uses
+\fBOnStartupSec=60min\fR and \fBOnUnitActiveSec=60min\fR. Globally enabled user
+timers can start when a new user manager starts. Stopping a currently running
+timer preserves enablement but does not disable it for future managers.
+.PP
+Starting the service can retrieve and apply policy; it is not a smoke test.
+Stopping its timer does not cancel an in-flight request or stop PAM login
+updates. Logon/logoff scripts use the separate
+\fBgpupdate-scripts-run-user.service\fR.
+.PP
+The D-Bus client deadline is 600 seconds for this target and does not stop
+server-side \fBgpoa\fR. A zero reply is only the installed helper's reported
+status, not proof of successful application if it discards child failures.
+.
+.SH "SEE ALSO"
+gpupdate(1), gpoa(1), systemd.service(5), systemd.timer(5)
