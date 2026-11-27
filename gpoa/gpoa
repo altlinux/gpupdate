@@ -238,8 +238,7 @@ class gpoa_controller:
                             self.start_frontend()
                         phase_timings['frontend'] = round(t.elapsed, 3)
 
-                        if not getattr(self, '_original_failures', None):
-                            Dconf_registry.global_registry_dict.pop(CAPTURE_PENDING, None)
+                        self.finish_pending_originals()
                         with TimedExecution('save_dconf_without_previous') as t:
                             save_dconf_without_previous(self.username, self.is_machine, save_nodomain,
                                                         **save_options)
@@ -284,6 +283,7 @@ class gpoa_controller:
         self._original_failures = {}
         self._original_resets = []
         self._historical_gsettings = []
+        self._original_completed = set()
         if getattr(self, 'registry_view_mode', 'legacy') == 'legacy':
             if self.noupdate or self.__args.nodomain:
                 from gpoa_lib.storage.original_state import read_database
@@ -331,6 +331,18 @@ class gpoa_controller:
             # interrupted first capture from pre-existing management.
             data[CAPTURE_PENDING] = {CAPTURE_PENDING_KEY: keys}
 
+    def finish_pending_originals(self):
+        data = Dconf_registry.global_registry_dict
+        pending = data.get(CAPTURE_PENDING)
+        if pending is None:
+            return
+        outstanding = [key for key in pending[CAPTURE_PENDING_KEY]
+                       if key not in getattr(self, '_original_completed', ())]
+        if outstanding:
+            pending[CAPTURE_PENDING_KEY] = outstanding
+        else:
+            data.pop(CAPTURE_PENDING)
+
     def prepare_originals(self):
         store = getattr(self, '_original_store', None)
         if store is None:
@@ -349,6 +361,8 @@ class gpoa_controller:
         capture = OriginalCapture(self._registry_view, store, uid=self.policy_uid,
                                   previous=self._original_previous)
         self._original_failures = capture.capture()
+        pending = Dconf_registry.global_registry_dict.get(CAPTURE_PENDING, {})
+        self._original_completed = capture.completed_pending(pending.get(CAPTURE_PENDING_KEY, ()))
         # New clean originals can supply whole-file writers with unrelated
         # existing settings. Take the final common applier/plugin snapshot now.
         self.prepare_registry_view()

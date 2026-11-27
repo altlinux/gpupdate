@@ -196,6 +196,8 @@ class OriginalCapture:
         self.uid = uid
         self.previous = set(previous)
         self._extra_previous = set()
+        self._completed = set()
+        self._completed_browser_objects = set()
         self.failures = {}
 
     @staticmethod
@@ -385,10 +387,28 @@ class OriginalCapture:
                     requests = self._browser(name, data)
                 if requests:
                     self.store.capture(requests, previous=self.previous | self._extra_previous)
+                    for request in requests:
+                        self._completed.update(path.casefold() for path in (request.path, *request.aliases))
+                        if name in BROWSERS:
+                            self._completed_browser_objects.add(request.path.casefold())
             except Exception as exc:
                 # OS values, filenames and subprocess diagnostics can be secret.
                 self.failures[name] = 'Original-state capture failed: ' + type(exc).__name__
         return dict(self.failures)
+
+    def completed_pending(self, paths):
+        """Keep disabled/unsupported inputs pending, not previously managed."""
+        completed = self._completed.intersection(paths)
+        for path in paths:
+            if path in completed:
+                continue
+            ancestor = path.rpartition('/')[0]
+            while ancestor:
+                if ancestor in self._completed_browser_objects:
+                    completed.add(path)
+                    break
+                ancestor = ancestor.rpartition('/')[0]
+        return completed
 
     def historical_gsettings_paths(self):
         from gi.repository import Gio
