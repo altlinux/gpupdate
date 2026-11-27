@@ -238,14 +238,16 @@ def string_to_literal_eval(string):
         return string
 
 def try_dict_to_literal_eval(string):
+    """Quietly probe text for an optional dictionary literal."""
+    if not isinstance(string, str) or not string:
+        return None
     try:
         literaleval = ast.literal_eval(string)
         if isinstance(literaleval ,dict):
             return literaleval
         else:
             return None
-    except Exception as exc:
-        log('D274', {'exc': str(exc)})
+    except Exception:
         return None
 
 def touch_file(filename):

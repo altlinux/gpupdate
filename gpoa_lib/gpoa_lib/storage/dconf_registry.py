@@ -910,10 +910,20 @@ def add_to_dict(string, username, gpo_info):
         dictionary['cache_source'] = gpo_info.cache_source
 
 def get_mod_previous_value(key_source, key_valuename):
-    previous_sourc = try_dict_to_literal_eval(Dconf_registry._dconf_db
+    missing = object()
+    stored = (Dconf_registry._dconf_db
             .get(key_source, {})
-            .get(key_valuename, {}))
-    return previous_sourc.get('mod_previous_value') if previous_sourc else None
+            .get(key_valuename, missing))
+    if stored is missing:
+        return None
+    previous_source = try_dict_to_literal_eval(stored)
+    if previous_source is None:
+        # Unlike browser values, a present Source record must be a dictionary.
+        # Parser exception text can contain policy data; report only its key.
+        log('D274', {'key': f'{key_source}/{key_valuename}',
+                     'exc': 'Expected a serialized dictionary'})
+        return None
+    return previous_source.get('mod_previous_value')
 
 def get_previous_value(key_source, key_valuename):
     previous = key_source.replace('Source', 'Previous')
