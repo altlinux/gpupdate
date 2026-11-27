@@ -7,7 +7,8 @@ trust. See [Russian documentation](certificates.ru.md).
 ## Configure
 
 The implementation is shipped with `gpoa-lib`, not a separate plugin RPM.
-It needs `cryptography` 42 or newer and the ALT `ca-certificates` tools.
+It needs `cryptography` 42 or newer and ALT `ca-trust`, which provides
+`/usr/bin/update-ca-trust`.
 Keep `Plugins=1` and explicitly include `CertificatesApplier` in `PluginsList`
 in a persistent Machine GPO. A global plugin switch without that explicit
 allowlist does not activate the packaged CA writer.

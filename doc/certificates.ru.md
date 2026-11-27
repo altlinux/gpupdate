@@ -9,7 +9,7 @@ TLS ALT Linux. Это **машинная** политика, которая вл
 
 1. Обновите `gpupdate` и `gpoa-lib` со встроенным обработчиком на пилотном
    клиенте из уже доверенного источника. Нужны `cryptography` от 42 и инструменты
-   ALT `ca-certificates`. `BaseALTCertificates.admx` и обе локализации ADML входят
+   ALT `ca-trust` (`/usr/bin/update-ca-trust`). `BaseALTCertificates.admx` и обе локализации ADML входят
    в `admx-basealt`; опубликуйте обновлённые шаблоны в хранилище редактора.
 2. Оставьте `Plugins=1` и явно добавьте `CertificatesApplier` в `PluginsList`
    постоянно привязанной машинной GPO, не исключая другие плагины.
