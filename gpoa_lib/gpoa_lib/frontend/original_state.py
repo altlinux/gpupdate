@@ -149,7 +149,28 @@ def read_gsetting(schema, key, uid=None):
             GLib.Variant.parse(None, result['literal'], None, None))
 
 
-def _json_snapshot(filename):
+def _valid_browser_policy_name(key):
+    return bool(key) and not key.startswith('.') and not any(char in key for char in '/\\\x00\r\n')
+
+
+def _browser_payload(content, handler):
+    payload = json.loads(content)
+    if type(payload) is not dict:
+        raise OriginalStateError('Browser original JSON must be an object')
+    if handler in ('firefox', 'thunderbird'):
+        if any(key != 'policies' for key in payload):
+            raise OriginalStateError('Browser file contains unsupported top-level data')
+        payload = payload.get('policies', {})
+        if type(payload) is not dict:
+            raise OriginalStateError('Browser policies must be a JSON object')
+    if not all(_valid_browser_policy_name(key) for key in payload):
+        raise OriginalStateError('Browser policy name cannot be represented in the registry')
+    # The stored values must be usable as UTF-8 JSON by the browser applier.
+    json.dumps(payload, ensure_ascii=False, allow_nan=False).encode('utf-8')
+    return payload
+
+
+def _json_snapshot(filename, handler):
     path = Path(filename)
     try:
         info = path.lstat()
@@ -163,6 +184,7 @@ def _json_snapshot(filename):
         content = stream.read(4 * 1024 * 1024 + 1)
     if len(content) > 4 * 1024 * 1024:
         raise OriginalStateError('Browser original exceeds size limit')
+    _browser_payload(content, handler)
     from gi.repository import GLib
     return GLib.Variant('ay', list(content))
 
@@ -300,27 +322,18 @@ class OriginalCapture:
             resource = 'browser-file:' + filename
             snapshot_path = 'gpoa-original-files/' + handler + '/file' + str(number)
             original = self.store.capture([OriginalRequest(snapshot_path, resource,
-                lambda filename=filename: _json_snapshot(filename))],
+                lambda filename=filename: _json_snapshot(filename, handler))],
                 previous=(snapshot_path,) if previously_managed else ())[0]
             target = self.store.names[1] if original['status'] == 'dirty' else self.store.names[0]
             saved = read_database(self.store.directory / target, missing_ok=True).get(snapshot_path)
-            payload = {} if saved is None else json.loads(bytes(saved.unpack()))
-            if type(payload) is not dict:
-                raise OriginalStateError('Browser original JSON must be an object')
-            if handler in ('firefox', 'thunderbird'):
-                if any(key != 'policies' for key in payload):
-                    raise OriginalStateError('Browser file contains unsupported top-level data')
-                payload = payload.get('policies', {})
-                if type(payload) is not dict:
-                    raise OriginalStateError('Browser policies must be a JSON object')
+            payload = {} if saved is None else _browser_payload(bytes(saved.unpack()), handler)
             current_branch = branch + suffix
             configured = {path[len(current_branch) + 1:].split('/')[0]
                           for path in data if _under(path, current_branch)}
             if not suffix:
                 configured.discard('Recommended')
             for key in sorted(set(payload) | configured):
-                if (not key or any(char in key for char in '/\\\x00\r\n') or
-                        key.startswith('.')):
+                if not _valid_browser_policy_name(key):
                     raise OriginalStateError('Browser policy name cannot be represented in the registry')
                 path = current_branch + '/' + key
                 observation = (None if key not in payload else GLib.Variant(
