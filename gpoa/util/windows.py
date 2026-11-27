@@ -262,13 +262,20 @@ class smbcreds (smbopts):
         return _GpoResult(gpos, self.selected_dc)
 
     def _get_trusted_gpo_result(self, username, account_sid, dconf_dict):
-        machine_policy = self.get_dconf_dict()
+        try:
+            # This is an authorization read, not the User pass's Previous data.
+            machine_policy = Dconf_registry.get_dictionary_from_dconf_file_db(strict=True)
+        except Exception:
+            path = Path(Dconf_registry._path_bin_system)
+            if path.exists() or path.is_symlink():
+                raise
+            machine_policy = {}
         allow = machine_policy.get('Software/BaseALT/Policies/GPUpdate', {}).get(
             'AllowTrustUserPolicy', False)
         allow_win = machine_policy.get(
-            'Software\\Policies\\Microsoft\\Windows\\System', {}).get(
+            'Software/Policies/Microsoft/Windows/System', {}).get(
                 'AllowX-ForestPolicy-and-RUP', False)
-        if not (allow or allow_win):
+        if allow != 1 and allow_win != 1:
             return _GpoResult([], None, trusted=True)
 
         if self._lookup_remaining <= 0:
