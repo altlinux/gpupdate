@@ -169,6 +169,7 @@ assert Path('/tmp/control-state').read_text().strip() == 'disabled'
 from gpoa_lib.storage.original_state import CAPTURE_PENDING, CAPTURE_PENDING_KEY
 pending = CAPTURE_PENDING + '/' + CAPTURE_PENDING_KEY
 key = control_branch + '/example'
+config.write_text('[gpoa]\\nlocal-policy = /tmp/private-local-policy\\n')
 flags['ControlApplier'] = 0
 write_policy(True)
 done = run_cli('--nodomain')
