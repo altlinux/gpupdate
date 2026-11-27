@@ -75,6 +75,7 @@ class GSettingsLocksTest(unittest.TestCase):
         files = {path: override, locks: lock, profile: b'user-db:user\nsystem-db:policy\n'}
         expected = {file: file.read_bytes() for file in files}
         applier.gsettings = SimpleNamespace(override_file_path=str(path), lock_path=locks,
+                                           needs_publication=lambda old: True,
                                            prepare=lambda: (files, expected))
         return applier, path, locks, profile, policy, old
 
@@ -100,6 +101,8 @@ class GSettingsLocksTest(unittest.TestCase):
             result = applier.apply()
             self.assertEqual(result.failed_count, 1)
             self.assertIn('compilation failed', result.items[0].detail)
+            self.assertIn('schema compilation failed', result.metadata['policy_diagnostic'])
+            self.assertIn('live files were not changed', result.metadata['policy_diagnostic'])
             self.assertEqual([file.read_bytes() for file in files], before)
 
     def test_bad_dconf_lock_compile_preserves_the_schema_override(self):
@@ -112,6 +115,7 @@ class GSettingsLocksTest(unittest.TestCase):
             result = applier.apply()
             self.assertEqual(result.failed_count, 1)
             self.assertIn('dconf policy compilation failed', result.items[0].detail)
+            self.assertIn('lock compilation failed', result.metadata['policy_diagnostic'])
             self.assertEqual([file.read_bytes() for file in files], before)
             self.assertFalse(old.exists())
 

@@ -426,6 +426,38 @@ class OriginalCaptureTests(unittest.TestCase):
             assert user_store.records() == {}
         ''')
 
+    def test_unavailable_gsettings_stay_pending_until_the_schema_is_installed(self):
+        self.run_program('''
+            from gi.repository import Gio
+            import subprocess
+            flags['GSettingsApplier'] = 1
+            path = GSETTINGS + '/org.example.NewlyInstalled.flag'
+            selected = view({settings: flags, GSETTINGS: {'org.example.NewlyInstalled.flag': 1}})
+            def paths(value):
+                return Path('/tmp/absent.gschema.override') if str(value) == '/usr/share/glib-2.0/schemas/zzz_policy.gschema.override' else Path(value)
+            with patch('gpoa_lib.frontend.original_state.Path', side_effect=paths), patch(
+                    'gpoa_lib.frontend.original_state.read_gsetting', return_value=GLib.Variant('b', False)) as reader:
+                with patch.object(Gio.SettingsSchemaSource, 'get_default', return_value=None):
+                    capture = OriginalCapture(selected, store)
+                    assert capture.capture() == {}
+                    assert capture.completed_pending([path.casefold()]) == set()
+                    reader.assert_not_called()
+                assert store.records() == {}
+                schemas = Path('/tmp/new-schemas'); schemas.mkdir()
+                (schemas / 'fixture.gschema.xml').write_text(
+                    '<schemalist><schema id="org.example.NewlyInstalled" path="/fixture/">'
+                    '<key name="flag" type="b"><default>false</default></key>'
+                    '</schema></schemalist>')
+                subprocess.run(['/usr/bin/glib-compile-schemas', '--strict', str(schemas)], check=True)
+                source = Gio.SettingsSchemaSource.new_from_directory(str(schemas), None, False)
+                with patch.object(Gio.SettingsSchemaSource, 'get_default', return_value=source):
+                    capture = OriginalCapture(selected, store)
+                    assert capture.capture() == {}
+                    assert capture.completed_pending([path.casefold()]) == {path.casefold()}
+                    reader.assert_called_once_with('org.example.NewlyInstalled', 'flag', None)
+            assert read_database('/etc/dconf/db/default')[path].unpack() is False
+        ''')
+
     def test_unavailable_schema_in_existing_machine_override_still_fails_closed(self):
         self.run_program('''
             override = Path('/tmp/unavailable.gschema.override')

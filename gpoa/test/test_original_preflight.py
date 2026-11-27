@@ -104,6 +104,39 @@ class OriginalPreflightTests(TestCase):
                 manager.apply_parameters()
         independent.apply.assert_called_once_with()
 
+    def test_machine_gsettings_reports_only_its_safe_stage_diagnostic(self):
+        gsettings, independent = Mock(), Mock()
+        result = ApplierResult.failed('gsettings', 'private-backend-detail')
+        result.metadata['policy_diagnostic'] = (
+            'Machine GSettings schema compilation failed; live files were not changed')
+        gsettings.apply.return_value = result
+        independent.apply.return_value = ApplierResult.applied('independent')
+        manager = frontend_manager.__new__(frontend_manager)
+        manager.is_machine, manager.username = True, 'fixture'
+        manager.results, manager.blocked_appliers = [], {}
+        manager.machine_appliers = {'gsettings': gsettings, 'independent': independent}
+        early = Mock(packages_ready=True, results=[])
+        with patch('frontend.frontend_manager.plugin_manager', return_value=early), \
+                patch('frontend.frontend_manager.is_root', return_value=True):
+            with self.assertRaisesRegex(ApplicationPreflightError, 'schema compilation failed') as failure:
+                manager.apply_parameters()
+        self.assertNotIn('private-backend-detail', str(failure.exception))
+        independent.apply.assert_called_once_with()
+
+    def test_machine_gsettings_skip_does_not_fail_the_policy_pass(self):
+        gsettings, independent = Mock(), Mock()
+        gsettings.apply.return_value = ApplierResult.skipped('gsettings', 'Schema is not installed')
+        independent.apply.return_value = ApplierResult.applied('independent')
+        manager = frontend_manager.__new__(frontend_manager)
+        manager.is_machine, manager.username = True, 'fixture'
+        manager.results, manager.blocked_appliers = [], {}
+        manager.machine_appliers = {'gsettings': gsettings, 'independent': independent}
+        early = Mock(packages_ready=True, results=[])
+        with patch('frontend.frontend_manager.plugin_manager', return_value=early), \
+                patch('frontend.frontend_manager.is_root', return_value=True):
+            manager.apply_parameters()
+        independent.apply.assert_called_once_with()
+
     def test_failed_capture_does_not_construct_handler_and_independent_handler_runs(self):
         independent = Mock()
         independent.apply.return_value = ApplierResult.applied('independent')
