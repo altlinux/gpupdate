@@ -17,12 +17,15 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import json
+from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 from gpoa_lib.util.ipacreds import ipacreds
+from gpoa_lib.storage.freeipa_snapshot import record_snapshot
 
 try:
     from ipalib.ipajson import json_decode_binary
@@ -108,3 +111,29 @@ class FreeIPAChainResponseTest(unittest.TestCase):
                 self.credentials.update_gpos(username)
             self.rpc.disconnect.assert_called_once_with()
         self.cache_read.assert_not_called()
+
+    def test_reuses_only_a_versioned_intact_cached_snapshot(self):
+        self.host_command.return_value = {'result': [self.policy]}
+        remote = self.policy['file_system_path']
+        with TemporaryDirectory() as directory:
+            cached = Path(directory, '.snapshot-fixture', 'policy')
+            cached.mkdir(parents=True)
+            version = cached / 'gpt.ini'
+            version.write_text('[General]\nVersion=2\n')
+            payload = cached / 'fixture.xml'
+            payload.write_text('original')
+            metadata = {'fixture': {'correct_path': str(cached), 'version': '2'}}
+            with patch('gpoa_lib.util.ipacreds.extract_display_name_version', return_value=metadata), \
+                    patch('gpoa_lib.util.ipacreds.gpo_cache_key', return_value='fixture'):
+                def selected_path():
+                    return self.credentials.update_gpos('client.example.test')[0][0].file_sys_path
+
+                self.assertEqual(selected_path(), remote)  # Old caches have no manifest.
+                record_snapshot(cached, 2)
+                self.assertEqual(selected_path(), str(cached))
+                payload.unlink()
+                self.assertEqual(selected_path(), remote)
+                payload.write_text('original')
+                version.write_text('[General]\nVersion=1\n')
+                record_snapshot(cached, 2)
+                self.assertEqual(selected_path(), remote)

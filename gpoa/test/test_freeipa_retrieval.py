@@ -71,7 +71,7 @@ class FreeIPARetrievalTests(unittest.TestCase):
             obj.ipacreds.get_domain.return_value = 'example'
             tree = SMBTree(files)
             obj.file_cache = SimpleNamespace(samba_context=tree, store=tree.store)
-            policy = SimpleNamespace(name='guid', display_name='policy',
+            policy = SimpleNamespace(name='guid', display_name='policy', version=1,
                                      file_sys_path='\\\\dc\\sysvol\\guid')
             obj._download_gpos([policy], 'dc')
             snapshot = Path(policy.file_sys_path)
@@ -98,7 +98,7 @@ class FreeIPARetrievalTests(unittest.TestCase):
                                listing_error=uri + '/Machine' if failure == 'listing' else None,
                                transfer_error=uri + '/Machine/payload.bin' if failure == 'transfer' else None)
                 obj.file_cache = SimpleNamespace(samba_context=tree, store=tree.store)
-                policy = SimpleNamespace(name='guid', display_name='policy',
+                policy = SimpleNamespace(name='guid', display_name='policy', version=1,
                                          file_sys_path='\\\\dc\\sysvol\\guid')
                 with self.assertRaisesRegex(OSError, 'SMB ' + failure + ' failed'):
                     obj._download_gpos([policy], 'dc')
@@ -114,9 +114,11 @@ class FreeIPARetrievalTests(unittest.TestCase):
             old = Path(root, 'EXAMPLE', 'POLICIES', 'guid')
             old.mkdir(parents=True)
             (old / 'obsolete').write_text('keep until successful refresh')
-            policy = SimpleNamespace(name='guid', display_name='policy', file_sys_path='\\\\dc\\sysvol\\guid')
+            policy = SimpleNamespace(name='guid', display_name='policy', version=1,
+                                     file_sys_path='\\\\dc\\sysvol\\guid')
             def download(remote, target):
                 Path(target).mkdir()
+                Path(target, 'GPT.INI').write_text('[General]\nVersion=1\n')
                 Path(target, 'current.txt').write_text('new')
             obj._download_gpo_directory = Mock(side_effect=RuntimeError('partial'))
             with self.assertRaises(RuntimeError):
@@ -136,9 +138,11 @@ class FreeIPARetrievalTests(unittest.TestCase):
             obj = self.make_backend()
             obj.ipacreds.get_cache_dir.return_value = root
             obj.ipacreds.get_domain.return_value = 'example'
-            policy = SimpleNamespace(name='guid', display_name='policy', file_sys_path='\\\\dc\\sysvol\\guid')
+            policy = SimpleNamespace(name='guid', display_name='policy', version=1,
+                                     file_sys_path='\\\\dc\\sysvol\\guid')
             def download(remote, target):
                 Path(target).mkdir()
+                Path(target, 'GPT.INI').write_text('[General]\nVersion=1\n')
                 preferences = Path(target, 'Machine', 'Preferences', 'Files')
                 preferences.mkdir(parents=True)
                 (preferences / 'Files.xml').write_text('<broken')
@@ -147,6 +151,24 @@ class FreeIPARetrievalTests(unittest.TestCase):
                 obj._download_gpos([policy], 'dc')
             self.assertTrue(policy.file_sys_path.startswith('\\\\'))
             self.assertEqual(list(Path(root, 'EXAMPLE', 'POLICIES').iterdir()), [])
+
+    def test_mismatched_sysvol_version_does_not_replace_an_old_snapshot(self):
+        with TemporaryDirectory() as root:
+            obj = self.make_backend()
+            obj.ipacreds.get_cache_dir.return_value = root
+            obj.ipacreds.get_domain.return_value = 'example'
+            old = Path(root, 'EXAMPLE', 'POLICIES', 'previous')
+            old.mkdir(parents=True)
+            (old / 'GPT.INI').write_text('[General]\nVersion=1\n')
+            remote = '\\\\dc\\sysvol\\guid'
+            policy = SimpleNamespace(name='guid', display_name='policy', version=2,
+                                     file_sys_path=remote)
+            tree = SMBTree({'smb://dc/sysvol/guid/Gpt.ini': b'[General]\nVersion=1\n'})
+            obj.file_cache = SimpleNamespace(samba_context=tree, store=tree.store)
+            with self.assertRaisesRegex(ValueError, 'GPT version does not match'):
+                obj._download_gpos([policy], 'dc')
+            self.assertEqual(policy.file_sys_path, remote)
+            self.assertEqual(list(old.parent.iterdir()), [old])
 
     def test_snapshot_validation_ignores_payload_names_and_script_counters(self):
         from gpt.scriptsini import Script
@@ -189,13 +211,16 @@ class FreeIPARetrievalTests(unittest.TestCase):
     def test_mixed_cache_states_preserve_chain_order(self):
         for cached in ((), ('A',), ('B',), ('A', 'B')):
             obj = self.make_backend()
-            chain = [SimpleNamespace(name=n, display_name=n, file_sys_path='/' + n if n in cached else '\\\\dc\\' + n) for n in ('A', 'B')]
+            chain = [SimpleNamespace(name=n, display_name=n, version=1,
+                                     file_sys_path='/' + n if n in cached else '\\\\dc\\' + n)
+                     for n in ('A', 'B')]
             obj.ipacreds.update_gpos.return_value = (chain, 'ipa.example')
             def download(gpos, server):
                 for policy in gpos:
                     policy.file_sys_path = '/' + policy.name
             obj._download_gpos = download
             with patch('backend.freeipa_backend.os.path.exists', return_value=True), \
+                    patch('backend.freeipa_backend.verify_gpt_version'), \
                     patch('backend.freeipa_backend.GpoInfoDconf'), \
                     patch('backend.freeipa_backend.get_local_gpt', return_value='local'), \
                     patch('backend.freeipa_backend.gpt', side_effect=lambda path, *a: Mock(path=path)):
