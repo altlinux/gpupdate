@@ -11,6 +11,14 @@ from ..storage.policy_publication import _read, prepare_policy_fragment
 from ..util.atomic_files import publish_files
 
 
+class GSettingsPublicationError(RuntimeError):
+    """Keep backend details separate from a safe, stage-specific diagnostic."""
+
+    def __init__(self, error, diagnostic):
+        super().__init__(str(error))
+        self.diagnostic = diagnostic
+
+
 def _compile_schemas(override, old_override, content, expected):
     with TemporaryDirectory(prefix='gpupdate-schemas-') as temporary:
         stage = Path(temporary)
@@ -49,8 +57,12 @@ def publish_gsettings(override, old_override, locks, files, expected):
     changes = {path: data for path, data in files.items() if expected[path] != data}
     database_files = {}
     if locks in changes:
-        _validate_locks(files[locks])
-        database_files, sources = prepare_policy_fragment(locks, files[locks], expected[locks])
+        try:
+            _validate_locks(files[locks])
+            database_files, sources = prepare_policy_fragment(locks, files[locks], expected[locks])
+        except Exception as exc:
+            raise GSettingsPublicationError(exc, 'Machine GSettings lock compilation failed; '
+                                                'live files were not changed') from exc
         expected.update(sources)
         changes.pop(locks)
 
@@ -59,7 +71,11 @@ def publish_gsettings(override, old_override, locks, files, expected):
     expected[compiled] = _read(compiled)
     if (override in changes or expected[old_override] is not None or expected[compiled] is None or
             compiled.stat().st_mtime_ns < override.stat().st_mtime_ns):
-        binary = _compile_schemas(override, old_override, files[override], expected)
+        try:
+            binary = _compile_schemas(override, old_override, files[override], expected)
+        except Exception as exc:
+            raise GSettingsPublicationError(exc, 'Machine GSettings schema compilation failed; '
+                                                'live files were not changed') from exc
         if expected[old_override] is not None:
             changes[old_override] = None
         if binary is not None:
@@ -67,5 +83,8 @@ def publish_gsettings(override, old_override, locks, files, expected):
 
     # The dconf publisher uses the same lock, even though the schema directory
     # itself is on a different subtree. Both compilers ran before any write.
-    publish_files(changes | database_files, expected=expected, preserve_times=False,
-                  lock_directory=locks.parents[2])
+    try:
+        publish_files(changes | database_files, expected=expected, preserve_times=False,
+                      lock_directory=locks.parents[2])
+    except Exception as exc:
+        raise GSettingsPublicationError(exc, 'Machine GSettings publication failed') from exc

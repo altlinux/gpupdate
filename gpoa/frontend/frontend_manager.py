@@ -372,7 +372,9 @@ class frontend_manager:
         if any(result.name in ('package', 'package_user') and result.status == 'failed'
                for result in self.results):
             raise ApplicationPreflightError('Packages failed')
-        if self.is_machine and any(result.name == 'gsettings' and
-                                   (result.status == 'failed' or result.failed_count)
-                                   for result in self.results):
-            raise ApplicationPreflightError('Machine GSettings failed')
+        if self.is_machine:
+            failed_settings = [result for result in self.results if result.name == 'gsettings' and
+                               (result.status == 'failed' or result.failed_count)]
+            if failed_settings:
+                diagnostics = _early_policy_diagnostics(failed_settings)
+                raise ApplicationPreflightError('\n'.join(diagnostics) or 'Machine GSettings failed')

@@ -81,6 +81,28 @@ class system_gsettings:
     def lock_path(self):
         return Path(self.__path_locks)
 
+    def needs_publication(self, old_override):
+        """Do not confuse uninstalled input with an existing managed resource."""
+        previous_settings = False
+        for path in (Path(self.override_file_path), Path(old_override)):
+            content = _read(path)
+            if not content:
+                continue
+            config = configparser.ConfigParser(interpolation=None)
+            config.optionxform = str
+            config.read_string(content.decode('utf-8'))
+            for schema in config.sections():
+                for key in config[schema]:
+                    if not check_existing_gsettings(schema, key):
+                        raise ValueError('Existing GSettings override schema/key is unavailable')
+                    previous_settings = True
+        if self.gsettings or previous_settings:
+            return True
+        locks = (_read(self.lock_path) or b'').decode('utf-8').splitlines()
+        if getattr(self, 'preserve_unrelated_locks', False):
+            return bool(set(locks).intersection(getattr(self, 'historical_paths', ())))
+        return any(line and not line.startswith('#') for line in locks)
+
     def prepare(self):
         config = configparser.ConfigParser(interpolation=None)
         self.locks = []
@@ -151,7 +173,7 @@ def glib_value(schema, path, value, settings):
 
 def check_existing_gsettings (schema, path):
     source = Gio.SettingsSchemaSource.get_default()
-    sourceSchema = (source.lookup(schema, False))
+    sourceSchema = source.lookup(schema, False) if source is not None else None
     if bool(sourceSchema) and sourceSchema.has_key(path):
         return True
     else:

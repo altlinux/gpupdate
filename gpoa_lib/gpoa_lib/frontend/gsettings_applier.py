@@ -33,10 +33,13 @@ from .applier_frontend import (
     check_enabled,
     check_windows_mapping_enabled,
 )
-from .appliers.gsettings import system_gsettings, user_gsettings
+from .appliers.gsettings import check_existing_gsettings, system_gsettings, user_gsettings
 from .gsettings_mapping import WINDOWS_GSETTINGS
-from .gsettings_publication import publish_gsettings
-from ..applier_result import ApplierResult, ItemStatus, STATUS_APPLIED, STATUS_PARTIAL, RESULT_SUCCESS, RESULT_FAILED
+from .gsettings_publication import GSettingsPublicationError, publish_gsettings
+from ..applier_result import (
+    ApplierResult, ItemStatus, STATUS_APPLIED, STATUS_PARTIAL,
+    RESULT_SUCCESS, RESULT_FAILED, RESULT_SKIPPED,
+)
 
 
 def uri_fetch(schema, path, value, cache):
@@ -100,9 +103,11 @@ class gsettings_applier(applier_frontend):
         return uri_fetch(schema, path, value, self.file_cache)
 
     def run(self):
+        items = []
+        # Do not interpret locks or fetch resources for uninstalled schemas.
         for lock in self.gsettings_locks:
             valuename = lock.hive_key.rpartition('/')[2]
-            self.locks[valuename] = int(lock.data)
+            self.locks[valuename] = lock.data
 
         for setting in self.gsettings_keys:
             helper = None
@@ -110,8 +115,12 @@ class gsettings_applier(applier_frontend):
             rp = valuename.rpartition('.')
             schema = rp[0]
             path = rp[2]
+            if not check_existing_gsettings(schema, path):
+                items.append(ItemStatus(key=valuename, action='skip', result=RESULT_SKIPPED,
+                                        detail='GSettings schema or key is not installed'))
+                continue
             data = setting.data
-            lock = bool(self.locks[valuename]) if valuename in self.locks else None
+            lock = bool(int(self.locks[valuename])) if valuename in self.locks else None
             if setting.hive_key.lower() == self.__wallpaper_entry.lower():
                 if not getattr(setting, 'original_value', False):
                     self.update_file_cache(setting.data)
@@ -124,23 +133,36 @@ class gsettings_applier(applier_frontend):
                 data = getattr(setting, 'native_variant', data)
             self.gsettings.append(schema, path, data, lock, helper)
 
+        # An empty snapshot can still mean removal of a previously applied
+        # override or lock. Only a genuinely unmanaged target is a no-op.
+        if not self.gsettings.needs_publication(self.override_old_file):
+            return items
         files, expected = self.gsettings.prepare()
         publish_gsettings(Path(self.gsettings.override_file_path), Path(self.override_old_file),
                           self.gsettings.lock_path, files, expected)
+        items.append(ItemStatus(key='schemas', action='set', result=RESULT_SUCCESS))
+        return items
 
     def apply(self):
         if self.__module_enabled:
             log('I20')
             log('D80')
             items = []
+            metadata = {}
             try:
-                self.run()
-                items.append(ItemStatus(key='schemas', action='set', result=RESULT_SUCCESS))
+                items = self.run()
             except Exception as exc:
                 items.append(ItemStatus(key='schemas', action='set', result=RESULT_FAILED, detail=str(exc)))
+                metadata['policy_diagnostic'] = (
+                    exc.diagnostic if isinstance(exc, GSettingsPublicationError) else
+                    'Machine GSettings preparation failed; live files were not changed')
+            if not items or all(item.result == RESULT_SKIPPED for item in items):
+                result = ApplierResult.skipped('gsettings', 'No installed GSettings keys or managed settings to update')
+                result.items = items
+                return result
             failed = sum(1 for i in items if i.result == RESULT_FAILED)
             status = STATUS_PARTIAL if failed else STATUS_APPLIED
-            return ApplierResult(name='gsettings', status=status, items=items)
+            return ApplierResult(name='gsettings', status=status, items=items, metadata=metadata)
         else:
             log('D81')
             return ApplierResult.skipped('gsettings')
@@ -275,7 +297,8 @@ class gsettings_applier_user(DualContextApplier):
             entry = self.__wallpaper_entry
             filter_result = self.storage.get_hkcu_entry(entry)
             if (filter_result and filter_result.data and
-                    not getattr(filter_result, 'original_value', False)):
+                    not getattr(filter_result, 'original_value', False) and
+                    check_existing_gsettings('org.mate.background', 'picture-filename')):
                 self.file_cache.store(filter_result.data)
         except NotUNCPathError:
             ...
