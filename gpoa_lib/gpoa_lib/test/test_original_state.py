@@ -54,6 +54,161 @@ class OriginalStateTests(unittest.TestCase):
             assert read_database('/etc/dconf/db/default')[path].unpack() == 'original'
         ''')
 
+    def test_preexisting_empty_binary_without_ini_can_capture_its_first_original(self):
+        self.run_program('''
+            import subprocess
+            directory = Path('/etc/dconf/db/default.d')
+            directory.mkdir()
+            (directory / 'locks').mkdir()
+            subprocess.run(['/usr/bin/dconf', 'compile', '/etc/dconf/db/default', str(directory)], check=True)
+            before = Path('/etc/dconf/db/default').read_bytes()
+            assert read_database('/etc/dconf/db/default') == {}
+            store.remember_previous({})
+            assert Path('/etc/dconf/db/default').read_bytes() == before
+            assert not (directory / 'gpupdate.ini').exists()
+            assert store.capture([request()])[0]['status'] == 'saved'
+            assert (directory / 'gpupdate.ini').exists()
+            assert read_database('/etc/dconf/db/default')[path].unpack() == 'original'
+        ''')
+
+    def test_empty_machine_and_user_binaries_without_source_directories_can_be_initialized(self):
+        self.run_program('''
+            import subprocess
+            inputs = Path('/tmp/empty-original-inputs'); inputs.mkdir()
+            for uid in (None, 1001):
+                selected = OriginalStateStore(uid)
+                for name in selected.names:
+                    subprocess.run(['/usr/bin/dconf', 'compile', '/etc/dconf/db/' + name, str(inputs)], check=True)
+                    assert not Path('/etc/dconf/db/' + name + '.d').exists()
+                assert selected.capture([request()])[0]['status'] == 'saved'
+                assert read_database('/etc/dconf/db/' + selected.names[0])[path].unpack() == 'original'
+                assert selected.records()['control:example']['status'] == 'saved'
+        ''')
+
+    def test_nonempty_source_less_binaries_are_never_rebuilt_or_overwritten(self):
+        self.run_program('''
+            import subprocess
+            inputs = Path('/tmp/foreign-original-inputs'); inputs.mkdir()
+            foreign = inputs / 'foreign.ini'
+            for name in store.names:
+                for literal in ('false', '0', "''", '@as []'):
+                    foreign.write_text('[foreign]\\nvalue=' + literal + '\\n')
+                    target = Path('/etc/dconf/db') / name
+                    subprocess.run(['/usr/bin/dconf', 'compile', str(target), str(inputs)], check=True)
+                    before = target.read_bytes()
+                    try:
+                        store.capture([request()])
+                    except OriginalStateError as exc:
+                        assert 'Cannot extend a database without its INI sources' in str(exc), str(exc)
+                    else:
+                        raise AssertionError('Nonempty source-less binary was replaced')
+                    assert target.read_bytes() == before
+                    assert not Path('/etc/dconf/db/default.d/gpupdate.ini').exists()
+                    assert not Path('/etc/dconf/db/dirty_gpoa.d/gpupdate.ini').exists()
+                    target.unlink()
+        ''')
+
+    def test_locks_only_source_less_binaries_are_not_treated_as_empty(self):
+        self.run_program('''
+            import subprocess
+            from gi.repository import Gvdb
+            inputs = Path('/tmp/locks-only-original-inputs')
+            (inputs / 'locks').mkdir(parents=True)
+            (inputs / 'locks' / 'foreign').write_text('/foreign/key\\n')
+            for name in store.names:
+                target = Path('/etc/dconf/db') / name
+                subprocess.run(['/usr/bin/dconf', 'compile', str(target), str(inputs)], check=True)
+                before = target.read_bytes()
+                assert read_database(target) == {}
+                table = Gvdb.Table.new_from_bytes(GLib.Bytes.new(before), False)
+                assert table.get_table('.locks').get_names()
+                try:
+                    store.capture([request()])
+                except OriginalStateError as exc:
+                    assert 'Cannot extend a database without its INI sources' in str(exc), str(exc)
+                else:
+                    raise AssertionError('Source-less lock table was lost')
+                assert target.read_bytes() == before
+                assert not Path('/etc/dconf/db/default.d/gpupdate.ini').exists()
+                assert not Path('/etc/dconf/db/dirty_gpoa.d/gpupdate.ini').exists()
+                target.unlink()
+        ''')
+
+    def test_changed_empty_binary_is_not_overwritten_by_the_first_capture(self):
+        self.run_program('''
+            import subprocess
+            inputs = Path('/tmp/changing-original-inputs'); inputs.mkdir()
+            target = Path('/etc/dconf/db/default')
+            subprocess.run(['/usr/bin/dconf', 'compile', str(target), str(inputs)], check=True)
+            def observe():
+                (inputs / 'foreign.ini').write_text('[foreign]\\nvalue=false\\n')
+                subprocess.run(['/usr/bin/dconf', 'compile', str(target), str(inputs)], check=True)
+                return GLib.Variant('s', 'original')
+            try:
+                store.capture([OriginalRequest(path, 'control:example', observe)])
+            except OriginalStateError as exc:
+                assert 'Concurrent original-state database change' in str(exc), str(exc)
+            else:
+                raise AssertionError('Concurrent binary replacement was overwritten')
+            assert read_database(target)['foreign/value'].unpack() is False
+            assert not Path('/etc/dconf/db/default.d/gpupdate.ini').exists()
+            assert not Path('/etc/dconf/db/dirty_gpoa.d/gpupdate.ini').exists()
+        ''')
+
+    def test_corrupt_or_symlinked_source_less_binary_is_not_initialized(self):
+        self.run_program('''
+            import subprocess
+            inputs = Path('/tmp/untrusted-original-inputs'); inputs.mkdir()
+            empty = Path('/tmp/untrusted-original-target')
+            subprocess.run(['/usr/bin/dconf', 'compile', str(empty), str(inputs)], check=True)
+            target = Path('/etc/dconf/db/default')
+            for symlink in (False, True):
+                if symlink:
+                    target.symlink_to(empty)
+                else:
+                    target.write_bytes(b'not a GVDB database')
+                before = target.read_bytes()
+                try:
+                    store.capture([request()])
+                except OriginalStateError:
+                    pass
+                else:
+                    raise AssertionError('Untrusted binary was treated as empty')
+                assert target.read_bytes() == before
+                assert target.is_symlink() == symlink
+                assert not Path('/etc/dconf/db/default.d/gpupdate.ini').exists()
+                assert not Path('/etc/dconf/db/dirty_gpoa.d/gpupdate.ini').exists()
+                target.unlink()
+        ''')
+
+    def test_truncated_source_less_binary_with_valid_header_is_not_treated_as_empty(self):
+        self.run_program('''
+            import subprocess
+            inputs = Path('/tmp/truncated-original-inputs'); inputs.mkdir()
+            valid = Path('/tmp/truncated-original-target')
+            for with_locks in (False, True):
+                if with_locks:
+                    (inputs / 'locks').mkdir()
+                subprocess.run(['/usr/bin/dconf', 'compile', str(valid), str(inputs)], check=True)
+                content = valid.read_bytes()
+                for name in store.names:
+                    target = Path('/etc/dconf/db') / name
+                    for length in (24, len(content) - 1):
+                        before = content[:length]
+                        target.write_bytes(before)
+                        assert read_database(target) == {}
+                        try:
+                            store.capture([request()])
+                        except OriginalStateError:
+                            pass
+                        else:
+                            raise AssertionError('Truncated binary was treated as empty')
+                        assert target.read_bytes() == before
+                        assert not Path('/etc/dconf/db/default.d/gpupdate.ini').exists()
+                        assert not Path('/etc/dconf/db/dirty_gpoa.d/gpupdate.ini').exists()
+                        target.unlink()
+        ''')
+
     def test_previous_goes_to_dirty_and_is_never_promoted(self):
         self.run_program('''
             result = store.capture([request('already managed')], previous=[path])
