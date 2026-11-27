@@ -132,7 +132,7 @@ else:
 | `name` | `str` | Имя applier/плагина (`'control'`, `'cifs'`, ...). |
 | `status` | `str` | Общий статус: `'applied'`, `'partial'`, `'failed'`, `'skipped'`, `'not_implemented'`. |
 | `items` | `list[ItemStatus]` | Детали по каждому элементу. |
-| `error` | `str` | Текст ошибки при `status='failed'`. |
+| `error` | `str` или `None` | Общая ошибка; `skipped()` также дублирует здесь причину пропуска для совместимости. |
 | `metadata` | `dict` | Дополнительные данные. |
 
 **Свойства:**
@@ -147,10 +147,26 @@ else:
 
 | Метод | Описание |
 |--------|----------|
-| `ApplierResult.applied(name, items)` | Успешный результат. |
-| `ApplierResult.skipped(name, reason)` | Модуль выключен или пуст. |
+| `ApplierResult.applied(name, items=None)` | Успешный результат. |
+| `ApplierResult.skipped(name, reason='')` | Намеренный пропуск с необязательной причиной. |
 | `ApplierResult.failed(name, error)` | Критическая ошибка. |
 | `ApplierResult.not_implemented(name)` | Заглушка (applier не отслеживает статус). |
+
+Счётчики вычисляются по `items`, а не по общему статусу. `failed(name, error)`
+не создаёт элементов: `status='failed'` с `failed_count=0` означает общий отказ
+обработчика, не успех. Проверяйте `status`, `error` и детали элементов вместе.
+У пропуска `error` тоже может быть непустым; причину обозначает
+`metadata['skip_reason']`.
+
+Необязательные metadata для CLI и барьера ранних плагинов:
+
+- `policy_diagnostic`: явно безопасная причина для вывода. Не помещайте сюда
+  исходные значения, настройки ОС или произвольный текст исключений backend.
+- `blocked=True`: CLI не создал/не применил обработчик после ошибки захвата
+  исходного состояния. Неуспешные отдельные ключи при этом не выдумываются.
+- `optional_policy_skips=True`: partial содержит отвергнутые строки, не сбои
+  операций. Обязательное требование Packages такой результат не удовлетворяет.
+  См. [правила ранних результатов](PLUGIN_DEVELOPMENT_GUIDE_RU.md#фазы-выполнения-и-предварительные-требования-packages).
 
 ### ItemStatus
 
@@ -251,7 +267,7 @@ checker обязан безопасно выбирать факты, пути, �
 
 ### Конструктор
 
-```python
+```text
 StorageAdapter(db_name=None, uid=None, prefix=None, keys=None, data=None,
                *, db_path=None)
 ```
@@ -482,7 +498,7 @@ data = adapter.get_dict()
 
 ### Конструктор
 
-```python
+```text
 StorageWriter(db_name=None, uid=None, *, db_path=None)
 ```
 
@@ -827,7 +843,7 @@ SDK включается отдельно через `registry_profile=True`; п
 
 ### Конструкторы
 
-```python
+```text
 ApplierPluginRunner(db_name=None, uid=None, data=None, force=False,
                      registrations=None, *, db_path=None, registry_profile=False)
 PluginRegistration(name, module, branches, contexts=('machine',), file_cache=False,
@@ -1517,7 +1533,7 @@ class my_applier_user(DualContextApplier):
 
 ### Конструктор
 
-```python
+```text
 plugin_manager(is_machine, username, *, registry_view=None,
                phase='after_appliers', plugin_dirs=None, plugins_disabled=False)
 ```

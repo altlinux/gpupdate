@@ -132,7 +132,7 @@ Provides per-item success/failure/skip tracking and overall status.
 | `name` | `str` | Applier or plugin name (e.g. `'control'`, `'cifs'`). |
 | `status` | `str` | Overall status: `'applied'`, `'partial'`, `'failed'`, `'skipped'`, `'not_implemented'`. |
 | `items` | `list[ItemStatus]` | Per-item details. |
-| `error` | `str`  | Error description when status is `'failed'`. |
+| `error` | `str` or `None` | Overall error; `skipped()` also mirrors its reason here for compatibility. |
 | `metadata` | `dict` | Arbitrary extra data. |
 
 **Properties:**
@@ -147,10 +147,25 @@ Provides per-item success/failure/skip tracking and overall status.
 
 | Method | Description |
 |--------|-------------|
-| `ApplierResult.applied(name, items)` | Create a success result. |
-| `ApplierResult.skipped(name, reason)` | Create a disabled/empty result. |
+| `ApplierResult.applied(name, items=None)` | Create a success result. |
+| `ApplierResult.skipped(name, reason='')` | Create an intentional skip with an optional reason. |
 | `ApplierResult.failed(name, error)` | Create a failure result. |
 | `ApplierResult.not_implemented(name)` | Stub for unsupported appliers. |
+
+Counters describe `items`, not the overall result. `failed(name, error)` creates
+no items: `status='failed'` with `failed_count=0` is a handler-wide failure, not
+success. Inspect `status`, `error` and per-item details together. A skipped result
+can have a nonempty `error`; `metadata['skip_reason']` identifies that reason.
+
+Optional metadata used by the CLI and early-plugin barrier:
+
+- `policy_diagnostic`: an explicitly safe reason for display. Do not copy raw
+  policy values, original settings or arbitrary backend exception text into it.
+- `blocked=True`: the CLI could not construct/apply a handler after original
+  capture failed. It does not manufacture failed key items.
+- `optional_policy_skips=True`: a partial result contains rejected input rows,
+  not failed operations. This does not satisfy a required Packages prerequisite.
+  See [early-plugin result rules](PLUGIN_DEVELOPMENT_GUIDE.md#execution-phases-and-packages-prerequisites).
 
 **Serialization:**
 
@@ -264,7 +279,7 @@ etc.).  Unlike `Dconf_registry`, it carries no global state.
 
 ### Constructor
 
-```python
+```text
 StorageAdapter(db_name=None, uid=None, prefix=None, keys=None, data=None,
                *, db_path=None)
 ```
@@ -495,7 +510,7 @@ Write policy data to an arbitrary dconf database and compile it.
 
 ### Constructor
 
-```python
+```text
 StorageWriter(db_name=None, uid=None, *, db_path=None)
 ```
 
@@ -836,7 +851,7 @@ The SDK opts in separately with `registry_profile=True`; existing `data`,
 
 ### Constructor
 
-```python
+```text
 ApplierPluginRunner(db_name=None, uid=None, data=None, force=False,
                      registrations=None, *, db_path=None, registry_profile=False)
 PluginRegistration(name, module, branches, contexts=('machine',), file_cache=False,
@@ -1527,7 +1542,7 @@ Standalone consumers should prefer `ApplierPluginRunner`.
 
 ### Constructor
 
-```python
+```text
 plugin_manager(is_machine, username, *, registry_view=None,
                phase='after_appliers', plugin_dirs=None, plugins_disabled=False)
 ```
