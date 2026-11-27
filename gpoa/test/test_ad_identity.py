@@ -204,6 +204,25 @@ class UserPolicyIdentityTests(unittest.TestCase):
         self.assertIs(self.registry._dconf_db, user_policy)
         self.assertEqual(self.read_dconf.call_args.kwargs, {'strict': True})
 
+    def test_strict_trusted_retrieval_never_refreshes_a_partial_policy_chain(self):
+        self.idmap.side_effect = lambda name: {name: {'sid': TRUSTED_USER_SID}}
+        self.read_dconf.return_value = {
+            'Software/BaseALT/Policies/GPUpdate': {'AllowTrustUserPolicy': True}}
+        identity = SimpleNamespace(dn='trusted-user-dn', sam_account_name='alice')
+        credentials = self.credentials()
+        credentials.strict_policy_retrieval = True
+        with patch('util.windows.with_privileges', return_value={'pdc_dns_name': 'dc.trusted.test'}), \
+                patch('util.windows.SamDB'), patch('util.windows.resolve_account', return_value=identity), \
+                patch('util.windows.get_gpo_list') as permissive, \
+                patch('util.windows.get_trusted_user_gpos', side_effect=ldb.LdbError(
+                    ldb.ERR_UNAVAILABLE, 'trusted OU is unavailable')), \
+                patch.object(credentials, '_refresh_gpos') as refresh:
+            with self.assertRaisesRegex(ValueError, 'trusted OU is unavailable'):
+                credentials.update_gpos('alice@trusted.test')
+        permissive.assert_not_called()
+        refresh.assert_not_called()
+        self.assertEqual(self.lookup.call_count, 1)
+
     def test_identity_ldap_failure_retries_on_the_next_configured_controller(self):
         accounts = self.samdb.search.return_value
         self.samdb.search.side_effect = [
