@@ -139,6 +139,35 @@ class RegistryProfileCliTests(unittest.TestCase):
                 'from pathlib import Path\n' + BOOTSTRAP + textwrap.dedent(program),
                 runtime_profiles=runtime_profiles, binds=binds)
 
+    @unittest.skipUnless(os.geteuid() == 0, 'root is required for Machine refresh')
+    def test_uninstalled_machine_gsettings_do_not_fail_refresh_or_publish_empty_files(self):
+        with tempfile.TemporaryDirectory() as schemas:
+            native.StorageWriterNativeTests.run_program(self,
+                'from pathlib import Path\n' + BOOTSTRAP + FIXTURE + LOCAL_POLICY + '''
+from gpoa_lib.storage.original_state import read_database, CAPTURE_PENDING, CAPTURE_PENDING_KEY
+config.write_text('[gpoa]\\nlocal-policy = /tmp/private-local-policy\\n')
+tree = ET.parse(directory / 'Registry.pol.xml')
+for entry in tree.getroot():
+    if entry.findtext('ValueName') == 'GSettingsApplier':
+        entry.find('Value').text = '1'
+name = 'org.example.Uninstalled.text'
+for branch, value in [('gsettings', 'unused'), ('GSettingsLocks', 'invalid')]:
+    entry = ET.SubElement(tree.getroot(), 'Entry', type='1')
+    ET.SubElement(entry, 'Key').text = ('Software/BaseALT/Policies/' + branch).replace('/', chr(92))
+    ET.SubElement(entry, 'ValueName').text = name
+    ET.SubElement(entry, 'Value').text = value
+tree.getroot().set('num_entries', str(len(tree.getroot())))
+tree.write(directory / 'Registry.pol.xml', encoding='utf-8')
+for _ in range(2):
+    done = run_cli('--nodomain')
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert marker.exists(), 'Independent plugin did not run'
+    pending = read_database('/etc/dconf/db/policy')[CAPTURE_PENDING + '/' + CAPTURE_PENDING_KEY].unpack()
+    assert ('Software/BaseALT/Policies/gsettings/' + name).casefold() in pending, pending
+    assert not Path('/usr/share/glib-2.0/schemas/zzz_policy.gschema.override').exists()
+    assert not Path('/etc/dconf/db/policy.d/locks/policy').exists()
+''', binds=('--ro-bind', schemas, '/usr/share/glib-2.0/schemas'))
+
     def test_help_exposes_all_registry_view_modes(self):
         self.run_program('''
             done = run_cli('--help')
