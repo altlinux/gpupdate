@@ -16,6 +16,13 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import json
+import logging
+from pathlib import Path
+import subprocess
+import sys
+import time
+
 try:
     import dbus
 except ImportError:
@@ -25,107 +32,106 @@ from .logging import log
 from .users import is_root
 
 
+_DBUS_TIMEOUT_SECONDS = 600.0
+_WORKER_TIMEOUT = 124
+_TIMEOUT_MESSAGE = 'Timed out waiting for oddjob; policy application may continue'
+_ODDJOB_WORKER = '''
+import sys
+sys.path.insert(0, sys.argv[1])
+from gpoa_lib.util.dbus import _run_oddjob_worker
+sys.exit(_run_oddjob_worker())
+'''
+
+
 class dbus_runner:
     '''
     Runs GPOA via D-Bus supplying username (if specified). This is needed
     to trigger gpoa for user running in sysadmin context.
     '''
 
-    _redhat_bus_name = 'com.redhat.oddjob_gpupdate'
-    _basealt_bus_name = 'ru.basealt.oddjob_gpupdate'
-    # Interface name is equal to bus name.
-    _redhat_interface_name = 'com.redhat.oddjob_gpupdate'
-    _basealt_interface_name = 'ru.basealt.oddjob_gpupdate'
-    _object_path = '/'
-    # The timeout is in milliseconds. The default is -1 which is
-    # DBUS_TIMEOUT_USE_DEFAULT which is 25 seconds. There is also
-    # DBUS_TIMEOUT_INFINITE constant which is equal to INT32_MAX or
-    # 0x7ffffff (largest 32-bit integer).
-    #
-    # It was decided to set the timeout to 10 minutes which must be
-    # sufficient to replicate and apply all recognizable GPOs.
-    _synchronous_timeout = 600000
-
     def __init__(self, username=None, force=False):
         self.username = username
         self.force = force
-        self.system_bus = dbus.SystemBus()
-        self.bus_name = self._basealt_bus_name
-        self.interface_name = self._basealt_interface_name
-        self.check_dbus()
-
-    def check_dbus(self):
-        try:
-            # Check privileged operations bus
-            log('D900', {'bus_name': self.bus_name})
-            self.system_bus.get_object(self.bus_name, '/')
-            return
-
-        except dbus.exceptions.DBusException as exc:
-            if exc.get_dbus_name() != 'org.freedesktop.DBus.Error.ServiceUnknown':
-                raise exc
-
-        self.bus_name = self._redhat_bus_name
-        self.interface_name = self._redhat_interface_name
-
-        # Try to check alternative privileged operations bus
-        log('W902', {'origin_bus_name': self._basealt_interface_name, 'bus_name': self.bus_name})
-        self.system_bus.get_object(self.bus_name, '/')
 
     def run(self):
-        if self.username:
-            logdata = {'username': self.username}
-            log('D6', logdata)
-            gpupdate = 'gpupdate' if not self.force else 'gpupdate_force'
-            if is_root():
-                # oddjobd-gpupdate's ACL allows access to this method
-                # only for superuser. This method is called via PAM
-                # when user logs in.
-                try:
-                    result = self.system_bus.call_blocking(self.bus_name,
-                        self._object_path,
-                        self.interface_name,
-                        'gpupdatefor',
-                        's',
-                        [self.username],
-                        timeout=self._synchronous_timeout)
-                    return print_dbus_result(result)
-                except dbus.exceptions.DBusException as exc:
-                    logdata = {'username': self.username}
-                    log('E23', logdata)
-                    raise exc
-            else:
-                try:
-                    result = self.system_bus.call_blocking(self.bus_name,
-                        self._object_path,
-                        self.interface_name,
-                        gpupdate,
-                        None,
-                        [],
-                        timeout=self._synchronous_timeout)
-                    return print_dbus_result(result)
-                except dbus.exceptions.DBusException as exc:
-                    logdata = {'error': str(exc)}
-                    log('E21', logdata)
-                    raise exc
-        else:
-            log('D11')
-            gpupdate_computer = 'gpupdate_computer' if not self.force else 'gpupdate_computer_force'
-            try:
-                result = self.system_bus.call_blocking(self.bus_name,
-                    self._object_path,
-                    self.interface_name,
-                    gpupdate_computer,
-                    None,
-                    # The following positional parameter is called "args".
-                    # There is no official documentation for it.
-                    [],
-                    timeout=self._synchronous_timeout)
-                return print_dbus_result(result)
-            except dbus.exceptions.DBusException as exc:
-                logdata = {'error': str(exc)}
-                log('E22', logdata)
-                raise exc
+        deadline = time.monotonic() + _DBUS_TIMEOUT_SECONDS
+        command = [sys.executable, '-I', '-B', '-c', _ODDJOB_WORKER,
+                   str(Path(__file__).resolve().parents[2])]
+        request = json.dumps([self.username, self.force, deadline, logging.getLogger().level])
+        # A D-Bus reply timeout does not bound connection setup, introspection,
+        # or service discovery. Supervise a separate client for the whole call.
+        try:
+            reply = subprocess.run(command, input=request, stdout=subprocess.PIPE, text=True,
+                                   timeout=max(0.001, deadline - time.monotonic()), check=False)
+        except subprocess.TimeoutExpired:
+            raise TimeoutError(_TIMEOUT_MESSAGE) from None
+        if reply.returncode == _WORKER_TIMEOUT:
+            raise TimeoutError(_TIMEOUT_MESSAGE)
+        if reply.returncode:
+            raise OSError('Could not obtain an oddjob reply; policy application may continue')
+        return print_dbus_result(json.loads(reply.stdout))
+
+
+def _call_oddjob(system_bus, username, force, deadline):
+    basealt = 'ru.basealt.oddjob_gpupdate'
+    service = basealt
+    try:
+        log('D900', {'bus_name': service})
+        system_bus.get_object(service, '/')
+    except dbus.exceptions.DBusException as exc:
+        if exc.get_dbus_name() != 'org.freedesktop.DBus.Error.ServiceUnknown':
+            raise
+        service = 'com.redhat.oddjob_gpupdate'
+        log('W902', {'origin_bus_name': basealt, 'bus_name': service})
+        system_bus.get_object(service, '/')
+
+    signature, arguments = None, []
+    if username and is_root():
+        # The named-user method is restricted to root by the oddjob ACL.
+        method, signature, arguments, error_code = 'gpupdatefor', 's', [username], 'E23'
+    elif username:
+        method, error_code = 'gpupdate_force' if force else 'gpupdate', 'E21'
+    else:
+        method, error_code = 'gpupdate_computer_force' if force else 'gpupdate_computer', 'E22'
+    if username:
+        log('D6', {'username': username})
+    else:
+        log('D11')
+    # dbus-python takes seconds, unlike the libdbus C API.
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError('Oddjob D-Bus request deadline expired before dispatch')
+    try:
+        return system_bus.call_blocking(service, '/', service, method, signature, arguments,
+                                        timeout=min(remaining, _DBUS_TIMEOUT_SECONDS))
+    except dbus.exceptions.DBusException as exc:
+        log(error_code, {'error': str(exc)})
+        raise
+
+
+def _run_oddjob_worker():
+    username, force, deadline, level = json.load(sys.stdin)
+    logging.getLogger().setLevel(level)
+    try:
+        if dbus is None:
+            raise RuntimeError('dbus-python is unavailable')
+        system_bus = dbus.SystemBus(private=True)
+        if not is_oddjobd_gpupdate_accessible(system_bus):
+            log('W3')
+            return 1
+        result = _call_oddjob(system_bus, username, force, deadline)
+        if not isinstance(result, (list, tuple)) or not result:
+            raise ValueError('Invalid oddjob reply')
+        print(json.dumps([int(result[0]), *(str(line) if line else '' for line in result[1:])]))
+        return 0
+    except Exception as exc:
+        logging.error('Oddjob D-Bus request failed: %s', exc)
+        if isinstance(exc, TimeoutError) or (
+                dbus is not None and isinstance(exc, dbus.exceptions.DBusException) and
+                exc.get_dbus_name() in ('org.freedesktop.DBus.Error.NoReply',
+                                        'org.freedesktop.DBus.Error.Timeout')):
+            return _WORKER_TIMEOUT
+        return 1
 
 
 def start_gpupdate_user():
@@ -148,13 +154,14 @@ def start_gpupdate_user():
     #job = manager.StartTransientUnit('noname', 'replace', properties, [])
 
 
-def is_oddjobd_gpupdate_accessible():
+def is_oddjobd_gpupdate_accessible(system_bus=None):
     if dbus is None:
         return False
     oddjobd_accessible = False
 
     try:
-        system_bus = dbus.SystemBus()
+        if system_bus is None:
+            system_bus = dbus.SystemBus()
 
         systemd_bus = system_bus.get_object(
             'org.freedesktop.systemd1', '/org/freedesktop/systemd1')
@@ -175,10 +182,10 @@ def is_oddjobd_gpupdate_accessible():
             oddjobd_gpupdate = system_bus.get_object('ru.basealt.oddjob_gpupdate', '/')
             oddjobd_upupdate_interface = dbus.Interface(oddjobd_gpupdate, 'ru.basealt.oddjob_gpupdate')
         except dbus.exceptions.DBusException as exc:
-            if exc.get_dbus_name() != '.org.freedesktop.DBus.Error.ServiceUnknown':
-                oddjobd_gpupdate = system_bus.get_object('com.redhat.oddjob_gpupdate', '/')
-                oddjobd_upupdate_interface = dbus.Interface(oddjobd_gpupdate, 'com.redhat.oddjob_gpupdate')
-                #oddjobd_upupdate_interface.gpupdate()
+            if exc.get_dbus_name() != 'org.freedesktop.DBus.Error.ServiceUnknown':
+                raise
+            oddjobd_gpupdate = system_bus.get_object('com.redhat.oddjob_gpupdate', '/')
+            oddjobd_upupdate_interface = dbus.Interface(oddjobd_gpupdate, 'com.redhat.oddjob_gpupdate')
 
         if oddjobd_state == 'active':
             oddjobd_accessible = True
