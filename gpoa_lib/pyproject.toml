@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "gpoa_lib"
 version = "0.16.5"
 
-requires-python = ">=3.8"
+requires-python = ">=3.9"
 authors = [
   {name = "Valery Sinelnikov", email = "greh@altlinux.org"},
 ]
