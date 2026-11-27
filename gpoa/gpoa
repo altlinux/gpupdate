@@ -18,6 +18,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import argparse
+from contextlib import nullcontext
 import os
 import signal
 import gettext
@@ -39,6 +40,7 @@ from gpoa_lib.storage.branch_filter import (
     BranchFilterError, check_cached_branch,
 )
 from gpoa_lib.storage.original_state import CAPTURE_PENDING, CAPTURE_PENDING_KEY
+from gpoa_lib.storage.policy_update_lock import PolicyUpdateBusy, policy_update_lock
 from gpoa_lib.util.timing import TimedExecution
 from messages import message_with_code
 from storage import Dconf_registry
@@ -154,12 +156,19 @@ class gpoa_controller:
         log('I43', {'elapsed': round(tt.elapsed, 3)})
 
     def start_backend(self):
-        '''
-        Function to start update of settings storage
-        '''
+        self.policy_uid = get_policy_uid(self.username, self.is_machine)
+        # Keep both publications, original capture and application in the same
+        # critical section. Non-root cached readers cannot publish policy.
+        guard = policy_update_lock(self.policy_uid) if os.geteuid() == 0 else nullcontext()
+        try:
+            with guard:
+                self._start_backend()
+        except PolicyUpdateBusy as exc:
+            raise ApplicationPreflightError(str(exc)) from exc
+
+    def _start_backend(self):
         dc = self.__args.dc
         self._frontend_error = None
-        self.policy_uid = get_policy_uid(self.username, self.is_machine)
         if self.noupdate and not is_root() and (self.is_machine or self.policy_uid != os.getuid()):
             raise PermissionError('Cached policy target does not match current user')
         if self.policy_uid is not None:
