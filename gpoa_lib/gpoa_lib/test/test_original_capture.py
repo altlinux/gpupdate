@@ -458,6 +458,30 @@ class OriginalCaptureTests(unittest.TestCase):
             assert read_database('/etc/dconf/db/default')[path].unpack() is False
         ''')
 
+    def test_structural_source_diagnostics_are_preserved_but_arbitrary_backend_text_is_not(self):
+        self.run_program('''
+            from gpoa_lib.storage.original_state import OriginalRequest, OriginalStateError
+            flags['GSettingsApplier'] = 1
+            selected = view({settings: flags})
+            capture = OriginalCapture(selected, store)
+            request = OriginalRequest(GSETTINGS + '/org.example.Test.flag', 'gsettings:fixture', lambda: None)
+            missing = 'Cannot extend a database without its INI sources'
+            unverified = 'Cannot verify an empty database without its INI sources'
+            errors = (OriginalStateError(missing), OriginalStateError(unverified),
+                      OriginalStateError('private original value must not escape'),
+                      OriginalStateError(missing + ': private original value'), ValueError(missing))
+            for error in errors:
+                with patch.object(capture, '_gsettings', return_value=[request]), patch.object(
+                        store, 'capture', side_effect=error):
+                    failures = capture.capture()
+                assert set(failures) == {'gsettings'}, failures
+                expected = 'Original-state capture failed: ' + type(error).__name__
+                if isinstance(error, OriginalStateError) and str(error) in (missing, unverified):
+                    assert failures['gsettings'] == expected + ': ' + str(error), failures
+                else:
+                    assert failures['gsettings'] == expected, failures
+        ''')
+
     def test_unavailable_schema_in_existing_machine_override_still_fails_closed(self):
         self.run_program('''
             override = Path('/tmp/unavailable.gschema.override')
