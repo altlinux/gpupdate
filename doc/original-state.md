@@ -30,6 +30,12 @@ different policy aliases of the same supported resource share capture identity.
 
 ## Publication and failure
 
+Privileged CLI invocations hold a separate Machine/UID policy-update lock across
+retrieval, capture, both policy publications, appliers and late plugins. A second
+pass for the same target fails after a five-second lock wait; different targets
+use separate locks. A client timeout does not cancel the server or release its
+lock. This serialization is not an OS rollback transaction.
+
 A bounded per-context lock covers both databases. Sources and locks are copied
 to a private staging tree outside active `*.d` directories, compiled and checked.
 Only gpupdate's own INI is edited; foreign fragments/locks remain untouched.
@@ -60,6 +66,11 @@ Cached application validates the target policy and its branch stamp before
 original-state bookkeeping or profile publication. An unavailable or malformed
 cache is a preflight failure requiring a refresh, never an empty policy. A User
 pass also rejects an unreadable existing Machine policy before these writes.
+`--noupdate` skips backend retrieval and the controller's refreshed policy-snapshot
+publications, but a privileged `profile` or `policy` pass can publish observations
+and dirty history. `profile` can create/migrate a standard UID profile. This is not
+a read-only invocation: OS settings, generated outputs/locks and plugin state
+can still change.
 
 Per-UID originals are root-owned, not owned by the user. Their compiled databases
 grant only that UID read access through a POSIX ACL; the user's INI sources are
@@ -169,7 +180,7 @@ partial result without blocking Packages, provided no operation failed. This
 does not satisfy a required plugin or suppress configuration and state errors.
 
 Source is a mandatory release acceptance item. Passing core/plugin tests is not
-release acceptance: the target p11 system still needs supported installed
+release acceptance: each intended ALT branch needs supported installed
 apt_source and HTTPS APT packages, plugin packaging, trusted signed test
 repositories and a real editor → GPO → APT → Packages round trip. The working
 tree must not be described as release-ready until these checks succeed.
