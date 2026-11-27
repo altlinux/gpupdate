@@ -373,7 +373,8 @@ class UserPolicyIdentityTests(unittest.TestCase):
         def snapshots(gp, server, lp, creds, requests):
             requests_seen.append((server, requests))
             if len(requests_seen) == 2:
-                raise OSError('first controller SYSVOL is unavailable')
+                from util.samba_gpt import StaleGptError
+                raise StaleGptError('first controller SYSVOL is stale')
             path = Path('/fixture/old' if len(requests_seen) == 1 else '/fixture/new')
             return {(relative, version): path for relative, version, _ in requests}
 
