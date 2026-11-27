@@ -168,6 +168,59 @@ for _ in range(2):
     assert not Path('/etc/dconf/db/policy.d/locks/policy').exists()
 ''', binds=('--ro-bind', schemas, '/usr/share/glib-2.0/schemas'))
 
+    @unittest.skipUnless(os.geteuid() == 0, 'root is required for Machine refresh')
+    def test_gsettings_captures_from_an_empty_binary_and_restores_after_removal(self):
+        with tempfile.TemporaryDirectory() as schemas:
+            native.StorageWriterNativeTests.run_program(self,
+                'from pathlib import Path\n' + BOOTSTRAP + FIXTURE + LOCAL_POLICY + '''
+from gi.repository import Gio
+from gpoa_lib.storage.original_state import read_database, CAPTURE_PENDING, CAPTURE_PENDING_KEY
+schemas = Path('/usr/share/glib-2.0/schemas')
+(schemas / 'fixture.gschema.xml').write_text(
+    '<schemalist><schema id="org.example.Test" path="/fixture/">'
+    '<key name="text" type="s"><default>"original"</default></key></schema></schemalist>')
+subprocess.run(['/usr/bin/glib-compile-schemas', '--strict', str(schemas)], check=True)
+original_sources = Path('/etc/dconf/db/default.d'); original_sources.mkdir()
+subprocess.run(['/usr/bin/dconf', 'compile', '/etc/dconf/db/default', str(original_sources)], check=True)
+assert read_database('/etc/dconf/db/default') == {}
+assert not list(original_sources.iterdir())
+config.write_text('[gpoa]\\nlocal-policy = /tmp/private-local-policy\\n')
+tree = ET.parse(directory / 'Registry.pol.xml')
+for entry in tree.getroot():
+    if entry.findtext('ValueName') == 'GSettingsApplier':
+        entry.find('Value').text = '1'
+name = 'org.example.Test.text'
+branch = 'Software/BaseALT/Policies/gsettings'
+for section, value, kind in ((branch, 'managed', 1), ('Software/BaseALT/Policies/GSettingsLocks', 1, 4)):
+    entry = ET.SubElement(tree.getroot(), 'Entry', type=str(kind))
+    ET.SubElement(entry, 'Key').text = section.replace('/', chr(92))
+    ET.SubElement(entry, 'ValueName').text = name
+    ET.SubElement(entry, 'Value').text = str(value)
+tree.getroot().set('num_entries', str(len(tree.getroot())))
+tree.write(directory / 'Registry.pol.xml', encoding='utf-8')
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+assert marker.exists(), 'Independent plugin did not run'
+originals = read_database('/etc/dconf/db/default')
+assert originals[branch + '/' + name].unpack() == 'original'
+policy = read_database('/etc/dconf/db/policy')
+assert CAPTURE_PENDING + '/' + CAPTURE_PENDING_KEY not in policy
+source = Gio.SettingsSchemaSource.new_from_directory(str(schemas), None, False)
+assert source.lookup('org.example.Test', False).get_key('text').get_default_value().unpack() == 'managed'
+assert '/fixture/text' in Path('/etc/dconf/db/policy.d/locks/policy').read_text().splitlines()
+for entry in list(tree.getroot()):
+    if entry.findtext('ValueName') == name:
+        tree.getroot().remove(entry)
+tree.getroot().set('num_entries', str(len(tree.getroot())))
+tree.write(directory / 'Registry.pol.xml', encoding='utf-8')
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+source = Gio.SettingsSchemaSource.new_from_directory(str(schemas), None, False)
+assert source.lookup('org.example.Test', False).get_key('text').get_default_value().unpack() == 'original'
+assert '/fixture/text' not in Path('/etc/dconf/db/policy.d/locks/policy').read_text().splitlines()
+assert read_database('/etc/dconf/db/default')[branch + '/' + name].equal(originals[branch + '/' + name])
+''', binds=('--bind', schemas, '/usr/share/glib-2.0/schemas'))
+
     def test_help_exposes_all_registry_view_modes(self):
         self.run_program('''
             done = run_cli('--help')
