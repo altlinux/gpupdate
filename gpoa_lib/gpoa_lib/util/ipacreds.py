@@ -19,8 +19,8 @@
 import smbc
 import os
 import re
-from pathlib import Path
 from ..storage.dconf_registry import Dconf_registry, extract_display_name_version, gpo_cache_key
+from ..storage.freeipa_snapshot import reusable_snapshot
 from .util import get_uid_by_username
 from .ipa import ipaopts
 from .logging import log
@@ -82,7 +82,7 @@ class ipacreds(ipaopts):
                     if cached.get('version') == str(gpo.version):
 
                         cached_path = cached.get('correct_path')
-                        if cached_path and Path(cached_path).exists():
+                        if cached_path and reusable_snapshot(cached_path, gpo.version):
                             gpo.file_sys_path = cached_path
                             ldata = {'gpo_name': gpo.display_name, 'gpo_uuid': gpo.name, 'file_sys_path_cache': True}
                         else:

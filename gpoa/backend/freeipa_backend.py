@@ -30,6 +30,7 @@ from gpt.gpo_dconf_mapping import GpoInfoDconf
 from storage import registry_factory
 from storage.dconf_registry import Dconf_registry, extract_display_name_version
 from storage.fs_file_cache import fs_file_cache
+from gpoa_lib.storage.freeipa_snapshot import record_snapshot, verify_gpt_version
 from util.logging import log
 from util.util import get_uid_by_username
 from util.kerberos import (
@@ -141,6 +142,7 @@ class freeipa_backend(applier_backend):
         for i, gpo in enumerate(gpos):
             if gpo.file_sys_path.startswith('/'):
                 if os.path.exists(gpo.file_sys_path):
+                    verify_gpt_version(gpo.file_sys_path, gpo.version)
                     logdata = {'gpo_name': gpo.display_name, 'path': gpo.file_sys_path}
                     log('D11', logdata)
                     cached_gpos.append(gpo)
@@ -228,7 +230,9 @@ class freeipa_backend(applier_backend):
                 os.chmod(snapshot, 0o755)
                 local_gpo_path = os.path.join(snapshot, gpo.name)
                 self._download_gpo_directory(smb_remote_path, local_gpo_path)
+                verify_gpt_version(local_gpo_path, gpo.version)
                 self._validate_snapshot(local_gpo_path)
+                record_snapshot(local_gpo_path, gpo.version)
                 gpo.file_sys_path = local_gpo_path
 
             except Exception as e:
