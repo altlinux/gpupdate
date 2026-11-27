@@ -101,12 +101,21 @@ with patch.object(module, 'gpoa_controller') as factory:
             # oddjob-gpupdate helper currently returns 0 even if gpoa fails.
             for reply_status, expected in ((1, 4), (0, 0)):
                 with self.subTest(system=False, reply_status=reply_status), \
-                        patch.object(cli, 'is_oddjobd_gpupdate_accessible', return_value=True), \
                         patch.object(cli, 'dbus_runner', return_value=Mock(
                             run=Mock(return_value=reply_status))) as oddjob:
                     runners = cli.runner_factory(args, 'COMPUTER')
                     self.assertEqual(cli.run_appliers(runners), expected)
                     oddjob.assert_called_once_with(force=False)
+
+    def test_timeout_keeps_first_failure_but_runs_the_other_target(self):
+        cli = load_script('gpupdate')
+        machine = Mock(run=Mock(side_effect=TimeoutError('oddjob not responding')))
+        user = Mock(run=Mock(return_value=0))
+        with patch.object(cli, 'log'):
+            self.assertEqual(cli.run_appliers((machine, user)),
+                             cli.ExitCodeUpdater.FAIL_GPUPDATE_COMPUTER_NOREPLY)
+        machine.run.assert_called_once_with()
+        user.run.assert_called_once_with()
 
 
 if __name__ == '__main__':
