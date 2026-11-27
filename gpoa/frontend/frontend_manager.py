@@ -283,6 +283,8 @@ class frontend_manager:
                 log('E24', logdata)
                 if applier_name == 'package':
                     self._collect_result(applier_name, ApplierResult.failed('package', 'Packages failed'))
+                elif applier_name == 'gsettings':
+                    self._collect_result(applier_name, ApplierResult.failed('gsettings', 'Machine GSettings failed'))
         self._log_summary()
 
     def user_apply(self):
@@ -370,3 +372,7 @@ class frontend_manager:
         if any(result.name in ('package', 'package_user') and result.status == 'failed'
                for result in self.results):
             raise ApplicationPreflightError('Packages failed')
+        if self.is_machine and any(result.name == 'gsettings' and
+                                   (result.status == 'failed' or result.failed_count)
+                                   for result in self.results):
+            raise ApplicationPreflightError('Machine GSettings failed')

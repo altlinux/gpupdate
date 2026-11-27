@@ -60,17 +60,31 @@ def _fragments(directory):
 
 def publish_policy(ini, data, *, append=False):
     directory = ini.parent
-    if not directory.name.endswith('.d'):
-        raise ValueError('Policy source directory must end in .d')
-    database = directory.with_name(directory.name.removesuffix('.d'))
     locks = _policy_lock_path(ini)
-    original_db = _read(database)
     original = _fragments(directory)
     ini_text, lock_text = io.StringIO(), io.StringIO()
     write_ini_sections(ini_text, data)
     _write_policy_locks(lock_text, data)
     prefix = original.get(ini, b'') if append else b''
     contents = {ini: prefix + ini_text.getvalue().encode(), locks: lock_text.getvalue().encode()}
+    files, expected = _prepare_policy(directory, original, contents)
+    publish_files(files, expected=expected, preserve_times=False)
+
+
+def prepare_policy_fragment(fragment, content, previous):
+    """Prepare a change to a single source/lock fragment, without publishing."""
+    directory = fragment.parent.parent
+    original = _fragments(directory)
+    if original.get(fragment) != previous:
+        raise RuntimeError('Policy lock source changed during preparation')
+    return _prepare_policy(directory, original, {fragment: content})
+
+
+def _prepare_policy(directory, original, contents):
+    if not directory.name.endswith('.d'):
+        raise ValueError('Policy source directory must end in .d')
+    database = directory.with_name(directory.name.removesuffix('.d'))
+    original_db = _read(database)
     with tempfile.TemporaryDirectory(prefix='.gpupdate-compile-', dir=directory.parent) as temporary:
         stage = Path(temporary)
         inputs = stage / 'input'
@@ -82,9 +96,9 @@ def publish_policy(ini, data, *, append=False):
                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
         if result.returncode or result.stderr:
             raise RuntimeError('dconf policy compilation failed or reported diagnostics')
-        contents[database] = compiled.read_bytes()
+        binary = compiled.read_bytes()
     if _fragments(directory) != original:
         raise RuntimeError('Policy sources changed during compilation')
-    expected = original | {ini: original.get(ini), locks: original.get(locks), database: original_db}
+    expected = original | {file: original.get(file) for file in contents} | {database: original_db}
     # Commit the binary last, after the matching source and lock files.
-    publish_files(contents, expected=expected, preserve_times=False)
+    return contents | {database: binary}, expected

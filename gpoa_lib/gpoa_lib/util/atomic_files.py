@@ -10,7 +10,7 @@ import stat
 import tempfile
 
 
-def publish_files(contents, mode=0o644, expected=None, *, preserve_times=True):
+def publish_files(contents, mode=0o644, expected=None, *, preserve_times=True, lock_directory=None):
     paths = {Path(path).resolve(): data for path, data in contents.items()}
     if len(paths) != len(contents):
         raise ValueError('Publication destinations must be distinct')
@@ -18,7 +18,8 @@ def publish_files(contents, mode=0o644, expected=None, *, preserve_times=True):
         return
     for path in paths:
         path.parent.mkdir(parents=True, exist_ok=True)
-    common = Path(os.path.commonpath([str(path.parent) for path in paths]))
+    common = (Path(lock_directory) if lock_directory is not None else
+              Path(os.path.commonpath([str(path.parent) for path in paths])))
     lock = os.open(common / '.gpupdate-publish.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     stages, backups, published = {}, {}, []
     try:
@@ -27,19 +28,22 @@ def publish_files(contents, mode=0o644, expected=None, *, preserve_times=True):
             old = path.stat() if path.exists() else None
             if old and not stat.S_ISREG(old.st_mode):
                 raise ValueError('Publication destination is not a regular file')
-            fd, temporary = tempfile.mkstemp(prefix='.gpupdate-', dir=path.parent)
-            stages[path] = temporary
-            with os.fdopen(fd, 'wb') as stream:
-                stream.write(data)
-                if old:
-                    os.fchown(stream.fileno(), old.st_uid, old.st_gid)
-                os.fchmod(stream.fileno(), stat.S_IMODE(old.st_mode) if old else mode)
-                stream.flush()
-                os.fsync(stream.fileno())
+            stages[path] = None
+            if data is not None:
+                fd, temporary = tempfile.mkstemp(prefix='.gpupdate-', dir=path.parent)
+                stages[path] = temporary
+                with os.fdopen(fd, 'wb') as stream:
+                    stream.write(data)
+                    if old:
+                        os.fchown(stream.fileno(), old.st_uid, old.st_gid)
+                    os.fchmod(stream.fileno(), stat.S_IMODE(old.st_mode) if old else mode)
+                    stream.flush()
+                    os.fsync(stream.fileno())
             if old:
-                shutil.copystat(path, temporary)
-                if not preserve_times:
-                    os.utime(temporary)
+                if data is not None:
+                    shutil.copystat(path, temporary)
+                    if not preserve_times:
+                        os.utime(temporary)
                 fd, backup = tempfile.mkstemp(prefix='.gpupdate-old-', dir=path.parent)
                 os.close(fd)
                 os.unlink(backup)
@@ -54,7 +58,12 @@ def publish_files(contents, mode=0o644, expected=None, *, preserve_times=True):
                 if current != original:
                     raise RuntimeError('Publication destination changed during preparation')
             for path, temporary in stages.items():
-                os.replace(temporary, path)
+                if temporary is None:
+                    if path not in backups:
+                        continue
+                    path.unlink()
+                else:
+                    os.replace(temporary, path)
                 published.append(path)
         except BaseException:
             for path in reversed(published):
@@ -65,6 +74,8 @@ def publish_files(contents, mode=0o644, expected=None, *, preserve_times=True):
             raise
     finally:
         for temporary in list(stages.values()) + list(backups.values()):
+            if temporary is None:
+                continue
             try:
                 os.unlink(temporary)
             except FileNotFoundError:

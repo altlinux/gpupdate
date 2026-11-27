@@ -1,0 +1,71 @@
+# Copyright (C) 2026 BaseALT Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Validate both Machine GSettings outputs before replacing live files."""
+
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+from ..storage.policy_publication import _read, prepare_policy_fragment
+from ..util.atomic_files import publish_files
+
+
+def _compile_schemas(override, old_override, content, expected):
+    with TemporaryDirectory(prefix='gpupdate-schemas-') as temporary:
+        stage = Path(temporary)
+        has_schemas = False
+        for source in override.parent.iterdir():
+            if (source in (override, old_override) or
+                    not source.name.endswith(('.gschema.xml', '.gschema.override'))):
+                continue
+            data = _read(source)
+            if data is None:
+                raise RuntimeError('GSettings schema source disappeared during compilation')
+            expected[source] = data
+            (stage / source.name).write_bytes(data)
+            has_schemas |= source.name.endswith('.gschema.xml')
+        if not has_schemas and not content:
+            return None  # A headless installation may have no schemas at all.
+        (stage / override.name).write_bytes(content)
+        result = subprocess.run(['/usr/bin/glib-compile-schemas', '--strict', str(stage)],
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+        if result.returncode or result.stderr:
+            raise RuntimeError('GSettings schema compilation failed or reported diagnostics')
+        return (stage / 'gschemas.compiled').read_bytes()
+
+
+def _validate_locks(content):
+    # dconf compile silently ignores malformed lock paths.
+    for line in content.decode('utf-8').split('\n'):
+        if not line or line.startswith('#'):
+            continue
+        if not line.startswith('/') or '//' in line or any(ord(char) < 32 for char in line):
+            raise ValueError('Invalid Machine GSettings lock path')
+
+
+def publish_gsettings(override, old_override, locks, files, expected):
+    expected = dict(expected)
+    changes = {path: data for path, data in files.items() if expected[path] != data}
+    database_files = {}
+    if locks in changes:
+        _validate_locks(files[locks])
+        database_files, sources = prepare_policy_fragment(locks, files[locks], expected[locks])
+        expected.update(sources)
+        changes.pop(locks)
+
+    compiled = override.with_name('gschemas.compiled')
+    expected[old_override] = _read(old_override)
+    expected[compiled] = _read(compiled)
+    if (override in changes or expected[old_override] is not None or expected[compiled] is None or
+            compiled.stat().st_mtime_ns < override.stat().st_mtime_ns):
+        binary = _compile_schemas(override, old_override, files[override], expected)
+        if expected[old_override] is not None:
+            changes[old_override] = None
+        if binary is not None:
+            database_files[compiled] = binary
+
+    # The dconf publisher uses the same lock, even though the schema directory
+    # itself is on a different subtree. Both compilers ran before any write.
+    publish_files(changes | database_files, expected=expected, preserve_times=False,
+                  lock_directory=locks.parents[2])

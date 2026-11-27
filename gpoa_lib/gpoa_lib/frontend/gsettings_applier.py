@@ -16,18 +16,14 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import filecmp
 import os
+from pathlib import Path
 import pwd
-import shutil
-import subprocess
-import tempfile
 
 try:
     from gi.repository import Gio
 except ImportError:
     Gio = None
-from ..storage.dconf_registry import Dconf_registry
 from ..util.exceptions import NotUNCPathError
 from ..util.logging import log
 
@@ -39,6 +35,7 @@ from .applier_frontend import (
 )
 from .appliers.gsettings import system_gsettings, user_gsettings
 from .gsettings_mapping import WINDOWS_GSETTINGS
+from .gsettings_publication import publish_gsettings
 from ..applier_result import ApplierResult, ItemStatus, STATUS_APPLIED, STATUS_PARTIAL, RESULT_SUCCESS, RESULT_FAILED
 
 
@@ -102,20 +99,7 @@ class gsettings_applier(applier_frontend):
     def uri_fetch_helper(self, schema, path, value):
         return uri_fetch(schema, path, value, self.file_cache)
 
-    def _needs_recompile(self, override_path):
-        if not os.path.exists(override_path):
-            return False
-        compiled = os.path.join(self.__global_schema, 'gschemas.compiled')
-        if not os.path.exists(compiled):
-            return True
-        if os.path.getmtime(compiled) < os.path.getmtime(override_path):
-            return True
-        return False
-
     def run(self):
-        if os.path.exists(self.override_old_file):
-            os.remove(self.override_old_file)
-
         for lock in self.gsettings_locks:
             valuename = lock.hive_key.rpartition('/')[2]
             self.locks[valuename] = int(lock.data)
@@ -140,39 +124,9 @@ class gsettings_applier(applier_frontend):
                 data = getattr(setting, 'native_variant', data)
             self.gsettings.append(schema, path, data, lock, helper)
 
-        fd, tmp_path = tempfile.mkstemp()
-        os.close(fd)
-
-        orig_path = self.gsettings.override_file_path
-        self.gsettings.override_file_path = tmp_path
-        try:
-            self.gsettings.apply()
-        except BaseException:
-            os.remove(tmp_path)
-            raise
-        finally:
-            self.gsettings.override_file_path = orig_path
-
-        if os.path.exists(orig_path) and filecmp.cmp(tmp_path, orig_path, shallow=False) and not self._needs_recompile(orig_path):
-            os.remove(tmp_path)
-            if self.gsettings.locks_changed:
-                Dconf_registry.dconf_update()
-            return
-
-        shutil.copy2(tmp_path, orig_path)
-        os.remove(tmp_path)
-
-        try:
-            subprocess.run(
-                ['/usr/bin/glib-compile-schemas', self.__global_schema],
-                capture_output=True, check=True, timeout=60,
-            )
-        except Exception:
-            log('E48')
-            if self.execution_context.is_explicit:
-                raise
-
-        Dconf_registry.dconf_update()
+        files, expected = self.gsettings.prepare()
+        publish_gsettings(Path(self.gsettings.override_file_path), Path(self.override_old_file),
+                          self.gsettings.lock_path, files, expected)
 
     def apply(self):
         if self.__module_enabled:

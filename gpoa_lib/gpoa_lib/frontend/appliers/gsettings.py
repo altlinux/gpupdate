@@ -17,7 +17,9 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import configparser
+from io import StringIO
 import os
+from pathlib import Path
 try:
     from gi.repository import Gio, GLib
 except ImportError:
@@ -25,6 +27,7 @@ except ImportError:
     GLib = None
 
 from ...util.logging import log
+from ...storage.policy_publication import _read
 
 class system_gsetting:
     def __init__(self, schema, path, value, lock, helper_function=None):
@@ -74,7 +77,11 @@ class system_gsettings:
             logdata['lock'] = lock
             log('D150', logdata)
 
-    def apply(self):
+    @property
+    def lock_path(self):
+        return Path(self.__path_locks)
+
+    def prepare(self):
         config = configparser.ConfigParser(interpolation=None)
         self.locks = []
         touched = set(getattr(self, 'historical_paths', ()))
@@ -90,28 +97,27 @@ class system_gsettings:
             log('D89', logdata)
             gsetting.apply(settings, config, self.locks)
 
-        with open(self.override_file_path, 'w') as f:
-            config.write(f)
-
-        os.makedirs(self.__path_local_dir, mode=0o755, exist_ok=True)
-        os.makedirs(os.path.dirname(self.__path_locks), mode=0o755, exist_ok=True)
-        os.makedirs(os.path.dirname(self.__path_profile), mode=0o755, exist_ok=True)
+        override = StringIO()
+        config.write(override)
         lock_data = ''.join(lock + '\n' for lock in self.locks)
-        try:
-            with open(self.__path_locks) as file_locks:
-                previous = file_locks.read()
-        except FileNotFoundError:
-            previous = None
+        previous = _read(self.lock_path)
         if getattr(self, 'preserve_unrelated_locks', False) and previous:
-            retained = [line for line in previous.splitlines() if line not in touched]
+            retained = [line for line in previous.decode('utf-8').splitlines() if line not in touched]
             lock_data = ''.join(line + '\n' for line in sorted(set(retained + self.locks)))
-        self.locks_changed = previous != lock_data
-        if self.locks_changed:
-            with open(self.__path_locks, 'w') as file_locks:
-                file_locks.write(lock_data)
+        files = {Path(self.override_file_path): override.getvalue().encode('utf-8'),
+                 self.lock_path: lock_data.encode('utf-8'),
+                 Path(self.__path_profile): self.__profile_data.encode('utf-8')}
+        expected = {path: previous if path == self.lock_path else _read(path) for path in files}
+        self.locks_changed = previous != files[self.lock_path]
+        return files, expected
 
-        with open(self.__path_profile ,'w') as profile:
-            profile.write(self.__profile_data)
+    def apply(self):
+        files, expected = self.prepare()
+        os.makedirs(self.__path_local_dir, mode=0o755, exist_ok=True)
+        for path, data in files.items():
+            if data != expected[path]:
+                path.parent.mkdir(mode=0o755, exist_ok=True, parents=True)
+                path.write_bytes(data)
 
 def _is_variant(value):
     variant_type = getattr(GLib, 'Variant', None)
