@@ -24,7 +24,7 @@ GPOA (GPO Applier for Linux) is a comprehensive facility to fetch, reinterpret a
 
 ## Packages
 
-Starting from version 0.15.0, the project is split into two RPM packages:
+Starting from version 0.16.0, the project is split into two RPM packages:
 
 | Package | Description |
 |---------|-------------|
@@ -37,40 +37,47 @@ CLI entry points, backends and GPT parsers remain under `gpoa/`.
 
 ## Features
 
-### Changes since 0.16.4-alt1
+### Changes for 0.16.5
 
-- **Standalone integration**: `ApplierPluginRunner` unifies built-in handlers and
-  installed plugins. Static Python discovery and catalog inspection do not import
-  plugins; explicit registrations remain optional.
-- **Selected-key batches**: route mixed keys after validating one source snapshot,
-  whole-branch requirements and dependencies. Reports retain routing and handler
-  results; preflight does not provide a transaction or automatic rollback.
-- **Independent status**: read-only OS observations are separate from configured
-  values and application results. Packaged checkers cover `control` and Machine
-  `certificates`; unsupported checks are not successful compliance. CA status
-  observes local trust and saved state, not repository/network availability.
-- **Explicit database paths**: storage and runners accept an absolute `db_path`,
-  including temporary binary dconf databases, without changing active profiles.
-  Named calls, key batches and status use the same selected source.
-- **Default profile inputs**: ordinary `gpoa` shares a fixed effective registry
-  snapshot across appliers and plugins, also with `--noupdate`. `profile` is the
-  default; `--registry-view=legacy` explicitly selects the compatibility path.
-  GPP/Preferences and explicit SDK sources are unchanged.
-  SDK runners opt in independently with `registry_profile=True`, capturing a
-  fresh effective profile per call and one shared snapshot per key batch.
-- **Failure reporting and safety**: retain application failure causes, reject
-  invalid user identities, and bound status execution and Control subprocesses.
-  Explicit activation is not authorization; `force` does not select a source.
-- **Practical fixes**: printer actions/endpoints, service preference decoding,
-  user-owned paths, UNC normalization, Windows macros/local SIDs, typed storage
-  writes, compilation errors, Polkit instance isolation and FreeIPA setup failures.
+- **Registry views and originals**: ordinary `gpoa` defaults to `profile`, adds
+  isolated `policy` inputs and retains explicit `legacy`. Supported Control,
+  GSettings and browser originals are captured once; previous management stays
+  in non-profile `dirty_gpoa*` databases. Restoration is not universal or a
+  transaction. Explicit SDK sources and GPP/Preferences keep their own semantics.
+- **GSettings safety**: missing schemas/keys are skipped without empty
+  publication. Machine schema/lock compilations are prepared before publication;
+  real failures preserve live files and fail the pass after independent handlers.
+  Only a verified empty, unlocked binary may gain its first original-state INI.
+- **Exact ALT branch filtering**: each GPO's Machine/User part is evaluated
+  independently using offline branch metadata. Base branches do not include
+  their ports. See [configuration and diagnostics](doc/gpo-branch-filter.md).
+- **APT configuration and Packages**: the separate Source plugin consumes
+  per-GPO source lists, vendor definitions and protocol permissions. Early
+  prerequisites gate Packages; User readiness checks never apply Machine Source.
+  Packages refreshes APT indexes before actions; Source readiness alone proves
+  neither network access nor signature acceptance.
+- **Packaged Certificates**: opt-in Machine CA trust and a read-only checker are
+  included in `gpoa-lib`; templates are in `admx-basealt`. Native ALT CA rows and
+  explicitly enabled Windows Machine Root mapping are supported. APT signing
+  keys and repository availability are outside this handler's scope.
+- **Domain retrieval and speed**: preferred Samba DCs, bounded discovery,
+  SID-based qualified names, failover on LDAP/SYSVOL version skew, complete
+  trusted-domain lists and verified Samba/FreeIPA snapshots. Local path macros
+  avoid DC discovery, SMB uses 64-KiB reads, and privileged profile-default
+  verification uses one batched libdconf worker. FreeIPA setup verifies host
+  credentials, the GPO API and Policy Master before CIFS setup/checks.
+- **Execution and diagnostics**: a privileged pass is serialized per Machine/UID.
+  D-Bus clients have a 600-second deadline per target without resending or
+  cancelling server work; the direct runner is unchanged. Multi-string policy
+  arrays retain order/types, literal script `%` is preserved, and optional
+  dictionary probes no longer log false parse errors or expose Source values.
 
 ### Core Functionality
 - **Multi-backend Support**: Samba, FreeIPA, and no-domain backends
 - **Policy Types**: Registry settings, files, folders, environment variables, scripts, services, and more
 - **Display Manager Integration**: LightDM, GDM, SDDM with background and theme support
 - **Plugin System**: Extensible architecture for custom policy types
-- **Targeting Filters**: 15 filter types (computer, domain, user, group, date, time, CPU, battery, disk, RAM, language, file, environment variable, IP range, MAC range)
+- **Targeting Filters**: Computer, domain, user, group, date, time, CPU, battery, disk, RAM, language, file, environment variable, IP range and MAC range
 - **Privilege Separation**: Secure execution with proper privilege contexts
 - **External API**: `StorageAdapter`, `StorageWriter`, `ApplierRunner`, `Result`, and `ApplierResult` for using gpoa-lib as a standalone library
 - **Standalone Plugins**: Automatic discovery from Python declarations, key-batch
@@ -81,7 +88,8 @@ CLI entry points, backends and GPT parsers remain under `gpoa/`.
 ### Supported Policy Areas
 - **System Configuration**: Control facilities, systemd units, environment variables, NTP, firewall
 - **Desktop Settings**: GSettings, KDE configuration
-- **Security**: Polkit policies, LAPS (Local Administrator Password Solution)
+- **Security**: Polkit policies, LAPS (Local Administrator Password Solution), opt-in system CA trust
+- **APT Repositories**: Source lists, signing-vendor definitions and protocol permissions (via the separate Source plugin)
 - **Network**: CIFS/autofs network shares
 - **Applications**: Firefox, Chromium, Thunderbird, Yandex Browser
 - **Files and Folders**: File deployment, folder redirection, INI file configuration
@@ -95,7 +103,7 @@ CLI entry points, backends and GPT parsers remain under `gpoa/`.
 - **No-domain Backend**: Local policy application
 
 ### Frontend System
-- **Policy Appliers**: 20 specialized modules for different policy types
+- **Policy Appliers**: Specialized handlers for the supported policy areas
 - **Plugin Framework**: Extensible plugin system with logging and translations
 - **Targeting Filters**: GPP preference-level targeting with caching
 
@@ -136,11 +144,16 @@ match. A direct `rpmbuild -ba gpupdate.spec` requires the matching
 `gpupdate-%version.tar` to have been prepared in RPM's source directory already.
 
 ### Dependencies
-- Python 3.8+
+- Python 3.9+ for the current sources
 - Samba client tools
 - FreeIPA client (optional)
 - Systemd
 - D-Bus
+
+The SDK's current `requires-python` metadata still says `>=3.8`; it is not a
+Python 3.8 compatibility guarantee. The code uses Python 3.9 APIs and runtime
+annotations. Distribution package dependencies and Certificates requirements
+are specified by `gpupdate.spec`.
 
 ## Usage
 
@@ -242,8 +255,9 @@ Missing or invalid profiles, corrupt existing layers, dconf diagnostics, timeout
 and oversized input fail without falling back to legacy mode. Absent optional
 system databases follow native dconf semantics. Profile capture is limited to
 30 seconds, 16 MiB of output per dconf command, 64 KiB of profile text and 64 MiB
-per validated system database. Root's user-override check runs one native default
-read per effective registry key; large profiles can reach the capture deadline.
+per validated system database. Root's user-override check reads all defaults in
+one bounded libdconf worker running with the target user's identity, under the
+same deadline and output limits.
 In profile mode, compilation failure stops the invocation rather than applying
 stale inputs. This does not roll back changes already made by earlier appliers
 if the final compilation fails.
@@ -518,7 +532,7 @@ gpupdate/
 │
 ├── gpoa_lib/
 │   └── gpoa_lib/               # Standalone library (gpoa-lib RPM)
-│       ├── frontend/           # 20 policy appliers
+│       ├── frontend/           # Policy applier implementations
 │       │   └── appliers/       # Individual applier implementations
 │       ├── frontend_plugins/   # Built-in plugin implementations
 │       ├── plugin/             # Plugin framework (base, manager, logging)
@@ -531,7 +545,7 @@ gpupdate/
 │       └── result.py           # Result type (ok/fail pattern)
 │
 ├── dist/                       # systemd units, polkit, PAM rules
-├── doc/                        # Man pages
+├── doc/                        # Man pages and feature guides
 ├── completions/                # Bash completion scripts
 ├── tools/                      # Auxiliary scripts
 ├── gpupdate.spec               # RPM spec (gpupdate + gpoa-lib subpackage)
@@ -606,6 +620,16 @@ See [подробности и проверку полных имён](doc/quali
 
 ### Execution and cached-policy results
 
+For root, no `--user` means Machine-only unless `--target USER` was explicitly
+requested: that request requires a valid `--user` and otherwise exits with code
+1 without applying Machine policy. An ordinary user can request only their own
+User target and the authorized Machine target.
+
+The D-Bus client allows 600 seconds per target, including discovery and reply.
+`ALL` attempts the available Machine/User targets sequentially even if the first
+fails. A timeout does not resend the request or cancel the server's `gpoa`;
+`--system` has no such client deadline. See [gpupdate(1)](doc/gpupdate.1).
+
 `gpupdate` maps failed direct child executions and nonzero oddjob replies to a
 nonzero exit status. Requested machine and user updates are attempted
 independently. Existing transport failure codes are retained; reported execution
@@ -619,8 +643,17 @@ harmless smoke test.
 `gpoa --noupdate` applies the selected target's cached policy without contacting
 the backend or saving a refreshed database. An unprivileged invocation applies
 only its own user-context settings. Existing apply-once markers are honoured;
-new markers are not persisted by this read-only-storage mode. Shortcut caches
-created before user-context metadata was recorded require a normal refresh.
+new markers are not persisted. This does not make the whole invocation
+read-only: root can still record clean originals and dirty history in `profile`
+or `policy`, and `profile` can create/migrate the standard UID profile. Appliers
+can rewrite generated outputs and locks; plugins also write their own state.
+Shortcut caches created before user-context metadata was recorded require a
+normal refresh.
+
+Privileged invocations hold one Machine/UID lock across retrieval, capture,
+both policy publications, appliers and late plugins. A second invocation for
+the same target fails after a five-second lock wait; different targets have
+separate locks. A timed-out client does not release a running server's lock.
 
 FreeIPA downloads are validated in separate immutable snapshot directories.
 A failed retrieval leaves the last accepted policy in place. Old snapshots are
