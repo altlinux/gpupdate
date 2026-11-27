@@ -168,8 +168,8 @@ class UserPolicyIdentityTests(unittest.TestCase):
         policies = [
             ('different-upn@trusted.test',
              {'Software/BaseALT/Policies/GPUpdate': {'AllowTrustUserPolicy': True}}),
-            (r'TRUSTED\user',
-             {'Software\\Policies\\Microsoft\\Windows\\System':
+             (r'TRUSTED\user',
+              {'Software/Policies/Microsoft/Windows/System':
               {'AllowX-ForestPolicy-and-RUP': True}}),
         ]
         for username, policy in policies:
@@ -188,6 +188,21 @@ class UserPolicyIdentityTests(unittest.TestCase):
                 self.assertEqual(self.refresh.call_args.args[0], 'dc.trusted.test')
         self.ads.assert_not_called()
         self.samdb.search.assert_not_called()
+
+    def test_machine_trust_consent_does_not_replace_the_user_snapshot(self):
+        user_policy = {'user data': {}}
+        self.idmap.side_effect = lambda name: {name: {'sid': TRUSTED_USER_SID}}
+
+        def read(uid=None, *, save_dconf_db=False, strict=False):
+            snapshot = {} if uid is None else user_policy
+            if save_dconf_db:
+                self.registry._dconf_db = snapshot
+            return snapshot
+
+        self.read_dconf.side_effect = read
+        self.assertEqual(self.credentials().update_gpos('user@trusted.test'), [])
+        self.assertIs(self.registry._dconf_db, user_policy)
+        self.assertEqual(self.read_dconf.call_args.kwargs, {'strict': True})
 
     def test_identity_ldap_failure_retries_on_the_next_configured_controller(self):
         accounts = self.samdb.search.return_value
