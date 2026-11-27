@@ -349,12 +349,16 @@ class Execution_check():
         marker_usage_path_branch = '{}\\{}%'.format(self.__hklm_branch, self.__marker_usage_path_key_name)
         self.extension_marker = storage.filter_hklm_entries(extension_marker_branch)
         self.marker_usage_path = storage.filter_hklm_entries(marker_usage_path_branch)
-        self.list_paths = []
-        self.list_markers = []
-        for marker in self.extension_marker:
-            self.list_markers.append(marker.data)
-        for usage_path in self.marker_usage_path:
-            self.list_paths.append(usage_path.data)
+        self.list_paths = self._strings(self.marker_usage_path)
+        self.list_markers = self._strings(self.extension_marker)
+
+    @staticmethod
+    def _strings(entries):
+        result = []
+        for entry in entries:
+            values = entry.data if isinstance(entry.data, (list, tuple)) else (entry.data,)
+            result.extend(value for value in values if isinstance(value, str))
+        return result
 
     def get_list_paths(self):
         return self.list_paths
