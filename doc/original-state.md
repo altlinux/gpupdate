@@ -38,10 +38,19 @@ After an interrupted publication, existing INI observations are compiled again,
 not recaptured from an already changed OS. There is no multi-file/OS transaction.
 Writers outside gpupdate do not share its lock; detected source changes abort.
 
+A pre-existing binary without INI sources can receive its first sources only
+when it matches a freshly compiled empty database, with no values or locks.
+Both empty formats (with or without an empty `.locks` table) are accepted.
+Nonempty, locked, corrupt or unverified source-less binaries are never rebuilt.
+A change to a verified empty binary before publication also aborts capture.
+
 A failed capture prevents construction/application of the affected handler.
 Independent handlers still run, and the invocation reports failure. A regular
 user may apply an already recorded original/dirty resource, but first capture
 into root-owned databases requires an administrator. Status does not capture.
+Blocked handlers report a bounded, safe reason in the result log and CLI error;
+their zero failed-item count does not mean that capture succeeded. Original
+values and arbitrary backend exception text are not included in that reason.
 New assignments are marked pending before capture. A failed or interrupted pass
 does not turn them into previous management; a modern retry can still capture
 the untouched original. Refresh in `profile` or `policy` to clear a pending
