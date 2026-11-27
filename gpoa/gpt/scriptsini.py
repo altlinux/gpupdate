@@ -30,7 +30,7 @@ def read_scripts(scripts_file):
     startup_scripts = {}
     shutdown_scripts = {}
 
-    config = configparser.ConfigParser()
+    config = configparser.ConfigParser(interpolation=None)
     with open(scripts_file, encoding='utf-16') as source:
         config.read_file(source)
     scripts_file_dir = os.path.dirname(scripts_file)
