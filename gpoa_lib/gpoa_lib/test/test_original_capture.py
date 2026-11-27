@@ -235,6 +235,26 @@ class OriginalCaptureTests(unittest.TestCase):
                                 Path(filename).write_text(json.dumps(changed))
         ''')
 
+    def test_invalid_browser_original_can_be_repaired_before_capture(self):
+        self.run_program('''
+            flag, branch, _ = BROWSERS['firefox']
+            flags[flag] = 1
+            target = Path('/tmp/browser.json')
+            resource = 'browser-file:' + str(target)
+            selected = view({settings: flags, branch: {'CurrentPolicy': 1}})
+            with patch.dict(BROWSERS, {'firefox': (flag, branch, ((str(target), ''),))}):
+                for invalid in ('{broken', '{"unrelated": {}}',
+                                '{"policies": {"Invalid/Key": true}}',
+                                '{"policies": {"Local": NaN}}'):
+                    target.write_text(invalid)
+                    assert 'firefox' in OriginalCapture(selected, store).capture()
+                    assert resource not in store.records()
+                target.write_text('{"policies": {"Local": true}}')
+                assert OriginalCapture(selected, store).capture() == {}
+                assert store.records()[resource]['status'] == 'saved'
+                assert branch + '/Local' in read_database('/etc/dconf/db/default')
+        ''')
+
     def test_gsettings_user_absence_is_not_the_machine_effective_value(self):
         self.run_program('''
             import os, subprocess
