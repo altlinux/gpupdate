@@ -31,7 +31,9 @@ import subprocess
 import sys
 
 from .applier_frontend import check_enabled, check_windows_mapping_enabled
-from ..storage.original_state import OriginalRequest, OriginalStateError, read_database
+from ..storage.original_state import (
+    OriginalRequest, OriginalStateError, original_state_error, read_database,
+)
 from ..storage.registry_profile import _identity
 from .gsettings_mapping import WINDOWS_GSETTINGS
 
@@ -393,7 +395,7 @@ class OriginalCapture:
                             self._completed_browser_objects.add(request.path.casefold())
             except Exception as exc:
                 # OS values, filenames and subprocess diagnostics can be secret.
-                self.failures[name] = 'Original-state capture failed: ' + type(exc).__name__
+                self.failures[name] = 'Original-state capture failed: ' + original_state_error(exc)
         return dict(self.failures)
 
     def completed_pending(self, paths):

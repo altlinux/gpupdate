@@ -39,7 +39,7 @@ from gpoa.plugin import plugin_manager
 from gpoa_lib.storage.branch_filter import (
     BranchFilterError, check_cached_branch,
 )
-from gpoa_lib.storage.original_state import CAPTURE_PENDING, CAPTURE_PENDING_KEY
+from gpoa_lib.storage.original_state import CAPTURE_PENDING, CAPTURE_PENDING_KEY, original_state_error
 from gpoa_lib.storage.policy_update_lock import PolicyUpdateBusy, policy_update_lock
 from gpoa_lib.util.timing import TimedExecution
 from messages import message_with_code
@@ -325,7 +325,7 @@ class gpoa_controller:
             except Exception as exc:
                 from gpoa_lib.frontend.original_state import SUPPORTED_HANDLERS
                 self._original_failures = dict.fromkeys(
-                    SUPPORTED_HANDLERS, 'Original-state storage unavailable: ' + type(exc).__name__)
+                    SUPPORTED_HANDLERS, 'Original-state storage unavailable: ' + original_state_error(exc))
             if self.policy_uid is not None and self.registry_view_mode == 'profile':
                 Dconf_registry.apply_template(self.policy_uid, preserve_existing=True)
 

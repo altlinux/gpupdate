@@ -106,16 +106,22 @@ class ApplicationPreflightError(RuntimeError):
     """Independent phases may finish, but the invocation must report failure."""
 
 
+def _policy_diagnostic(result):
+    # Arbitrary result.error strings can include policy values and paths.
+    detail = result.metadata.get('policy_diagnostic')
+    if result.status not in ('failed', 'partial') or not isinstance(detail, str) or not detail:
+        return None
+    return ''.join(char if char.isprintable() else ' ' for char in detail[:320])
+
+
 def _early_policy_diagnostics(results):
     lines = []
     for result in results:
-        # Arbitrary result.error strings can include policy values and paths.
-        detail = result.metadata.get('policy_diagnostic')
-        if result.status not in ('failed', 'partial') or not isinstance(detail, str) or not detail:
+        detail = _policy_diagnostic(result)
+        if not detail:
             continue
         label = result.name if isinstance(result.name, str) else 'Early plugin'
         name = ''.join(char for char in label[:80] if char.isprintable())
-        detail = ''.join(char if char.isprintable() else ' ' for char in detail[:320])
         line = f'{name}: {detail}'
         if line not in lines:
             lines.append(line)
@@ -129,7 +135,9 @@ class _BlockedApplier:
         self.name, self.detail = name, detail
 
     def apply(self):
-        return ApplierResult.failed(self.name, self.detail)
+        result = ApplierResult.failed(self.name, self.detail)
+        result.metadata.update(blocked=True, policy_diagnostic=self.detail)
+        return result
 
     admin_context_apply = apply
     user_context_apply = apply
@@ -236,6 +244,11 @@ class frontend_manager:
             }
             if elapsed is not None:
                 logdata['elapsed'] = round(elapsed, 3)
+            detail = _policy_diagnostic(apply_result)
+            if detail:
+                logdata['reason'] = detail
+            if apply_result.metadata.get('blocked') is True:
+                logdata['blocked'] = True
             log('I37', logdata)
 
     def _log_summary(self):
@@ -368,7 +381,12 @@ class frontend_manager:
         for diagnostic in diagnostics:
             print('Warning: ' + diagnostic, file=sys.stderr)
         if self.blocked_appliers:
-            raise ApplicationPreflightError('Original-state capture failed; affected handlers were not applied')
+            diagnostics = _early_policy_diagnostics(
+                result for result in self.results if result.metadata.get('blocked') is True)
+            message = 'Original-state capture failed; affected handlers were not applied'
+            if diagnostics:
+                message += '\n' + '\n'.join(diagnostics)
+            raise ApplicationPreflightError(message)
         if any(result.name in ('package', 'package_user') and result.status == 'failed'
                for result in self.results):
             raise ApplicationPreflightError('Packages failed')

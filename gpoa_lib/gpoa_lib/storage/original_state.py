@@ -48,6 +48,16 @@ class OriginalStateError(RuntimeError):
     """The affected handler must not change its resources."""
 
 
+def original_state_error(exc):
+    """Expose a known structural failure, never arbitrary OS observations."""
+    detail = type(exc).__name__
+    safe_reasons = ('Cannot extend a database without its INI sources',
+                    'Cannot verify an empty database without its INI sources')
+    if isinstance(exc, OriginalStateError) and str(exc) in safe_reasons:
+        detail += ': ' + str(exc)
+    return detail
+
+
 def _glib():
     import gi
     gi.require_version('GLib', '2.0')
