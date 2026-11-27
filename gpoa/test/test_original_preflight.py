@@ -159,6 +159,55 @@ class OriginalPreflightTests(TestCase):
         independent.apply.assert_called_once_with()
         self.assertEqual([r.status for r in manager.results], ['failed', 'applied'])
 
+    def test_blocked_gsettings_reports_the_safe_reason_without_faking_failed_items(self):
+        independent = Mock()
+        independent.apply.return_value = ApplierResult.applied('independent')
+        reason = ('Original-state capture failed: OriginalStateError: '
+                  'Cannot extend a database without its INI sources')
+        factory = Mock(side_effect=AssertionError('blocked GSettings was constructed'))
+
+        def initialize(manager):
+            manager.machine_appliers = {
+                'gsettings': manager._construct('gsettings', factory, manager.storage),
+                'independent': independent}
+
+        early = Mock(packages_ready=True, results=[])
+        with patch('frontend.frontend_manager.determine_username', return_value='fixture'), \
+                patch('frontend.frontend_manager.fs_file_cache'), \
+                patch.object(frontend_manager, '_init_machine_appliers', initialize), \
+                patch('frontend.frontend_manager.is_root', return_value=True), \
+                patch('frontend.frontend_manager.plugin_manager', return_value=early), \
+                patch('frontend.frontend_manager.log') as log:
+            manager = frontend_manager(None, True, registry_view=Mock(),
+                                       blocked_appliers={'gsettings': reason})
+            with self.assertRaises(ApplicationPreflightError) as failure:
+                manager.apply_parameters()
+        factory.assert_not_called()
+        independent.apply.assert_called_once_with()
+        self.assertIn(reason, str(failure.exception))
+        summary = next(call.args[1] for call in log.call_args_list
+                       if call.args[0] == 'I37' and call.args[1]['name'] == 'gsettings')
+        self.assertEqual(summary['status'], 'failed')
+        self.assertEqual(summary['failed'], 0)
+        self.assertIs(summary['blocked'], True)
+        self.assertEqual(summary['reason'], reason)
+
+    def test_result_log_excludes_arbitrary_errors_and_bounds_explicit_safe_reasons(self):
+        manager = frontend_manager.__new__(frontend_manager)
+        manager.results = []
+        result = ApplierResult.failed('gsettings', 'private-backend-detail')
+        with patch('frontend.frontend_manager.log') as log:
+            manager._collect_result('gsettings', result)
+        summary = log.call_args.args[1]
+        self.assertNotIn('reason', summary)
+        self.assertNotIn('private-backend-detail', str(summary))
+        result.metadata['policy_diagnostic'] = 'Safe\nreason\x1b' + 'x' * 500
+        with patch('frontend.frontend_manager.log') as log:
+            manager._collect_result('gsettings', result)
+        summary = log.call_args.args[1]
+        self.assertEqual(summary['reason'], 'Safe reason ' + 'x' * (320 - 12))
+        self.assertNotIn('private-backend-detail', str(summary))
+
     def test_early_infrastructure_failure_blocks_only_packages(self):
         independent, packages = Mock(), Mock()
         independent.apply.return_value = ApplierResult.applied('independent')
