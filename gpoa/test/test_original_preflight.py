@@ -89,6 +89,21 @@ class OriginalPreflightTests(TestCase):
                         manager.apply_parameters()
                 getattr(independent, method).assert_called_once_with()
 
+    def test_machine_gsettings_failure_is_reported_after_independent_appliers(self):
+        gsettings, independent = Mock(), Mock()
+        gsettings.apply.return_value = ApplierResult.failed('gsettings', 'compilation failed')
+        independent.apply.return_value = ApplierResult.applied('independent')
+        manager = frontend_manager.__new__(frontend_manager)
+        manager.is_machine, manager.username = True, 'fixture'
+        manager.results, manager.blocked_appliers = [], {}
+        manager.machine_appliers = {'gsettings': gsettings, 'independent': independent}
+        early = Mock(packages_ready=True, results=[])
+        with patch('frontend.frontend_manager.plugin_manager', return_value=early), \
+                patch('frontend.frontend_manager.is_root', return_value=True):
+            with self.assertRaisesRegex(ApplicationPreflightError, 'Machine GSettings failed'):
+                manager.apply_parameters()
+        independent.apply.assert_called_once_with()
+
     def test_failed_capture_does_not_construct_handler_and_independent_handler_runs(self):
         independent = Mock()
         independent.apply.return_value = ApplierResult.applied('independent')
