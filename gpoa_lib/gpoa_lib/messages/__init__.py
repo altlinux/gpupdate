@@ -466,10 +466,7 @@ _DEBUG_MESSAGES = {
 }
 
 _WARNING_MESSAGES = {
-    1: (
-        'Unable to perform gpupdate for non-existent user, '
-        'will update machine settings'
-    ),
+    1: 'Unable to perform a user policy update without a valid user',
     2: (
         'Current permissions does not allow to perform gpupdate for '
         'designated user. Will update current user settings'

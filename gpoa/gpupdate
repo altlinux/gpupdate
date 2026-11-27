@@ -117,12 +117,15 @@ def runner_factory(args, target):
         try:
             if args.user:
                 username = pwd.getpwnam(args.user).pw_name
+            elif target == 'USER':
+                log('W1', {'username': args.user})
+                return None
             else:
                 target = 'COMPUTER'
         except KeyError:
-            username = None
             logdata = {'username': args.user}
             log('W1', logdata)
+            return None
     else:
         # User may only perform gpupdate for machine (None) or
         # itself (os.getusername()).
