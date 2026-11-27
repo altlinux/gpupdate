@@ -33,6 +33,14 @@ may explicitly set `metadata['packages_ready']=False` for an unmet prerequisite.
 Configuration-only plugins may instead report `configuration_ready`; neither
 field exempts Packages from refreshing authenticated APT indexes before actions.
 
+An optional early plugin can reject individual rows without blocking Packages:
+return `status='partial'`, no `error`, no failed items, at least one skipped item
+and literal `metadata['optional_policy_skips']=True`, with no `packages_ready`
+field. This exception is for rejected input only, never execution or state
+failures. A required plugin still needs complete, error-free application.
+For a user-facing reason, set `policy_diagnostic` to a bounded, sanitized message;
+raw exception text, policy values and original settings may contain secrets.
+
 A required Machine-only plugin is never applied in a User pass. Declare a
 separate `create_status_checker` to opt into bounded, read-only Machine readiness
 observation. It receives the Machine snapshot, not User overrides. Machine and
