@@ -29,6 +29,9 @@ gpupdate \- Update Group Policy settings
 Requests retrieval and application of computer and user group policies through
 the configured backend. By default, privileged execution is delegated to
 \fBoddjobd\fR over D-Bus.
+The client waits up to 600 seconds per target, including connection and service
+discovery. It does not resend a timed-out request or stop server-side execution.
+This deadline does not apply to the direct \fB--system\fR runner.
 
 .B gpupdate
 operates on \fIcontrol framework\fR, \fIsystem-wide GSettings\fR,
@@ -64,7 +67,7 @@ the direct \fB--system\fR runner.
 Run \fBgpoa\fR directly instead of using oddjobd. Requires root.
 .
 .SS "EXIT CODES"
-Both requested targets are attempted even if one fails. When both fail,
+Both requested targets are attempted in order even if one fails. When both fail,
 the computer target's failure code takes precedence.
 .TP
 \fB0\fR
