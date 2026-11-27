@@ -1167,8 +1167,8 @@ msgstr "Не удалось прочитать базу машинных пол�
 # Debug_end
 
 # Warning
-msgid "Unable to perform gpupdate for non-existent user, will update machine settings"
-msgstr "Невозможно запустить gpupdate для несуществующего пользователя, будут обновлены настройки машины"
+msgid "Unable to perform a user policy update without a valid user"
+msgstr "Невозможно обновить политику без действительного имени пользователя"
 
 msgid "Current permissions does not allow to perform gpupdate for designated user. Will update current user settings"
 msgstr "Текущий уровень привилегий не позволяет выполнить gpupdate для указанного пользователя. Будут обновлены настройки текущего пользователя."
