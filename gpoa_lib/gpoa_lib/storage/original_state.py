@@ -63,14 +63,13 @@ def normalize_key(path):
     return path
 
 
-def read_database(path, *, missing_ok=False):
-    """Read every GVariant type; absence is not a read/decoding error."""
+def _read_database_table(path, *, missing_ok=False):
     path = Path(path)
     try:
         info = path.lstat()
     except FileNotFoundError:
         if missing_ok:
-            return {}
+            return None, None
         raise
     if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022:
         raise OriginalStateError('Untrusted original-state database')
@@ -82,6 +81,10 @@ def read_database(path, *, missing_ok=False):
         raise OriginalStateError('Original-state database exceeds size limit')
     GLib, Gvdb = _glib()
     table = Gvdb.Table.new_from_bytes(GLib.Bytes.new(content), False)
+    return table, content
+
+
+def _table_values(table):
     result = {}
     for name in table.get_names():
         value = table.get_value(name)
@@ -91,6 +94,12 @@ def read_database(path, *, missing_ok=False):
                 raise OriginalStateError('Ambiguous original-state key')
             result[key] = value
     return result
+
+
+def read_database(path, *, missing_ok=False):
+    """Read every GVariant type; absence is not a read/decoding error."""
+    table, _ = _read_database_table(path, missing_ok=missing_ok)
+    return {} if table is None else _table_values(table)
 
 
 def previous_keys(data):
@@ -208,18 +217,34 @@ class OriginalStateStore:
 
     def _load(self, stage):
         sources, values, compiled = {}, {}, {}
+        empty_binaries = {}
         for name in self.names:
             sources[name] = self._sources(name)
             binary = self.directory / name
+            table, content = None, None
+            existing = {}
             if binary.exists() or binary.is_symlink():
-                read_database(binary)  # A corrupt binary is not an empty database.
-            if not sources[name] and binary.exists():
-                values[name] = read_database(binary)
-                compiled[name] = None
+                table, content = _read_database_table(binary)
+                existing = _table_values(table)
+            if not sources[name] and table is not None:
+                locks = table.get_table('.locks')
+                if existing or (locks is not None and locks.get_names()):
+                    values[name] = existing
+                    compiled[name] = None
+                else:
+                    # An empty dconf update can leave a binary before there
+                    # are any INI sources, with or without an empty lock table.
+                    # GVDB can also read a truncated table as empty: verify
+                    # the complete file against a freshly compiled empty DB.
+                    empty_sources = {} if locks is None else {'locks/gpupdate': b''}
+                    compiled[name], values[name] = self._compile(stage, name, empty_sources)
+                    if compiled[name].read_bytes() != content:
+                        raise OriginalStateError('Cannot verify an empty database without its INI sources')
+                    empty_binaries[name] = content
             else:
                 compiled[name], values[name] = self._compile(stage, name, sources[name])
             self._index(values[name])
-        return sources, values, compiled
+        return sources, values, compiled, empty_binaries
 
     @staticmethod
     def _record_key(resource):
@@ -316,7 +341,7 @@ class OriginalStateStore:
                 root = Path(temporary)
                 old = root / 'old'
                 old.mkdir()
-                sources, values, compiled = self._load(old)
+                sources, values, compiled, empty_binaries = self._load(old)
                 additions, result = operation(values)
                 prepared = dict(sources)
                 new = root / 'new'
@@ -332,6 +357,12 @@ class OriginalStateStore:
                 for name in self.names:
                     if self._sources(name) != sources[name]:
                         raise OriginalStateError('Concurrent original-state source change')
+                for name, original in empty_binaries.items():
+                    binary = self.directory / name
+                    self._check(binary)
+                    with binary.open('rb') as stream:
+                        if stream.read(len(original) + 1) != original:
+                            raise OriginalStateError('Concurrent original-state database change')
                 # Publish sources first. Recovery compiles these exact observations;
                 # it never recaptures an OS resource after an interrupted publish.
                 for name in self.names:
