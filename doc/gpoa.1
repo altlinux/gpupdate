@@ -50,6 +50,13 @@ the backend or saving a refreshed policy database. Settings can still change;
 this is not a dry-run. Existing apply-once markers are honoured, but new markers
 are not persisted. An unprivileged invocation is limited to its own user target
 and uses cached application automatically.
+.PP
+This skips backend retrieval and the controller's refreshed policy-snapshot
+publications, not all storage writes.
+In \fBprofile\fP and \fBpolicy\fP modes, root can still capture clean originals
+and dirty history. Profile mode can create or migrate the standard UID profile.
+Appliers can rewrite generated outputs and locks; plugins also write their own
+state. OS settings can still change.
 .TP
 \fB--noplugins\fP
 Don't run plugins.
@@ -113,8 +120,8 @@ Missing/invalid profiles, corrupt existing layers, diagnostics, timeouts and
 oversized input fail without legacy fallback. Missing optional system databases
 follow native dconf semantics. Capture limits are 30 seconds, 16 MiB of output
 per dconf command, 64 KiB of profile text and 64 MiB per validated system database.
-Root's user-override check runs one default read per effective registry key;
-large profiles can reach the deadline.
+Root's user-override check reads all defaults in one bounded libdconf worker
+with the target user's identity, under the same deadline and output limits.
 .PP
 Compilation errors stop profile-mode execution before subsequent appliers or
 plugins. Failure of the final compilation does not roll back earlier applier
@@ -140,9 +147,25 @@ Chromium and Yandex Browser. Other handlers retain their existing lifecycle;
 universal reversible application is not provided. First capture into root-owned
 databases requires an administrator.
 .PP
+A binary without INI sources can receive its first sources only when it
+matches a freshly compiled empty database with no values or locks. Nonempty,
+locked, corrupt or unverified source-less databases are never rebuilt.
+Blocked handlers report a safe reason; zero failed items do not imply success.
+.PP
+Uninstalled GSettings schemas or missing keys are skipped, without processing
+their locks or publishing empty outputs. Unsupported entries in an existing
+Machine override still fail closed rather than being silently discarded.
+.PP
 If an ALT mandatory profile prevents an unprivileged isolated policy-only view,
 the invocation fails and must be run as an administrator. It never falls back
 to the full profile.
+.
+.SH "CONCURRENT EXECUTION"
+Privileged invocations serialize the complete pass for Machine or the selected
+UID, including retrieval, original capture, both policy publications, appliers
+and late plugins. A second invocation for the same target fails after a
+five-second lock wait. Different targets use separate locks. A D-Bus client
+timeout does not cancel server execution or release its lock.
 .
 .SH FILES
 \fB/etc/gpupdate/gpupdate.ini\fR selects the backend, local-policy template and
