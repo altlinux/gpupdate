@@ -37,7 +37,7 @@ import samba.gpo
 
 try:
     from samba import gpclass as samba_gp
-    from samba.gpclass import check_refresh_gpo_list, get_dc_hostname
+    from samba.gpclass import check_refresh_gpo_list, get_dc_hostname, get_gpo_list
 except ImportError:
     from samba.gp import gpclass as samba_gp
     from samba.gp.gpclass import get_dc_hostname, check_refresh_gpo_list, get_gpo_list
@@ -56,6 +56,7 @@ from .logging import log
 from .samba import smbopts
 from .samba_gpt import StaleGptError, refresh_gpt_snapshots, relative_gpt_path
 from .sid import get_sid
+from .trusted_gpo_list import get_trusted_user_gpos
 from .util import get_uid_by_username
 from .windows_vars import get_kerberos_domain_info
 from gpoa_lib.util.dc_lookup import lookup_dc
@@ -292,7 +293,10 @@ class smbcreds (smbopts):
         samdb = SamDB(url='ldap://{}'.format(server), session_info=system_session(),
                       credentials=self.creds, lp=self.lp)
         identity = resolve_account(samdb, username, account_sid)
-        gpos = get_gpo_list(server, self.creds, self.lp, identity.sam_account_name)
+        if self.strict_policy_retrieval:
+            gpos = get_trusted_user_gpos(samdb, self.lp, identity.dn, samba_gp)
+        else:
+            gpos = get_gpo_list(server, self.creds, self.lp, identity.sam_account_name)
         log('I12', {'username': username})
         self.process_gpos(gpos, username, dconf_dict)
         return _GpoResult(gpos, server, trusted=True)

@@ -46,6 +46,7 @@ class AdIdentity:
     sid: str
     domain_sid: str
     sam_account_name: str
+    dn: object = None
 
 
 def resolve_account(samdb, username, sid):
@@ -70,4 +71,4 @@ def resolve_account(samdb, username, sid):
             raise ValueError('Account identity mismatch')
     except (KeyError, ValueError, TypeError, RuntimeError) as exc:
         raise AccountIdentityError('Invalid AD account attributes for SID {}'.format(sid)) from exc
-    return AdIdentity(username, sid, domain_sid, sam_name)
+    return AdIdentity(username, sid, domain_sid, sam_name, getattr(account, 'dn', None))
