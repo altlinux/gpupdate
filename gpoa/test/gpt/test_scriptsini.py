@@ -55,6 +55,14 @@ class LocalScriptsTest(unittest.TestCase):
             install_script(script, str(destination), '700')
             self.assertEqual(list(destination.iterdir()), [])
 
+    def test_ini_percent_signs_are_literal_script_parameters(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ini = Path(directory) / 'Scripts.ini'
+            args = '--progress=50% %USERNAME% %%'
+            ini.write_text(f'[Startup]\n0CmdLine=fixture.sh\n0Parameters={args}\n', encoding='utf-16')
+            scripts = read_scripts(str(ini)).get_startup_scripts()
+            self.assertEqual([script.args for script in scripts], [args])
+
     def test_unc_is_not_interpreted_as_a_local_absolute_path(self):
         with patch('gpt.scriptsini.os.path.isfile', return_value=False):
             script = Script('Startup', '/cache/GPO', '//server/share/test.sh')
