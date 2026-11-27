@@ -21,6 +21,8 @@ of that DER certificate. Transporting the pinned public certificate inline in
 `Registry.pol` avoids a separate network read and any trust bootstrap loop.
 Keys, bundles, URLs and non-CA certificates are not supported. Verify the
 fingerprint through an independent trusted channel before saving the GPO.
+The effective policy supports at most 32 distinct CA anchors, with no more than
+4096 DER bytes per certificate.
 
 The plugin owns only `gpupdate-ca-*.crt` files recorded in SDK state. Existing
 files are never adopted. Multiple GPOs can retain the same certificate; when
