@@ -43,6 +43,8 @@ systems connected to AD domain.
 Without \fB--user\fR, root requests computer policy only. A regular user can
 request computer policy and their own user policy, subject to system authorization;
 only root may select another user.
+An explicit root \fB--target USER\fR request without a valid \fB--user\fR exits
+with code 1 and never falls back to computer policy.
 .
 .SS Options
 .TP
@@ -54,7 +56,8 @@ Run \fBgpupdate\fP for \fIusername\fP.
 .TP
 \fB-t\fP, \fB--target\fP \fIALL|USER|COMPUTER\fR
 Select the requested policy target. The default is \fBALL\fR; root without
-\fB--user\fR is restricted to the computer target.
+\fB--user\fR is restricted to the computer target, except that an explicit
+\fBUSER\fR request is rejected instead of being retargeted.
 .TP
 \fB-l\fP, \fB--loglevel\fP \fIlevel\fR
 Set logging verbosity. The default is 5.
@@ -72,6 +75,9 @@ the computer target's failure code takes precedence.
 .TP
 \fB0\fR
 Application exited successfully.
+For D-Bus delegation, this is only the installed oddjob helper's reported status.
+Some helpers do not forward the child exit code; zero alone does not prove that
+\fBgpoa\fR succeeded. The client deadline also cannot cancel that server process.
 .TP
 \fB1\fR
 No runner is able to start \fBgpoa\fR.
