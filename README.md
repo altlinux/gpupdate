@@ -150,10 +150,9 @@ match. A direct `rpmbuild -ba gpupdate.spec` requires the matching
 - Systemd
 - D-Bus
 
-The SDK's current `requires-python` metadata still says `>=3.8`; it is not a
-Python 3.8 compatibility guarantee. The code uses Python 3.9 APIs and runtime
-annotations. Distribution package dependencies and Certificates requirements
-are specified by `gpupdate.spec`.
+The SDK's `requires-python` metadata declares `>=3.9`, matching the Python 3.9
+APIs and runtime annotations used by the code. Distribution package dependencies
+and Certificates requirements are specified by `gpupdate.spec`.
 
 ## Usage
 
