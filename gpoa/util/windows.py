@@ -54,7 +54,7 @@ from .ad_identity import AccountIdentityError, account_domain_sid, resolve_accou
 from .exceptions import GetGPOListFail
 from .logging import log
 from .samba import smbopts
-from .samba_gpt import refresh_gpt_snapshots, relative_gpt_path
+from .samba_gpt import StaleGptError, refresh_gpt_snapshots, relative_gpt_path
 from .sid import get_sid
 from .util import get_uid_by_username
 from .windows_vars import get_kerberos_domain_info
@@ -384,7 +384,7 @@ class smbcreds (smbopts):
                 self._refresh_gpos(result.server, result.gpos)
                 log('D50', logdata)
                 return result.gpos
-            except (GetGPOListFail, NTSTATUSError, OSError, ldb.LdbError) as exc:
+            except (GetGPOListFail, NTSTATUSError, OSError, ldb.LdbError, StaleGptError) as exc:
                 if result is not None and result.trusted:
                     raise  # Machine-domain DC failover cannot repair a trusted-domain failure.
                 logdata['error_type'] = type(exc).__name__

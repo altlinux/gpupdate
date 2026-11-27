@@ -30,6 +30,10 @@ from samba.credentials import SMB_SIGNING_REQUIRED
 from samba.gpo import gpo_get_sysvol_gpt_version
 
 
+class StaleGptError(ValueError):
+    """The selected controller has not replicated the listed GPT version."""
+
+
 def relative_gpt_path(samba_gp, path):
     relative = Path(samba_gp.check_safe_path(path))
     if relative.is_absolute() or len(relative.parts) < 2 or '..' in relative.parts:
@@ -105,7 +109,7 @@ def refresh_gpt_snapshots(samba_gp, server, lp, creds, requests):
                 samba_gp.cache_gpo_dir(connection, str(stage), str(relative))
                 path = stage / str(relative).upper()
                 if int(gpo_get_sysvol_gpt_version(str(path))[1]) != version:
-                    raise ValueError('SYSVOL GPT version does not match the GPO list')
+                    raise StaleGptError('SYSVOL GPT version does not match the GPO list')
                 receipt = [version, _inventory(path)]
                 (stage / 'manifest.json').write_text(json.dumps(receipt), encoding='utf-8')
             snapshots[key] = str(path)
