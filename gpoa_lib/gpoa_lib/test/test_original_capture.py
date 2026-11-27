@@ -69,6 +69,25 @@ class OriginalCaptureTests(unittest.TestCase):
             assert restored.get_key_value(branch + '/example') == 'original'
         ''')
 
+    def test_disabled_control_does_not_complete_a_pending_first_assignment(self):
+        self.run_program('''
+            branch = 'Software/BaseALT/Policies/Control'
+            pending = (branch + '/example').casefold()
+            data = {settings: flags, branch: {'example': 'requested'}}
+            with patch('gpoa_lib.frontend.original_state.read_control',
+                       return_value=GLib.Variant('s', 'actual')) as read:
+                capture = OriginalCapture(view(data), store)
+                assert capture.capture() == {}
+                assert capture.completed_pending([pending]) == set()
+                read.assert_not_called()
+                flags['ControlApplier'] = 1
+                capture = OriginalCapture(view(data), store)
+                assert capture.capture() == {}
+                assert capture.completed_pending([pending]) == {pending}
+                read.assert_called_once_with('example')
+            assert read_database('/etc/dconf/db/default')[branch + '/example'].unpack() == 'actual'
+        ''')
+
     def test_disabled_control_does_not_observe_or_capture_resources(self):
         self.run_program('''
             selected = view({settings: flags, 'Software/BaseALT/Policies/Control': {'example': 1}})

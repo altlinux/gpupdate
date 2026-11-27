@@ -163,3 +163,28 @@ done = run_cli('--nodomain', '--registry-view=profile')
 assert done.returncode == 0, done.stdout + done.stderr
 assert Path('/tmp/control-state').read_text().strip() == 'disabled'
 ''')
+
+    def test_enabling_a_previous_assignment_captures_its_untouched_original(self):
+        self.run_program('''
+from gpoa_lib.storage.original_state import CAPTURE_PENDING, CAPTURE_PENDING_KEY
+pending = CAPTURE_PENDING + '/' + CAPTURE_PENDING_KEY
+key = control_branch + '/example'
+flags['ControlApplier'] = 0
+write_policy(True)
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+assert key.casefold() in read_database('/etc/dconf/db/policy')[pending].unpack()
+assert Path('/tmp/control-state').read_text().strip() == 'disabled'
+flags['ControlApplier'] = 1
+write_policy(True)
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+assert pending not in read_database('/etc/dconf/db/policy')
+assert key not in read_database('/etc/dconf/db/dirty_gpoa')
+assert read_database('/etc/dconf/db/default')[key].unpack() == 'disabled'
+assert Path('/tmp/control-state').read_text().strip() == 'enabled'
+write_policy(False)
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+assert Path('/tmp/control-state').read_text().strip() == 'disabled'
+''')
