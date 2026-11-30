@@ -60,6 +60,15 @@ absence for the full target. A resource used by a full domain pass cannot later 
 released merely by a local-only snapshot. Machine and each validated UID have
 separate state and policy-update locks.
 
+Full accepted domain membership promotes an existing local capture to domain
+ownership even when its handler is disabled, without rereading the OS or changing
+the original/capture ID. Before a partial local refresh replaces the cache, the
+CLI finishes any such transition recorded in the last complete domain manifest.
+With local captures outstanding, an unreadable or invalid prior manifest requires
+a complete refresh; foreign cache fragments cannot establish domain ownership.
+A read-only cached User pass must wait for administrative promotion rather than
+apply a domain assignment with a still-local ownership record.
+
 `Previous` is retained for existing GPP/CIFS consumers; it is not a prerequisite
 for the new planner and is never an original-state source. New pending-capture
 diagnostics distinguish disabled/unavailable inputs from completed observations.
@@ -88,6 +97,10 @@ with a read-only POSIX ACL for that UID; other UIDs have no access. First captur
 state acknowledgement and restoration of CLI private state require an
 administrator. A user can apply a cached assignment whose original is already
 recorded, but cannot modify the baseline. Missing ACL support fails closed.
+Service parents provide search access independently of the process umask. Writes
+also repair missing search bits on known service parents left by earlier
+initialization, without relaxing the private Machine/UID leaves or changing
+arbitrary existing ancestors.
 
 Initialization and updates use private staging, compiler checks, fsync and atomic
 replacement under a bounded per-context file lock. Reading does not create state.
@@ -124,6 +137,10 @@ GSettings retains unrelated override keys, independent override files and locks.
 Restoration preserves configuration semantics, not JSON/INI formatting or the
 absence of an empty aggregate file. Invalid or unsupported shared data fails
 closed rather than being silently discarded.
+Machine override publication guards the same bytes used for the merge: a
+concurrent administrator edit rejects publication rather than losing that edit.
+Restoring an already absent key/section is a no-op, so acknowledgement retries
+also work after the last managed override section has disappeared.
 
 Uninstalled GSettings schemas/keys are skipped without empty publication or
 processing their locks. A pending restoration whose original schema/key is no
