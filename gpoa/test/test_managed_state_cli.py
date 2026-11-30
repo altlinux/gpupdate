@@ -257,6 +257,47 @@ assert read_json() == {'Change': {'nested': [False, None, 42]}, 'Keep': 'later e
 assert OriginalStateStore().records() == {}
 ''', binds=('--bind', files, parent))
 
+    def test_machine_absence_restore_retries_after_state_acknowledgement_failure(self):
+        with tempfile.TemporaryDirectory() as schemas:
+            self.run_program('''
+schemas = Path('/usr/share/glib-2.0/schemas')
+(schemas / 'fixture.gschema.xml').write_text(
+    '<schemalist><schema id="org.example.Test" path="/fixture/">'
+    '<key name="text" type="s"><default>"factory"</default></key>'
+    '</schema></schemalist>')
+subprocess.run(['/usr/bin/glib-compile-schemas', '--strict', str(schemas)], check=True)
+flags.update(ControlApplier=0, GSettingsApplier=1)
+write_policy(None, [('Software/BaseALT/Policies/gsettings', 'org.example.Test.text', 1, 'managed')])
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+store = OriginalStateStore()
+original = store.records()['gsettings:org.example.test:text']
+CLI_IN_NAMESPACE = CLI_IN_NAMESPACE.replace('with patch.object(Path,', """
+replace = os.replace
+def fail_state_acknowledgement(source, target):
+    if (Path(target) == Path('/var/lib/gpupdate/original-state/machine/state.gvdb')
+            and Path('/tmp/fail-state-acknowledgement').exists()):
+        raise OSError('injected state publication failure')
+    return replace(source, target)
+os.replace = fail_state_acknowledgement
+with patch.object(Path,""")
+def run_cli(*arguments):
+    return subprocess.run([sys.executable, '-B', '-c', CLI_IN_NAMESPACE, str(cli), *arguments],
+        env=env, capture_output=True, text=True, timeout=15)
+fault = Path('/tmp/fail-state-acknowledgement'); fault.touch()
+write_policy(None)
+done = run_cli('--nodomain')
+assert done.returncode != 0, done.stdout + done.stderr
+override = schemas / 'zzz_policy.gschema.override'
+assert override.read_text().strip() == ''
+assert store.records() == {'gsettings:org.example.test:text': original}
+fault.unlink()
+done = run_cli('--noupdate')
+assert done.returncode == 0, done.stdout + done.stderr
+assert override.read_text().strip() == ''
+assert store.records() == {}
+''', binds=('--bind', schemas, '/usr/share/glib-2.0/schemas'))
+
     def test_partial_local_gsettings_pass_preserves_domain_state_and_lock(self):
         with tempfile.TemporaryDirectory() as schemas:
             self.run_program('''
