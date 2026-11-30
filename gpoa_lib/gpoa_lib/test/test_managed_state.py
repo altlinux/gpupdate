@@ -84,3 +84,87 @@ class ManagedProfileTests(unittest.TestCase):
             stale = view({**configuration, 'Previous/' + CONTROL: {'example': 'enabled'}})
             self.assertEqual(OriginalCapture(stale, store).capture(), {})
             self.assertIsNone(stale.get_key_value(CONTROL + '/example'))
+
+
+class ManagedUserSettingsTests(unittest.TestCase):
+    def test_machine_dependency_without_manifest_cannot_expand_a_scoped_user_view(self):
+        native.StorageWriterNativeTests.run_program(self, '''
+from gpoa_lib.storage.registry_profile import RegistryProfileView
+from gpoa_lib.storage.dconf_registry import Dconf_registry
+from gpoa_lib.storage.managed_scope import with_assignment_manifest
+StorageWriter('policy').write({'Software/Example': {'Foreign': 'not a GPO assignment'}}).compile()
+StorageWriter('policy', uid=1001).write(with_assignment_manifest({})).compile()
+class Profile(RegistryProfileView):
+    @staticmethod
+    def _read(uid, **options):
+        return {'Software/Example': {'Foreign': 'not a GPO assignment'}}
+view = Profile(Dconf_registry, 1001, contextual=True, managed={})
+try:
+    view.get_policy_data()
+except ValueError:
+    pass
+else:
+    raise AssertionError('Machine membership was inferred from arbitrary policy fragments')
+''', private_state=True)
+
+    def test_user_settings_restore_typed_values_and_absence_with_resource_receipts(self):
+        native.StorageWriterNativeTests.run_program(self, '''
+import os, subprocess
+from pathlib import Path
+schemas = Path('/tmp/user-schemas'); schemas.mkdir()
+(schemas / 'fixture.gschema.xml').write_text(
+    '<schemalist><schema id="org.example.Test" path="/fixture/">'
+    '<key name="saved" type="as"><default>[]</default></key>'
+    '<key name="absent" type="s"><default>"factory"</default></key>'
+    '</schema></schemalist>')
+subprocess.run(['/usr/bin/glib-compile-schemas', str(schemas)], check=True)
+os.environ.update(GSETTINGS_SCHEMA_DIR=str(schemas), GSETTINGS_BACKEND='memory')
+from gi.repository import GLib, Gio
+from gpoa_lib.storage.original_state import OriginalStateStore, OriginalRequest
+from gpoa_lib.storage.registry_profile import RegistryProfileView
+from gpoa_lib.frontend.original_state import OriginalCapture, GSETTINGS
+from gpoa_lib.frontend.gsettings_applier import gsettings_applier_user
+class Profile(RegistryProfileView):
+    @staticmethod
+    def _read(uid, **options):
+        return {'Software/BaseALT/Policies/GPUpdate': {'GSettingsApplierUser': 1}}
+uid = os.geteuid() or 65534
+store = OriginalStateStore(uid)
+store.capture([OriginalRequest(GSETTINGS + '/org.example.Test.' + key,
+    'gsettings:org.example.test:' + key, lambda value=value: value)
+    for key, value in [('saved', GLib.Variant('as', ['007'])), ('absent', None)]])
+settings = Gio.Settings(schema='org.example.Test')
+assert settings.set_strv('saved', ['managed'])
+assert settings.set_string('absent', 'managed')
+view = Profile(StorageAdapter(data={}), managed={})
+capture = OriginalCapture(view, store, uid=uid)
+assert capture.capture() == {}, capture.failures
+applier = gsettings_applier_user(view, None, 'fixture')
+applier.original_resets = capture.user_resets()
+result = applier.user_context_apply()
+assert result.status == 'applied', result
+assert settings.get_user_value('saved').equal(GLib.Variant('as', ['007']))
+assert settings.get_user_value('absent') is None
+assert {item.key for item in result.items if item.action == 'restore' and item.result == 'success'} == {
+    'gsettings:org.example.test:saved', 'gsettings:org.example.test:absent'}, result.items
+capture.finish([result])
+assert store.records() == {}
+''', private_state=True)
+
+    def test_handler_exit_without_resource_confirmation_cannot_forget_an_original(self):
+        flags = dict.fromkeys(('ControlApplier', 'GSettingsApplier', 'FirefoxApplier',
+                               'ThunderbirdApplier', 'ChromiumApplier', 'YandexBrowserApplier'), 0)
+        flags['ControlApplier'] = 1
+        class Profile(RegistryProfileView):
+            @staticmethod
+            def _read(uid, **options):
+                return {'Software/BaseALT/Policies/GPUpdate': flags}
+        with tempfile.TemporaryDirectory() as directory:
+            store = OriginalStateStore(directory=directory)
+            store.capture([OriginalRequest(CONTROL + '/example', 'control:example',
+                                           lambda: GLib.Variant('s', 'disabled'))])
+            view = Profile(StorageAdapter(data={}), managed={})
+            restore = OriginalCapture(view, store)
+            self.assertEqual(restore.capture(), {})
+            restore.finish([ApplierResult.applied('control')])
+            self.assertIn('control:example', store.records())
