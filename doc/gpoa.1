@@ -63,8 +63,10 @@ Don't run plugins.
 .TP
 \fB--registry-view=\fIMODE\fP
 Select registry inputs: \fBprofile\fP (the default), \fBpolicy\fP, or \fBlegacy\fP.
-Policy mode reads only policy for Machine, and policy plus policy<UID> for User.
-It excludes user, local, distr, default and dirty databases.
+Policy mode reads values only from policy for Machine, and policy plus policy<UID>
+for User. It excludes user, local, distr and default layers as value sources.
+Both modern modes select targets from the current accepted GPO assignments and
+explicitly restore withdrawn supported resources from private state.
 The command-line option overrides \fBregistry-view\fP in the \fB[gpoa]\fP
 section of \fB/etc/gpupdate/gpupdate.ini\fP. Without a command-line override,
 invalid configured modes are errors.
@@ -90,16 +92,18 @@ settings and is not a dry-run.
 .PP
 Machine registry parameters use \fB/etc/dconf/profile/system\fP; user parameters
 use \fB/run/dconf/user/<UID>\fP. The system profile must already exist. Root uses
-the existing template generator to create/migrate standard user profiles, adding
-default<UID> before and after default. Custom runtime profiles are not silently
+the existing template generator to create standard user profiles without adding
+original-state layers. Custom runtime profiles are not silently
 replaced. Other layer order and repeated entries are preserved.
 Supported entries are \fBsystem-db:\fP and, for user profiles, an optional
 leading \fBuser-db:\fP. Native dconf resolves priorities and locks.
 .PP
 Registry values under \fB/Software/\fP and \fB/SOFTWARE/\fP retain their native
-types. After compilation/cached-policy loading and original-state publication,
-built-in appliers and plugins share the final registry snapshot through the
-final policy save; merged values do not replace the writable policy dictionary.
+types. Current GPO assignments and supported resource aliases select targets;
+profile-only keys do not add unrelated work. After compilation/cached loading,
+built-in appliers and plugins use a fixed current snapshot through the final
+save. Private restore inputs are excluded from plugin assignments; effective
+values do not replace the writable policy dictionary.
 .PP
 GPP/Preferences are not merged. The
 \fBSoftware/BaseALT/Policies/Preferences\fP and
@@ -128,33 +132,38 @@ plugins. Failure of the final compilation does not roll back earlier applier
 changes.
 .
 .SH "ORIGINAL SETTINGS"
-Supported CLI handlers save missing OS originals once to
-\fB/etc/dconf/db/default.d/gpupdate.ini\fP or
-\fB/etc/dconf/db/default<UID>.d/gpupdate.ini\fP. Existing keys are not replaced.
-Previously managed keys without clean originals are retained in
-\fBdirty_gpoa\fP or \fBdirty_gpoa<UID>\fP, never included in a profile.
-Old policy/Previous history is frozen before replacement. It is not a complete
-historical journal and cannot reconstruct settings managed before retained history.
+Supported CLI handlers save originals once per management period in
+\fB/var/lib/gpupdate/original-state/machine/state.gvdb\fP or
+\fB/var/lib/gpupdate/original-state/users/<UID>/state.gvdb\fP.
+These root-owned private databases are not profile layers. Per-UID POSIX ACLs
+grant that UID read access, not write access or access to other UIDs' state.
+The original is saved before the handler's first potential change and is not
+replaced when the GPO value changes.
 .PP
 Capture failure prevents changes by the affected handler while independent
-handlers continue. Clean originals are active recurring profile fallback inputs,
-not passive backups; they can replace later manual changes after policy removal.
-Explicit policy-only execution does not apply them. Legacy execution and
-standalone SDK defaults do not implicitly enable this capture mechanism.
+handlers continue. An accepted withdrawal explicitly restores the resource;
+only confirmed restoration removes the record. Errors retain state for retry,
+independently of Previous. Later manual edits are not recurring restore inputs;
+reassignment captures a new original. Legacy execution and standalone SDK
+defaults do not implicitly enable this lifecycle. There is no OS/state
+transaction or exactly-once guarantee: a restore can repeat if acknowledgement fails.
 .PP
 New readers cover Control, GSettings Machine/User, Firefox, Thunderbird,
 Chromium and Yandex Browser. Other handlers retain their existing lifecycle;
-universal reversible application is not provided. First capture into root-owned
-databases requires an administrator.
+universal reversible application is not provided. First capture, restoration and
+state acknowledgement require an administrator. Source and Certificates keep
+their separate journals. Distribution default layers are not rewritten and no
+migration from the unpublished default/dirty format is provided.
 .PP
-A binary without INI sources can receive its first sources only when it
-matches a freshly compiled empty database with no values or locks. Nonempty,
-locked, corrupt or unverified source-less databases are never rebuilt.
+Cached modern execution requires the assignment manifest saved by a modern
+refresh. A corrupt/unavailable cache or failed/partial retrieval is not policy
+withdrawal. An explicit local-only pass does not establish domain-policy absence.
 Blocked handlers report a safe reason; zero failed items do not imply success.
 .PP
 Uninstalled GSettings schemas or missing keys are skipped, without processing
-their locks or publishing empty outputs. Unsupported entries in an existing
-Machine override still fail closed rather than being silently discarded.
+their locks or publishing empty outputs. A restore requiring a missing original
+schema/key stays recorded for retry. Unrelated Machine override keys and locks
+and browser JSON neighbours are preserved rather than silently discarded.
 .PP
 If an ALT mandatory profile prevents an unprivileged isolated policy-only view,
 the invocation fails and must be run as an administrator. It never falls back
