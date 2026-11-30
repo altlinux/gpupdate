@@ -12,6 +12,7 @@ from gi.repository import GLib
 from gpoa_lib.storage.original_state import OriginalRequest, OriginalStateStore
 from gpoa_lib.storage.registry_profile import RegistryProfileView
 from gpoa_lib.storage.storage_adapter import StorageAdapter
+from gpoa_lib.storage.managed_scope import with_assignment_manifest
 from gpoa_lib.frontend.original_state import OriginalCapture, CONTROL
 from gpoa_lib.applier_result import ApplierResult, ItemStatus
 from gpoa_lib.test import test_storage_writer_native as native
@@ -43,6 +44,24 @@ class ManagedStateTests(unittest.TestCase):
 
 
 class ManagedProfileTests(unittest.TestCase):
+    def test_laps_routing_accepts_windows_and_basealt_assignments_only(self):
+        configuration = {'Software/BaseALT/Policies/GPUpdate': {'LapsApplier': 1}}
+        for branch in ('SOFTWARE/Microsoft/Windows/CurrentVersion/Policies/LAPS',
+                       'Software/BaseALT/Policies/Laps', None):
+            with self.subTest(branch=branch):
+                data = dict(configuration)
+                if branch is not None:
+                    data[branch] = {'BackupDirectory': 2}
+                class Profile(RegistryProfileView):
+                    @staticmethod
+                    def _read(uid, **options):
+                        return data
+                managed = with_assignment_manifest(data)
+                view = Profile(StorageAdapter(data=managed), managed=managed)
+                self.assertEqual(view.handler_required('laps_applier'), branch is not None)
+                if branch is not None:
+                    self.assertEqual(view.get_key_value(branch + '/BackupDirectory'), 2)
+
     def test_profile_supplies_values_but_not_unrelated_application_targets(self):
         branch = 'Software/Example'
         class Profile(RegistryProfileView):
