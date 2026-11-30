@@ -454,3 +454,264 @@ class OriginalCapture(_AliasPreparation):
                     _, schema, key = resource.split(':', 2)
                     result.append((schema, key))
         return result
+
+
+class ManagedCapture(_AliasPreparation):
+    """Plan current assignments and explicit restores from private state only."""
+
+    def __init__(self, storage, store, *, uid=None, source='domain', complete=True, records=None):
+        self.storage, self.store, self.uid = storage, store, uid
+        self.source, self.complete = source, complete
+        self.records = store.records() if records is None else records
+        self.failures = {}
+        self.restorations = {}
+        self.machine_restores = {}
+        self.resets = []
+        self._completed = set()
+        self._completed_resources = set()
+        self.current = set()
+
+    @staticmethod
+    def _resource(path, uid=None):
+        from .appliers.control import control_subst
+        folded = path.casefold()
+        if _under(path, CONTROL):
+            return 'control', 'control:' + control_subst(path.rpartition('/')[2]).casefold()
+        if _under(path, GSETTINGS) or _under(path, GSETTINGS + 'Locks'):
+            schema, separator, key = path.rpartition('/')[2].rpartition('.')
+            if not schema or not separator or not key:
+                raise OriginalStateError('Invalid GSettings policy key')
+            return 'gsettings', ('gsettings:' + schema + ':' + key).casefold()
+        if uid is not None:
+            for alias, (schema, key) in WINDOWS_GSETTINGS.items():
+                if folded == alias.casefold():
+                    return 'gsettings', ('gsettings:' + schema + ':' + key).casefold()
+        else:
+            for handler, (_, branch, files) in BROWSERS.items():
+                for _, suffix in reversed(files):
+                    current = branch + suffix
+                    if _under(path, current):
+                        key = path[len(current) + 1:].split('/')[0]
+                        return handler, ('browser:' + handler + suffix + ':' + key).casefold()
+        return None, None
+
+    @staticmethod
+    def _handler(resource):
+        if resource.startswith('control:'):
+            return 'control'
+        if resource.startswith('gsettings:'):
+            return 'gsettings'
+        if resource.startswith('browser:'):
+            return resource.split(':', 2)[1].split('/')[0]
+        raise OriginalStateError('Unknown private state resource')
+
+    @staticmethod
+    def _machine_original(schema, key):
+        from gi.repository import Gio, GLib
+        definition = Gio.SettingsSchemaSource.get_default().lookup(schema, True)
+        if definition is None or not definition.has_key(key) or not definition.get_path():
+            raise OriginalStateError('GSettings schema/key is unavailable')
+        path = Path('/usr/share/glib-2.0/schemas/zzz_policy.gschema.override')
+        config = configparser.ConfigParser(interpolation=None)
+        config.optionxform = str
+        if path.exists() or path.is_symlink():
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > 4 * 1024 * 1024:
+                raise OriginalStateError('Untrusted GSettings override')
+            config.read_string(path.read_text())
+        present = config.has_option(schema, key)
+        value = GLib.Variant.parse(None, config.get(schema, key), None, None) if present else None
+        locks = Path('/etc/dconf/db/policy.d/locks/policy')
+        locked = False
+        if locks.exists() or locks.is_symlink():
+            if locks.is_symlink() or not locks.is_file() or locks.stat().st_size > 1024 * 1024:
+                raise OriginalStateError('Untrusted GSettings locks')
+            locked = definition.get_path() + key in locks.read_text().splitlines()
+        return GLib.Variant('(bssb)', (present, '' if value is None else value.get_type_string(),
+                                     '' if value is None else value.print_(True), locked))
+
+    def _requests(self, handler):
+        data = _flat(self.storage)
+        if handler == 'control':
+            from .appliers.control import control_subst
+            aliases = self._control_aliases(self.storage)
+            if getattr(self.storage, '_contextual', False) is True:
+                self.storage.resolve_aliases(aliases)
+            return [OriginalRequest(path, 'control:' + control_subst(path.rpartition('/')[2]).casefold(),
+                                    lambda leaf=path.rpartition('/')[2]: read_control(leaf),
+                                    aliases[control_subst(path.rpartition('/')[2])][0])
+                    for path in _flat(self.storage) if _under(path, CONTROL)]
+        if handler == 'gsettings':
+            from gi.repository import Gio
+            selected = {}
+            for path in data:
+                if _under(path, GSETTINGS):
+                    schema, _, key = path.rpartition('/')[2].rpartition('.')
+                    selected[(schema, key)] = path
+                elif self.uid is not None and check_windows_mapping_enabled(self.storage):
+                    for alias, target in WINDOWS_GSETTINGS.items():
+                        if path.casefold() == alias.casefold():
+                            selected.setdefault(target, path)
+            requests = []
+            source = Gio.SettingsSchemaSource.get_default()
+            for (schema, key), path in selected.items():
+                definition = source.lookup(schema, True) if source else None
+                if definition is None or not definition.has_key(key):
+                    continue
+                canonical = GSETTINGS + '/' + schema + '.' + key
+                aliases = tuple(alias for alias, target in WINDOWS_GSETTINGS.items()
+                                if target == (schema, key))
+                if self.uid is None:
+                    aliases += (GSETTINGS + 'Locks/' + schema + '.' + key,)
+                reader = (lambda schema=schema, key=key: self._machine_original(schema, key)
+                          if self.uid is None else read_gsetting(schema, key, self.uid))
+                requests.append(OriginalRequest(canonical, ('gsettings:' + schema + ':' + key).casefold(),
+                                                reader, aliases))
+            return requests
+        from gi.repository import GLib
+        _, branch, files = BROWSERS[handler]
+        requests = []
+        for filename, suffix in files:
+            current = branch + suffix
+            keys = {path[len(current) + 1:].split('/')[0] for path in data if _under(path, current)}
+            if not suffix:
+                keys.discard('Recommended')
+            if not keys:
+                continue
+            cache = []
+            def observe(key, filename=filename, cache=cache):
+                if not cache:
+                    snapshot = _json_snapshot(filename, handler)
+                    cache.append({} if snapshot is None else _browser_payload(bytes(snapshot.unpack()), handler))
+                payload = cache[0]
+                return (None if key not in payload else GLib.Variant('(ss)',
+                        ('gpoa-json-v1', json.dumps(payload[key], ensure_ascii=False, allow_nan=False))))
+            for key in keys:
+                requests.append(OriginalRequest(current + '/' + key,
+                    ('browser:' + handler + suffix + ':' + key).casefold(), lambda key=key, observe=observe: observe(key)))
+        return requests
+
+    def _restore(self, record):
+        resource, path = record['resource'], record['path']
+        handler = self._handler(resource)
+        value = self.store.value(record)
+        if handler == 'gsettings':
+            from gi.repository import Gio, GLib
+            schema, _, key = path.rpartition('/')[2].rpartition('.')
+            source = Gio.SettingsSchemaSource.get_default()
+            definition = source.lookup(schema, True) if source else None
+            if definition is None or not definition.has_key(key) or not definition.get_path():
+                raise OriginalStateError('Restoration requires the original GSettings schema/key')
+            if self.uid is None:
+                if value is None or value.get_type_string() != '(bssb)':
+                    raise OriginalStateError('Invalid Machine GSettings original')
+                present, kind, literal, locked = value.unpack()
+                original = GLib.Variant.parse(None, literal, None, None) if present else None
+                if original is not None and original.get_type_string() != kind:
+                    raise OriginalStateError('Invalid Machine GSettings original type')
+                self.machine_restores[schema, key] = original, locked
+            elif value is None:
+                self.resets.append((schema, key))
+            else:
+                self.storage.add_restoration(path, value)
+        elif handler in BROWSERS and value is None:
+            removals = getattr(self.storage, 'browser_removals', None)
+            if not isinstance(removals, dict):
+                removals = {}
+                self.storage.browser_removals = removals
+            removals.setdefault(handler, set()).add(path)
+        elif value is not None:
+            self.storage.add_restoration(path, value)
+        else:
+            raise OriginalStateError('This resource cannot restore a missing value')
+        self.restorations[resource] = record
+
+    def capture(self):
+        from ..storage.managed_scope import assignment_paths, plan_resources
+        managed = getattr(self.storage, '_managed', None)
+        paths = assignment_paths(managed) if managed is not None else tuple(_flat(self.storage, effective=False))
+        windows = {key.casefold() for key in WINDOWS_GSETTINGS}
+        mapping = self.uid is not None and check_windows_mapping_enabled(self.storage)
+        for path in paths:
+            handler, resource = self._resource(path, self.uid)
+            if handler == 'control' and self.uid is not None:
+                continue
+            if self.uid is not None and path.casefold() in windows and not mapping:
+                continue
+            if resource is not None:
+                self.current.add(resource)
+        self.plan = plan_resources(self.current, self.records, source=self.source, complete=self.complete)
+        self.failures.update(self.prepare_aliases(self.storage))
+        handlers = [('control', 'ControlApplier'),
+                    ('gsettings', 'GSettingsApplierUser' if self.uid is not None else 'GSettingsApplier')]
+        if self.uid is None:
+            handlers.extend((name, definition[0]) for name, definition in BROWSERS.items())
+        for handler, flag in handlers:
+            if handler == 'control' and self.uid is not None or handler in self.failures:
+                continue
+            removed = [self.records[resource] for resource in sorted(self.plan.restore)
+                       if self._handler(resource) == handler]
+            if not check_enabled(self.storage, flag, False):
+                if removed:
+                    self.failures[handler] = 'Original-state restoration requires an enabled handler'
+                continue
+            try:
+                requests = self._requests(handler)
+                if requests:
+                    captured = self.store.capture(requests, source=self.source)
+                    self.records.update((record['resource'], record) for record in captured)
+                    for request in requests:
+                        self._completed_resources.add(request.resource)
+                        self._completed.update(path.casefold() for path in (request.path, *request.aliases))
+                if removed and not self.store.writable():
+                    raise OriginalStateError('An administrator must restore private original state')
+                for record in removed:
+                    self._restore(record)
+            except Exception as exc:
+                self.failures[handler] = 'Original-state preparation failed: ' + original_state_error(exc)
+        self.storage.managed_lifecycle = self
+        return dict(self.failures)
+
+    def required(self, handler):
+        return any(self._handler(resource) == handler for resource in
+                   self.current | self.restorations.keys())
+
+    def historical_gsettings_paths(self):
+        from gi.repository import Gio
+        source = Gio.SettingsSchemaSource.get_default()
+        result = []
+        for resource, record in self.records.items():
+            if resource.startswith('gsettings:') and resource in self.plan.apply | self.plan.restore:
+                schema, _, key = record['path'].rpartition('/')[2].rpartition('.')
+                definition = source.lookup(schema, True) if source else None
+                if definition is not None and definition.get_path():
+                    result.append(definition.get_path() + key)
+        return result
+
+    def user_resets(self, storage=None):
+        return tuple(self.resets)
+
+    def completed_pending(self, paths):
+        return {path for path in paths if path.casefold() in self._completed or
+                self._resource(path, self.uid)[1] in self._completed_resources}
+
+    def confirmed_items(self, handler):
+        """For handlers which publish all prepared tasks as one verified batch."""
+        from ..applier_result import ItemStatus
+        return [ItemStatus(resource, 'restore', 'success') for resource in self.restorations
+                if self._handler(resource) == handler and handler not in self.failures]
+
+    def finish(self, results):
+        completed = {}
+        for result in results:
+            handler = 'gsettings' if result.name == 'gsettings_user' else result.name
+            if result.error or result.status not in ('applied', 'partial'):
+                continue
+            for resource, record in self.restorations.items():
+                if self._handler(resource) != handler or handler in self.failures:
+                    continue
+                succeeded = any(item.action == 'restore' and item.key == resource and
+                                item.result == 'success' for item in result.items)
+                if succeeded:
+                    completed[resource] = record['capture_id']
+        self.store.forget(completed)
+        return tuple(completed)
