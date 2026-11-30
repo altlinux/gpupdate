@@ -173,3 +173,53 @@ class OriginalCaptureTests(unittest.TestCase):
                 assert OriginalCapture(view({settings: flags, branch: {'Change': 1}}), store).capture() == {}
                 assert store.records()['browser:firefox:change']['status'] == 'saved'
         ''')
+
+    def test_user_absence_is_not_the_machine_default(self):
+        self.run_program('''
+            schema()
+            uid = os.geteuid() or 65534
+            user_store = OriginalStateStore(uid)
+            flags['GSettingsApplierUser'] = 1
+            with patch('gpoa_lib.frontend.original_state.read_gsetting', return_value=None) as reader:
+                capture = OriginalCapture(view({settings: flags, GSETTINGS: {'org.example.Test.flag': 1}}), user_store, uid=uid)
+                assert capture.capture() == {}
+                reader.assert_called_once_with('org.example.Test', 'flag', uid)
+                assert capture.user_resets() == ()
+            assert user_store.records()['gsettings:org.example.test:flag']['status'] == 'absent'
+            restore = OriginalCapture(view({settings: flags}), user_store, uid=uid)
+            assert restore.capture() == {}
+            assert restore.user_resets() == (('org.example.Test', 'flag'),)
+        ''')
+
+    def test_user_capture_ignores_unavailable_policy_keys_without_observation(self):
+        self.run_program('''
+            flags['GSettingsApplierUser'] = 1
+            uid = os.geteuid() or 65534
+            user_store = OriginalStateStore(uid)
+            with patch('gpoa_lib.frontend.original_state.read_gsetting', side_effect=AssertionError('unavailable read')):
+                capture = OriginalCapture(view({settings: flags, GSETTINGS: {'org.example.Unavailable.flag': 1}}), user_store, uid=uid)
+                assert capture.capture() == {}
+            assert user_store.records() == {}
+        ''')
+
+    def test_unavailable_restore_schema_keeps_its_state_for_retry(self):
+        self.run_program('''
+            flags['GSettingsApplierUser'] = 1
+            uid = os.geteuid() or 65534
+            user_store = OriginalStateStore(uid)
+            user_store.capture([OriginalRequest(GSETTINGS + '/org.example.Missing.flag',
+                'gsettings:org.example.missing:flag', lambda: None)])
+            capture = OriginalCapture(view({settings: flags}), user_store, uid=uid)
+            assert set(capture.capture()) == {'gsettings'}
+            capture.finish([ApplierResult.applied('gsettings_user')])
+            assert 'gsettings:org.example.missing:flag' in user_store.records()
+        ''')
+
+    def test_native_machine_reader_keeps_schema_types(self):
+        self.run_program('''
+            from gpoa_lib.frontend.original_state import read_gsetting
+            schema()
+            view({settings: flags})
+            assert read_gsetting('org.example.Test', 'items').equal(GLib.Variant('as', []))
+            assert read_gsetting('org.example.Test', 'flag').equal(GLib.Variant('b', False))
+        ''')
