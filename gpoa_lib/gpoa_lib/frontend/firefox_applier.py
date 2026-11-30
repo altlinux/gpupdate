@@ -33,6 +33,7 @@ from ..util.util import is_machine_name, try_dict_to_literal_eval
 from ..util.browser_policy import saved_json_value
 
 from .applier_frontend import applier_frontend, check_enabled
+from .browser_state import publish_managed_browser, confirmed_browser_items
 from ..applier_result import ApplierResult, ItemStatus, STATUS_APPLIED, STATUS_PARTIAL, RESULT_SUCCESS, RESULT_FAILED
 
 
@@ -67,6 +68,8 @@ class firefox_applier(applier_frontend):
         self.policies_json = create_dict(self.firefox_keys, self.__registry_branch, excp)
 
         destfile = os.path.join(self.__firefox_policies, 'policies.json')
+        if publish_managed_browser(getattr(self, 'storage', None), 'firefox', [(destfile, '', self.policies_json['policies'])]):
+            return
         os.makedirs(self.__firefox_policies, exist_ok=True)
         with open(destfile, 'w') as f:
             json.dump(self.policies_json, f)
@@ -80,6 +83,7 @@ class firefox_applier(applier_frontend):
             items = []
             try:
                 self.machine_apply()
+                items.extend(confirmed_browser_items(getattr(self, 'storage', None), 'firefox'))
                 items.append(ItemStatus(key='policies.json', action='create', result=RESULT_SUCCESS))
             except Exception as exc:
                 items.append(ItemStatus(key='policies.json', action='create', result=RESULT_FAILED, detail=str(exc)))

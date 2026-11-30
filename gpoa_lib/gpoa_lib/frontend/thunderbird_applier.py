@@ -21,6 +21,7 @@ from ..util.logging import log
 from ..util.util import is_machine_name
 
 from .applier_frontend import applier_frontend, check_enabled
+from .browser_state import publish_managed_browser, confirmed_browser_items
 from ..applier_result import ApplierResult, ItemStatus, STATUS_APPLIED, STATUS_PARTIAL, RESULT_SUCCESS, RESULT_FAILED
 from .firefox_applier import create_dict
 
@@ -55,6 +56,8 @@ class thunderbird_applier(applier_frontend):
         self.policies_json = create_dict(self.thunderbird_keys, self.__registry_branch)
 
         destfile = os.path.join(self.__thunderbird_policies, 'policies.json')
+        if publish_managed_browser(getattr(self, 'storage', None), 'thunderbird', [(destfile, '', self.policies_json['policies'])]):
+            return
         os.makedirs(self.__thunderbird_policies, exist_ok=True)
         with open(destfile, 'w') as f:
             json.dump(self.policies_json, f)
@@ -68,6 +71,7 @@ class thunderbird_applier(applier_frontend):
             items = []
             try:
                 self.machine_apply()
+                items.extend(confirmed_browser_items(getattr(self, 'storage', None), 'thunderbird'))
                 items.append(ItemStatus(key='policies.json', action='create', result=RESULT_SUCCESS))
             except Exception as exc:
                 items.append(ItemStatus(key='policies.json', action='create', result=RESULT_FAILED, detail=str(exc)))
