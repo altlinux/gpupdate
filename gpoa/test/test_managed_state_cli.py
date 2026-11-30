@@ -207,6 +207,41 @@ source = Gio.SettingsSchemaSource.new_from_directory(str(schemas), None, False)
 assert source.lookup('org.example.Test', False).get_key('text').get_default_value().unpack() == 'legacy'
 ''', binds=('--bind', schemas, '/usr/share/glib-2.0/schemas'))
 
+    def test_browser_restore_updates_only_owned_objects_and_keeps_later_neighbour_edits(self):
+        for handler, flag, branch, parent, wrapped in (
+                ('firefox', 'FirefoxApplier', 'Software/Policies/Mozilla/Firefox', '/etc/firefox', True),
+                ('thunderbird', 'ThunderbirdApplier', 'Software/Policies/Mozilla/Thunderbird', '/etc/thunderbird', True),
+                ('chromium', 'ChromiumApplier', 'Software/Policies/Google/Chrome', '/etc/chromium', False),
+                ('yandex_browser', 'YandexBrowserApplier', 'Software/Policies/YandexBrowser', '/etc/opt/yandex', False)):
+            with self.subTest(handler=handler), tempfile.TemporaryDirectory() as files:
+                self.run_program('''
+handler, flag, browser_branch, parent, wrapped = ''' + repr((handler, flag, branch, parent, wrapped)) + '''
+target = Path(parent) / ('policies/policies.json' if wrapped else
+    'browser/policies/managed/policies.json' if handler == 'yandex_browser' else
+    'policies/managed/policies.json')
+target.parent.mkdir(parents=True)
+def write_json(data):
+    target.write_text(json.dumps({'policies': data} if wrapped else data))
+def read_json():
+    document = json.loads(target.read_text())
+    return document['policies'] if wrapped else document
+write_json({'Change': {'nested': [False, None, 42]}, 'Keep': '007'})
+flags['ControlApplier'] = 0
+flags[flag] = 1
+write_policy(None, [(browser_branch, 'Change', 4, 0), (browser_branch, 'New', 4, 1)])
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+assert read_json() == {'Change': False, 'New': True, 'Keep': '007'}, read_json()
+assert len(OriginalStateStore().records()) == 2
+actual = read_json(); actual.update(Keep='later edit', Later=['foreign'])
+write_json(actual)
+write_policy(None)
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+assert read_json() == {'Change': {'nested': [False, None, 42]}, 'Keep': 'later edit',
+                       'Later': ['foreign']}, read_json()
+assert OriginalStateStore().records() == {}
+''', binds=('--bind', files, parent))
 
     def test_partial_local_gsettings_pass_preserves_domain_state_and_lock(self):
         with tempfile.TemporaryDirectory() as schemas:
