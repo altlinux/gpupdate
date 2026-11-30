@@ -204,8 +204,11 @@ registry-view = profile
 ```
 
 An explicit `--registry-view=legacy` retains the previous input/application path,
-without the new original-state capture. Accepted modes are `profile`, `policy`
-and `legacy`; a CLI option overrides the configuration. Invalid modes and failed
+without the new original-state capture. It is rejected while the target has any
+private original records or pending captures. Restore and acknowledge outstanding
+originals, and resolve pending captures, in a modern mode before switching; do not
+delete state to bypass this guard. Accepted modes are `profile`, `policy` and
+`legacy`; a CLI option overrides the configuration. Invalid modes and failed
 profile reads are errors, never reasons to switch sources silently.
 
 Profile mode uses the existing `/etc/dconf/profile/system` for machine policy
@@ -240,8 +243,18 @@ the original and the confirmed record is removed. Failures retain it for retry;
 reassignment captures a new original. `Previous` delays do not affect this plan.
 Capture failure blocks the affected handler, not independent handlers. Existing
 distribution `default` layers are not modified. No migration from the unpublished
-default/dirty design is provided. `--noupdate` requires a trusted assignment
-manifest from a modern refresh and still applies settings; it is not read-only.
+default/dirty design is provided. In `profile` and `policy`, `--noupdate` requires
+a trusted assignment manifest from a modern refresh and still applies settings;
+it is not read-only. Cached `legacy` does not require that modern manifest, but
+the original-state/pending-capture guard above still applies.
+
+With a domain backend, `--nodomain` supplies only partial local authority and
+cannot release domain-owned resources. A refresh with `backend=local` is complete,
+even with `--nodomain`, and can restore withdrawn resources recorded from either
+source. Before a partial local refresh replaces the cache, the CLI completes
+pending ownership promotion recorded by a complete domain manifest in that cache.
+If local original records remain and the prior cache or its manifest is unreadable
+or invalid, a complete refresh is required instead of inferring domain withdrawal.
 
 See [original-state semantics and coverage](doc/original-state.md), including
 coverage/retry limits and the outstanding Source release gate.
@@ -265,9 +278,12 @@ system databases follow native dconf semantics. Profile capture is limited to
 per validated system database. Root's user-override check reads all defaults in
 one bounded libdconf worker running with the target user's identity, under the
 same deadline and output limits.
-In profile mode, compilation failure stops the invocation rather than applying
-stale inputs. This does not roll back changes already made by earlier appliers
-if the final compilation fails.
+In modern modes, failure of the initial policy/policyUID compilation prevents
+appliers from using stale inputs. Failure of the final policy compilation stops
+late plugins, but does not roll back earlier applier changes. A Machine GSettings
+schema/lock compilation failure is local to that handler: its live outputs remain
+unchanged, independent handlers and late plugins can still run, and the CLI
+reports failure.
 
 ### SSH Login Policy Updates
 
@@ -651,9 +667,10 @@ harmless smoke test.
 the backend or saving a refreshed database. An unprivileged invocation applies
 only its own user-context settings. Existing apply-once markers are honoured;
 new markers are not persisted. This does not make the whole invocation
-read-only: root can still record clean originals and dirty history in `profile`
-or `policy`, and `profile` can create/migrate the standard UID profile. Appliers
-can rewrite generated outputs and locks; plugins also write their own state.
+read-only: in `profile` or `policy`, root can still capture originals, persist
+domain ownership and acknowledge restorations in private state. Profile mode can
+also create or update a recognized standard UID profile. Appliers can rewrite
+generated outputs and locks; plugins also write their own state.
 Shortcut caches created before user-context metadata was recorded require a
 normal refresh.
 
