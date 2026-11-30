@@ -7,9 +7,57 @@ from unittest.mock import Mock, patch
 
 from gpoa_lib.frontend.gsettings_applier import gsettings_applier
 from gpoa_lib.frontend.appliers.gsettings import system_gsettings
+from gpoa_lib.frontend.gsettings_publication import GSettingsPublicationError, publish_gsettings
 
 
 class GSettingsLocksTest(unittest.TestCase):
+    def test_managed_merge_rejects_an_edit_after_the_override_snapshot(self):
+        with TemporaryDirectory() as root:
+            _, override, locks, profile, policy, old = self.prepare_applier(root)
+            original = b"[org.example.Test]\ntext='before'\nremoved='managed'\n"
+            edited = original.replace(b"'before'", b"'administrator edit'")
+            override.write_bytes(original)
+            settings = system_gsettings(str(override))
+            settings._system_gsettings__path_locks = str(locks)
+            settings._system_gsettings__path_profile = str(profile)
+            settings.preserve_unrelated_settings = True
+            settings.removed_keys = {('org.example.Test', 'removed')}
+            protected = (override.with_name('gschemas.compiled'), locks, profile, policy)
+            before = {path: path.read_bytes() for path in protected}
+            read = Path.read_bytes
+            snapshots = []
+
+            def edit_after_read(path):
+                content = read(path)
+                if path == override and not snapshots:
+                    snapshots.append(content)
+                    override.write_bytes(edited)
+                return content
+
+            with patch.object(Path, 'read_bytes', edit_after_read):
+                files, expected = settings.prepare()
+                with self.assertRaises(GSettingsPublicationError):
+                    publish_gsettings(override, old, locks, files, expected,
+                                      preserve_legacy_override=True)
+            self.assertEqual(override.read_bytes(), edited)
+            self.assertEqual({path: path.read_bytes() for path in protected}, before)
+
+    def test_managed_merge_rejects_an_edit_just_before_publication(self):
+        with TemporaryDirectory() as root:
+            _, override, locks, profile, _, old = self.prepare_applier(root)
+            settings = system_gsettings(str(override))
+            settings._system_gsettings__path_locks = str(locks)
+            settings._system_gsettings__path_profile = str(profile)
+            settings.preserve_unrelated_settings = True
+            settings.removed_keys = {('org.example.Test', 'text')}
+            files, expected = settings.prepare()
+            edited = b"[org.example.Test]\ntext='administrator edit'\n"
+            override.write_bytes(edited)
+            with self.assertRaises(GSettingsPublicationError):
+                publish_gsettings(override, old, locks, files, expected,
+                                  preserve_legacy_override=True)
+            self.assertEqual(override.read_bytes(), edited)
+
     def test_override_preserves_a_literal_percent(self):
         from gi.repository import GLib
         from gpoa_lib.frontend.appliers.gsettings import system_gsetting
