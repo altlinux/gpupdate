@@ -180,6 +180,75 @@ class OriginalStateTests(unittest.TestCase):
         self.assertEqual(user.path.stat().st_mode & 0o027, 0)
         self.assertTrue(os.getxattr(user.path, 'system.posix_acl_access'))
 
+    def test_new_state_parents_allow_uid_traversal_independently_of_umask(self):
+        for mask in (0o000, 0o022, 0o027, 0o077):
+            with self.subTest(umask=oct(mask)):
+                base = self.root / ('mask-' + str(mask))
+                store = OriginalStateStore(os.geteuid() or 65534,
+                                           directory=base / 'gpupdate/original-state')
+                previous = os.umask(mask)
+                try:
+                    store.capture([self.request()])
+                finally:
+                    os.umask(previous)
+                for path in (base, base / 'gpupdate', store.root, store.root / 'users'):
+                    self.assertEqual(path.stat().st_mode & 0o111, 0o111, str(path))
+                    self.assertEqual(path.stat().st_mode & 0o022, 0, str(path))
+                self.assertEqual(store.path.stat().st_mode & 0o027, 0)
+                self.assertEqual(store.directory.stat().st_mode & 0o027, 0)
+
+    def test_existing_service_parents_are_repaired_without_changing_originals(self):
+        native.StorageWriterNativeTests.run_program(self, '''
+import os
+from pathlib import Path
+from gi.repository import GLib
+from gpoa_lib.storage.original_state import OriginalStateStore, OriginalRequest
+os.umask(0o077)
+machine = OriginalStateStore()
+request = OriginalRequest('Software/Example/key', 'fixture', lambda: GLib.Variant('s', 'saved'))
+machine.capture([request])
+store = OriginalStateStore(os.geteuid() or 65534)
+original = store.capture([request])[0]
+before = store.path.read_bytes()
+parents = (store.root.parent, store.root, store.root / 'users')
+for path in parents:
+    path.chmod(0o700)
+var_lib_mode = Path('/var/lib').stat().st_mode
+def no_observation():
+    raise AssertionError('An existing original was recaptured')
+repeated = store.capture([OriginalRequest(request.path, request.resource, no_observation)])[0]
+assert repeated == original
+assert store.path.read_bytes() == before
+for path in parents:
+    assert path.stat().st_mode & 0o111 == 0o111, str(path)
+assert Path('/var/lib').stat().st_mode == var_lib_mode
+assert machine.path.stat().st_mode & 0o077 == 0
+assert machine.directory.stat().st_mode & 0o077 == 0
+assert store.path.stat().st_mode & 0o027 == 0
+assert store.directory.stat().st_mode & 0o027 == 0
+''', private_state=True)
+
+    def test_traversal_setup_does_not_change_an_arbitrary_existing_ancestor(self):
+        ancestor = self.root / 'foreign'
+        ancestor.mkdir(mode=0o700)
+        marker = ancestor / 'private'
+        marker.write_bytes(b'foreign data')
+        before = ancestor.stat().st_mode
+        store = OriginalStateStore(os.geteuid() or 65534, directory=ancestor / 'state')
+        store.capture([self.request()])
+        self.assertEqual(ancestor.stat().st_mode, before)
+        self.assertEqual(marker.read_bytes(), b'foreign data')
+
+    def test_traversal_setup_does_not_adopt_an_unsafe_existing_parent(self):
+        root = self.root / 'unsafe'
+        root.mkdir()
+        root.chmod(0o777)
+        before = root.stat().st_mode
+        store = OriginalStateStore(directory=root)
+        with self.assertRaises(OriginalStateError):
+            store.capture([self.request(reader=lambda: self.fail('unsafe observation'))])
+        self.assertEqual(root.stat().st_mode, before)
+
     def test_invalid_uids_are_rejected(self):
         for uid in (0, -1, True, '1001'):
             with self.subTest(uid=uid), self.assertRaises(ValueError):
@@ -257,6 +326,7 @@ import os, pwd, subprocess, sys
 from pathlib import Path
 from gi.repository import GLib
 from gpoa_lib.storage.original_state import OriginalStateStore, OriginalRequest
+os.umask(0o077)
 uid = pwd.getpwnam('nobody').pw_uid
 for target, value in ((None, 'machine'), (uid, 'one'), (uid + 1, 'two')):
     store = OriginalStateStore(target)
