@@ -143,6 +143,17 @@ class _BlockedApplier:
     user_context_apply = apply
 
 
+class _UnmanagedApplier:
+    def __init__(self, name):
+        self.name = name
+
+    def apply(self):
+        return ApplierResult.skipped(self.name, 'No GPO assignments or pending restoration')
+
+    admin_context_apply = apply
+    user_context_apply = apply
+
+
 class frontend_manager:
     '''
     The frontend_manager class decides when and how to run appliers
@@ -171,66 +182,73 @@ class frontend_manager:
         else:
             self._init_user_appliers()
         settings = (self.machine_appliers if is_machine else self.user_appliers).get('gsettings')
-        if settings is not None and not isinstance(settings, _BlockedApplier):
+        if settings is not None and not isinstance(settings, (_BlockedApplier, _UnmanagedApplier)):
+            lifecycle = getattr(self.storage, 'managed_lifecycle', None)
             if is_machine and historical_gsettings is not None:
                 settings.gsettings.preserve_unrelated_locks = True
                 settings.gsettings.historical_paths = historical_gsettings
+                if lifecycle is not None:
+                    settings.original_restores = lifecycle.machine_restores
+                    settings.gsettings.preserve_unrelated_settings = True
             elif not is_machine:
                 settings.original_resets = tuple(gsettings_resets)
 
     def _construct(self, name, factory, *arguments):
         if name in self.blocked_appliers:
             return _BlockedApplier(name, self.blocked_appliers[name])
+        required = getattr(self.storage, 'handler_required', None)
+        if required is not None and required(name) is False:
+            return _UnmanagedApplier(name)
         return factory(*arguments)
 
     def _init_machine_appliers(self):
-        self.machine_appliers['laps_applier'] = laps_applier(self.storage)
+        self.machine_appliers['laps_applier'] = self._construct('laps_applier', laps_applier, self.storage)
         self.machine_appliers['control'] = self._construct('control', control_applier, self.storage)
-        self.machine_appliers['polkit'] = polkit_applier(self.storage)
-        self.machine_appliers['systemd'] = systemd_applier(self.storage)
+        self.machine_appliers['polkit'] = self._construct('polkit', polkit_applier, self.storage)
+        self.machine_appliers['systemd'] = self._construct('systemd', systemd_applier, self.storage)
         self.machine_appliers['firefox'] = self._construct('firefox', firefox_applier, self.storage, self.username)
         self.machine_appliers['thunderbird'] = self._construct('thunderbird', thunderbird_applier, self.storage, self.username)
         self.machine_appliers['chromium'] = self._construct('chromium', chromium_applier, self.storage, self.username)
         self.machine_appliers['yandex_browser'] = self._construct('yandex_browser', yandex_browser_applier, self.storage, self.username)
-        self.machine_appliers['shortcuts'] = shortcut_applier(self.storage)
+        self.machine_appliers['shortcuts'] = self._construct('shortcuts', shortcut_applier, self.storage)
         self.machine_appliers['gsettings'] = self._construct('gsettings', gsettings_applier, self.storage, self.file_cache)
         try:
-            self.machine_appliers['cifs'] = cifs_applier(self.storage)
+            self.machine_appliers['cifs'] = self._construct('cifs', cifs_applier, self.storage)
         except Exception as exc:
             logdata = {'applier_name': 'cifs', 'msg': str(exc)}
             log('E24', logdata)
-        self.machine_appliers['cups'] = cups_applier(self.storage)
-        self.machine_appliers['firewall'] = firewall_applier(self.storage)
-        self.machine_appliers['folders'] = folder_applier(self.storage)
-        self.machine_appliers['ntp'] = ntp_applier(self.storage)
-        self.machine_appliers['envvar'] = envvar_applier(self.storage)
-        self.machine_appliers['networkshare'] = networkshare_applier(self.storage)
-        self.machine_appliers['scripts'] = scripts_applier(self.storage)
-        self.machine_appliers['files'] = file_applier(self.storage, self.file_cache)
-        self.machine_appliers['ini'] = ini_applier(self.storage)
-        self.machine_appliers['kde'] = kde_applier(self.storage)
-        self.machine_appliers['package'] = package_applier(self.storage)
+        self.machine_appliers['cups'] = self._construct('cups', cups_applier, self.storage)
+        self.machine_appliers['firewall'] = self._construct('firewall', firewall_applier, self.storage)
+        self.machine_appliers['folders'] = self._construct('folders', folder_applier, self.storage)
+        self.machine_appliers['ntp'] = self._construct('ntp', ntp_applier, self.storage)
+        self.machine_appliers['envvar'] = self._construct('envvar', envvar_applier, self.storage)
+        self.machine_appliers['networkshare'] = self._construct('networkshare', networkshare_applier, self.storage)
+        self.machine_appliers['scripts'] = self._construct('scripts', scripts_applier, self.storage)
+        self.machine_appliers['files'] = self._construct('files', file_applier, self.storage, self.file_cache)
+        self.machine_appliers['ini'] = self._construct('ini', ini_applier, self.storage)
+        self.machine_appliers['kde'] = self._construct('kde', kde_applier, self.storage)
+        self.machine_appliers['package'] = self._construct('package', package_applier, self.storage)
 
     def _init_user_appliers(self):
         # User appliers are expected to work with user-writable
         # files and settings, mostly in $HOME.
-        self.user_appliers['shortcuts'] = shortcut_applier_user(self.storage, self.username)
-        self.user_appliers['folders'] = folder_applier_user(self.storage, self.username)
+        self.user_appliers['shortcuts'] = self._construct('shortcuts', shortcut_applier_user, self.storage, self.username)
+        self.user_appliers['folders'] = self._construct('folders', folder_applier_user, self.storage, self.username)
         self.user_appliers['gsettings'] = self._construct('gsettings', gsettings_applier_user, self.storage, self.file_cache, self.username)
         try:
-            self.user_appliers['cifs'] = cifs_applier_user(self.storage, self.username)
+            self.user_appliers['cifs'] = self._construct('cifs', cifs_applier_user, self.storage, self.username)
         except Exception as exc:
             logdata = {'applier_name': 'cifs', 'msg': str(exc)}
             log('E25', logdata)
-        self.user_appliers['polkit'] = polkit_applier_user(self.storage, self.username)
-        self.user_appliers['envvar'] = envvar_applier_user(self.storage, self.username)
-        self.user_appliers['networkshare'] = networkshare_applier(self.storage, self.username)
-        self.user_appliers['scripts'] = scripts_applier_user(self.storage, self.username)
-        self.user_appliers['files'] = file_applier_user(self.storage, self.file_cache, self.username)
-        self.user_appliers['ini'] = ini_applier_user(self.storage, self.username)
-        self.user_appliers['kde'] = kde_applier_user(self.storage, self.username, self.file_cache)
-        self.user_appliers['package'] = package_applier_user(self.storage, self.username)
-        self.user_appliers['cups'] = cups_applier_user(self.storage, self.username)
+        self.user_appliers['polkit'] = self._construct('polkit', polkit_applier_user, self.storage, self.username)
+        self.user_appliers['envvar'] = self._construct('envvar', envvar_applier_user, self.storage, self.username)
+        self.user_appliers['networkshare'] = self._construct('networkshare', networkshare_applier, self.storage, self.username)
+        self.user_appliers['scripts'] = self._construct('scripts', scripts_applier_user, self.storage, self.username)
+        self.user_appliers['files'] = self._construct('files', file_applier_user, self.storage, self.file_cache, self.username)
+        self.user_appliers['ini'] = self._construct('ini', ini_applier_user, self.storage, self.username)
+        self.user_appliers['kde'] = self._construct('kde', kde_applier_user, self.storage, self.username, self.file_cache)
+        self.user_appliers['package'] = self._construct('package', package_applier_user, self.storage, self.username)
+        self.user_appliers['cups'] = self._construct('cups', cups_applier_user, self.storage, self.username)
 
     def _collect_result(self, name, apply_result, elapsed=None):
         if isinstance(apply_result, ApplierResult):
