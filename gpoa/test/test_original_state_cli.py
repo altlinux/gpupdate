@@ -97,6 +97,25 @@ assert store.value(store.records()['control:example']).unpack() == 'disabled'
 assert Path('/tmp/control-state').read_text().strip() == 'enabled'
 ''')
 
+    def test_failed_restoration_is_retried_after_previous_is_gone(self):
+        self.run_program('''
+write_policy('enabled')
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+store = OriginalStateStore()
+first = store.records()['control:example']
+fault = Path('/tmp/fail-control-write'); fault.touch()
+write_policy(None)
+done = run_cli('--nodomain')
+assert done.returncode != 0, done.stdout + done.stderr
+assert store.records()['control:example'] == first
+assert Path('/tmp/control-state').read_text().strip() == 'enabled'
+fault.unlink()
+done = run_cli('--noupdate')
+assert done.returncode == 0, done.stdout + done.stderr
+assert Path('/tmp/control-state').read_text().strip() == 'disabled'
+assert store.records() == {}
+''')
 
     def test_reassignment_after_restoration_captures_a_new_original(self):
         self.run_program('''
@@ -119,4 +138,17 @@ write_policy(None)
 done = run_cli('--nodomain')
 assert done.returncode == 0, done.stdout + done.stderr
 assert Path('/tmp/control-state').read_text().strip() == 'enabled'
+''')
+
+    def test_zero_exit_without_real_control_restoration_does_not_forget_state(self):
+        self.run_program('''
+write_policy('enabled')
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+Path('/tmp/ignore-control-write').touch()
+write_policy(None)
+done = run_cli('--nodomain')
+assert done.returncode != 0, done.stdout + done.stderr
+assert Path('/tmp/control-state').read_text().strip() == 'enabled'
+assert 'control:example' in OriginalStateStore().records()
 ''')
