@@ -596,7 +596,8 @@ class RegistryProfileView:
         spec = builtin_handlers().get(name)
         branches = spec.branches if spec is not None else ()
         if name == 'laps_applier':
-            branches = ('Software/BaseALT/Policies/Laps', 'Software/Policies/Microsoft Services/AdmPwd')
+            branches = ('Software/BaseALT/Policies/Laps',
+                        'SOFTWARE/Microsoft/Windows/CurrentVersion/Policies/LAPS')
         if name == 'cifs':
             branches = tuple('Software/BaseALT/Policies/GPUpdate/' + field for field in
                              ('DriveMapsHome', 'DriveMapsHomeUser', 'TimeoutAutofs',
