@@ -198,6 +198,58 @@ class OriginalStateTests(unittest.TestCase):
         self.assertEqual(second['capture_id'], first['capture_id'])
         self.assertEqual(self.store.value(second).unpack(), 'original')
 
+    def test_domain_ownership_promotion_preserves_the_same_original_period(self):
+        first = self.store.capture([self.request()], source='local')[0]
+        captures = {first['resource']: first['capture_id']}
+        promoted = self.store.promote_domain(captures)
+        expected = dict(first, source='domain')
+        self.assertEqual(promoted, {first['resource']: expected})
+        self.assertEqual(self.store.records(), promoted)
+        before = self.store.path.read_bytes()
+        self.assertEqual(self.store.promote_domain(captures), promoted)
+        self.assertEqual(self.store.path.read_bytes(), before)
+        self.assertEqual(self.store.capture([self.request(reader=lambda: self.fail('recaptured'))],
+                                          source='local'), [expected])
+
+    def test_read_only_domain_apply_requires_a_durable_ownership_promotion(self):
+        first = self.store.capture([self.request()], source='local')[0]
+        before = self.store.path.read_bytes()
+        captures = {first['resource']: first['capture_id']}
+        with patch('os.access', return_value=False):
+            with self.assertRaises(OriginalStateError):
+                self.store.capture([self.request(reader=lambda: self.fail('read-only observation'))],
+                                   source='domain')
+            with self.assertRaises(OriginalStateError):
+                self.store.promote_domain(captures)
+        self.assertEqual(self.store.path.read_bytes(), before)
+        promoted = self.store.promote_domain(captures)
+        with patch('os.access', return_value=False):
+            self.assertEqual(self.store.capture([self.request(reader=lambda: self.fail('recaptured'))],
+                                              source='domain'), list(promoted.values()))
+            self.assertEqual(self.store.promote_domain(captures), promoted)
+
+    def test_stale_promotion_cannot_change_a_new_management_period(self):
+        first = self.store.capture([self.request()], source='local')[0]
+        captures = {first['resource']: first['capture_id']}
+        self.store.forget(captures)
+        second = self.store.capture([self.request('new original')], source='local')[0]
+        before = self.store.path.read_bytes()
+        with self.assertRaises(OriginalStateError):
+            self.store.promote_domain(captures)
+        self.assertEqual(self.store.path.read_bytes(), before)
+        self.assertEqual(self.store.records()[second['resource']], second)
+
+    def test_failed_domain_promotion_preserves_the_original_and_can_retry(self):
+        first = self.store.capture([self.request()], source='local')[0]
+        captures = {first['resource']: first['capture_id']}
+        before = self.store.path.read_bytes()
+        with patch('gpoa_lib.storage.original_state.os.replace', side_effect=OSError('interrupted')):
+            with self.assertRaises(OSError):
+                self.store.promote_domain(captures)
+        self.assertEqual(self.store.path.read_bytes(), before)
+        self.assertEqual(self.store.records()[first['resource']], first)
+        self.assertEqual(self.store.promote_domain(captures)[first['resource']], dict(first, source='domain'))
+
     @unittest.skipUnless(os.geteuid() == 0, 'cross-UID ACL enforcement requires real root')
     def test_target_uid_can_only_read_its_own_root_owned_originals(self):
         native.StorageWriterNativeTests.run_program(self, '''
