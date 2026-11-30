@@ -573,6 +573,20 @@ class RegistryProfileView:
         return self._alias_choices.get(path, path) == path
 
 
+    def add_restoration(self, path, value):
+        """Private CLI input, never included in the plugins' current-GPO snapshot."""
+        path = path.replace('\\', '/').strip('/')
+        section, _, key = path.rpartition('/')
+        if self._scope is not None:
+            self._scope = self._scope | {path.casefold()}
+        self._registry.setdefault(section, {})[key] = value.unpack()
+        self._registry_flat = flatten_dictionary(self._registry)
+        self._variants[path] = value
+        self._original_values[path.casefold()] = value
+        self._alias_choices[path.casefold()] = path.casefold()
+        self._alias_assignments.pop(path.casefold(), None)
+
+
     def __getattr__(self, name):
         return getattr(self._storage, name)
 
