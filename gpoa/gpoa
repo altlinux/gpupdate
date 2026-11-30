@@ -212,6 +212,8 @@ class gpoa_controller:
             local = GPConfig().get_backend() == 'local'
             save_options.update(assignment_source='local' if nodomain or local else 'domain',
                                 assignment_complete=local or not nodomain)
+            if nodomain and not local:
+                self.recover_domain_ownership()
             # An explicit local-only run has not established domain CA absence.
             if self.is_machine and not nodomain:
                 save_options['complete_machine'] = True
@@ -324,6 +326,33 @@ class gpoa_controller:
         self._original_store = store
         if is_root() and self.policy_uid is not None and self.registry_view_mode == 'profile':
             Dconf_registry.apply_template(self.policy_uid, preserve_existing=True)
+
+    def recover_domain_ownership(self):
+        """Complete a published domain transition before replacing it with partial input."""
+        local = {resource: record['capture_id'] for resource, record in self._original_records.items()
+                 if record['source'] != 'domain'}
+        if not local:
+            return
+        from gpoa_lib.frontend.original_state import OriginalCapture
+        from gpoa_lib.storage.managed_scope import assignment_paths, assignment_context
+        try:
+            snapshot = Dconf_registry.get_dictionary_from_dconf_file_db(self.policy_uid, strict=True)
+            check_cached_branch(snapshot)
+            paths = assignment_paths(snapshot, required=True)
+            source, complete = assignment_context(snapshot)
+            if source == 'domain' and complete:
+                # Protect recorded aliases conservatively, without consulting
+                # handler switches, effective values or OS readers.
+                resources = OriginalCapture.assignment_resources(paths, self.policy_uid)
+                promoted = self._original_store.promote_domain(
+                    {resource: capture_id for resource, capture_id in local.items() if resource in resources})
+                self._original_records.update(promoted)
+        except BranchFilterError:
+            raise
+        except Exception as exc:
+            raise ApplicationPreflightError(
+                'Cannot confirm prior ownership before a partial refresh: ' + original_state_error(exc) +
+                '; refresh complete policy') from exc
 
     def mark_pending_originals(self):
         if getattr(self, '_original_store', None) is None:
