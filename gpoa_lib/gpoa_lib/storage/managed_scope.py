@@ -53,3 +53,34 @@ def with_assignment_manifest(data, *, source='domain', complete=True):
     result = copy.deepcopy(data)
     result[MANIFEST] = {'Version': 1, 'Keys': list(policy_paths(data)), 'Source': source, 'Complete': int(complete)}
     return result
+
+
+def resource_aliases(paths, uid=None):
+    result = set(paths)
+    from ..frontend.appliers.control import control_subst
+    control = 'Software/BaseALT/Policies/Control'
+    for path in tuple(result):
+        branch, _, leaf = path.rpartition('/')
+        if branch.casefold() == control.casefold():
+            facility = control_subst(leaf)
+            result.update(control + '/' + name for name in (facility, facility.replace('+', '_'))
+                          if control_subst(name) == facility)
+    if uid is not None:
+        from ..frontend.gsettings_mapping import WINDOWS_GSETTINGS
+        wanted = {path.casefold() for path in result}
+        for alias, (schema, key) in WINDOWS_GSETTINGS.items():
+            canonical = 'Software/BaseALT/Policies/gsettings/' + schema + '.' + key
+            if {alias.casefold(), canonical.casefold()} & wanted:
+                result.update((alias, canonical))
+    return frozenset(path.casefold() for path in result)
+
+
+def select_registry(data, paths, *, configuration=True):
+    selected = {}
+    for section, values in data.items():
+        entries = {key: copy.deepcopy(value) for key, value in values.items()
+                   if (section + '/' + key).casefold() in paths or
+                   configuration and section.casefold() == CONFIG.casefold()}
+        if entries:
+            selected[section] = entries
+    return selected
