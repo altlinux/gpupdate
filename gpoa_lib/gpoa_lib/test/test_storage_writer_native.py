@@ -49,7 +49,7 @@ with patch.object(Path, 'lstat', fixture_lstat):
 @unittest.skipUnless(shutil.which('bwrap') and shutil.which('dconf'),
                      'bubblewrap and dconf are required for native storage tests')
 class StorageWriterNativeTests(unittest.TestCase):
-    def run_program(self, program, *, binds=(), runtime_profiles=False):
+    def run_program(self, program, *, binds=(), runtime_profiles=False, as_root=False, private_state=False):
         sdk_parent = str(Path(gpoa_lib.__file__).resolve().parent.parent)
         source_root = str(Path(sdk_parent).parent)
         body = textwrap.dedent(program)
@@ -73,7 +73,9 @@ class StorageWriterNativeTests(unittest.TestCase):
             isolation = (['--unshare-all'] if os.geteuid() else
                          ['--unshare-pid', '--unshare-net', '--unshare-ipc',
                           '--unshare-uts', '--cap-add', 'CAP_SETUID',
-                          '--cap-add', 'CAP_SETGID', '--cap-add', 'CAP_CHOWN'])
+                           '--cap-add', 'CAP_SETGID', '--cap-add', 'CAP_CHOWN'])
+            if as_root and os.geteuid():
+                isolation += ['--uid', '0', '--gid', '0']
             # The plugin package need not be installed. Make only the parent
             # directory private, keeping the existing libraries read-only.
             libraries = ['--tmpfs', '/usr/lib']
@@ -87,7 +89,8 @@ class StorageWriterNativeTests(unittest.TestCase):
             command = ['bwrap', *isolation, '--die-with-parent',
                        '--ro-bind', '/', '/', '--bind', str(database), '/etc/dconf/db',
                        '--bind', str(profiles), '/etc/dconf/profile',
-                       *libraries, '--tmpfs', '/var/cache',
+                         *libraries, '--tmpfs', '/var/cache',
+                         *(['--tmpfs', '/var/lib'] if private_state else []),
                        '--bind', str(plugins), '/usr/lib/gpoa/plugins',
                        '--bind', str(cache), '/var/cache/gpupdate_file_cache',
                        '--bind', str(config), '/etc/gpupdate',
