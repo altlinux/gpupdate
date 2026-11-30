@@ -28,7 +28,7 @@ from util.users import (
     username_match_uid,
 )
 
-from gpoa_lib.applier_result import ApplierResult
+from gpoa_lib.applier_result import ApplierResult, ItemStatus
 from gpoa_lib.util.timing import TimedExecution
 from gpoa_lib.plugin.plugin_manager import plugin_manager
 
@@ -79,6 +79,7 @@ def determine_username(username=None):
     return name
 
 def apply_user_context(user_appliers):
+    results = []
     for applier_name, applier_object in user_appliers.items():
         log('D55', {'name': applier_name})
 
@@ -87,6 +88,7 @@ def apply_user_context(user_appliers):
                 result = applier_object.user_context_apply()
             if isinstance(result, ApplierResult):
                 result.metadata['elapsed'] = t.elapsed
+                results.append(result.to_dict())
                 logdata = {
                     'name': result.name,
                     'status': result.status,
@@ -99,8 +101,10 @@ def apply_user_context(user_appliers):
         except Exception as exc:
             logdata = {'applier': applier_name, 'exception': str(exc)}
             log('E20', logdata)
-    return [marker for applier in user_appliers.values()
-            for marker in getattr(getattr(applier, 'state_manager', None), 'applied_markers', [])]
+            results.append(ApplierResult.failed(applier_name, 'User handler failed').to_dict())
+    markers = [marker for applier in user_appliers.values()
+               for marker in getattr(getattr(applier, 'state_manager', None), 'applied_markers', [])]
+    return {'markers': markers, 'results': results}
 
 class ApplicationPreflightError(RuntimeError):
     """Independent phases may finish, but the invocation must report failure."""
@@ -174,6 +178,7 @@ class frontend_manager:
         self.process_uname = get_process_user()
         self.file_cache = fs_file_cache('file_cache', self.username)
         self.results = []
+        self.resource_results = []
 
         self.machine_appliers = dict()
         self.user_appliers = dict()
@@ -253,6 +258,9 @@ class frontend_manager:
     def _collect_result(self, name, apply_result, elapsed=None):
         if isinstance(apply_result, ApplierResult):
             self.results.append(apply_result)
+            if name in ('control', 'gsettings', 'firefox', 'thunderbird', 'chromium', 'yandex_browser'):
+                if hasattr(self, 'resource_results'):
+                    self.resource_results.append(apply_result)
             logdata = {
                 'name': apply_result.name,
                 'status': apply_result.status,
@@ -345,13 +353,27 @@ class frontend_manager:
                 with TimedExecution('fork_user_context') as ft:
                     user_appliers = {name: applier for name, applier in self.user_appliers.items()
                                      if name != 'package' or self._packages_ready}
-                    markers = with_privileges(self.username, lambda: apply_user_context(user_appliers))
+                    payload = with_privileges(self.username, lambda: apply_user_context(user_appliers))
+                if type(payload) is not dict or set(payload) != {'markers', 'results'}:
+                    raise ValueError('Invalid user-context result')
+                child_results = []
+                for entry in payload['results']:
+                    child_results.append(ApplierResult(
+                        entry['name'], entry['status'],
+                        items=[ItemStatus(**item) for item in entry['items']],
+                        error=entry['error'], metadata=entry['metadata']))
+                self.results.extend(child_results)
+                if hasattr(self, 'resource_results'):
+                    self.resource_results.extend(result for result in child_results
+                                                 if result.name == 'gsettings_user')
                 from gpoa_lib.storage.gpp_state import merge_applied_markers
-                merge_applied_markers(markers)
+                merge_applied_markers(payload['markers'])
                 log('D332', {'username': self.username, 'elapsed': round(ft.elapsed, 3)})
             except Exception as exc:
                 logdata = {'username': self.username, 'exception': str(exc)}
                 log('E30', logdata)
+                self._collect_result('user_context', ApplierResult.failed(
+                    'user_context', 'User context did not return complete results'))
         else:
             for applier_name, applier_object in self.user_appliers.items():
                 if applier_name == 'package' and not self._packages_ready:
@@ -408,6 +430,8 @@ class frontend_manager:
         if any(result.name in ('package', 'package_user') and result.status == 'failed'
                for result in self.results):
             raise ApplicationPreflightError('Packages failed')
+        if any(result.name == 'user_context' and result.status == 'failed' for result in self.results):
+            raise ApplicationPreflightError('User context did not return complete results')
         if self.is_machine:
             failed_settings = [result for result in self.results if result.name == 'gsettings' and
                                (result.status == 'failed' or result.failed_count)]
