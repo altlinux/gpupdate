@@ -5,6 +5,7 @@
 """Trusted GPO input membership, separate from effective profile values."""
 
 import copy
+from dataclasses import dataclass
 
 from .policy_source import normalize_path, within_branch
 from .branch_filter import MANAGED_ASSIGNMENTS
@@ -13,6 +14,22 @@ from .branch_filter import MANAGED_ASSIGNMENTS
 MANIFEST = MANAGED_ASSIGNMENTS
 CONFIG = 'Software/BaseALT/Policies/GPUpdate'
 EXCLUDED = ('Software/BaseALT/Policies/Preferences', 'Software/BaseALT/Policies/GpoPriority')
+
+
+@dataclass(frozen=True)
+class ResourcePlan:
+    apply: frozenset
+    capture: frozenset
+    restore: frozenset
+
+
+def plan_resources(current, records, *, source, complete):
+    """Pure set planning. Missing targets are actionable only within authority."""
+    current, saved = frozenset(current), frozenset(records)
+    removed = saved - current
+    if not complete:
+        removed = frozenset(resource for resource in removed if records[resource]['source'] == source)
+    return ResourcePlan(current, current - saved, removed)
 
 
 def policy_paths(data):
