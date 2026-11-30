@@ -23,7 +23,7 @@ record; a subsequent assignment must observe a new original before changing OS
 state. Previous policy values are not an original-state source.
 """
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 import copy
 import fcntl
@@ -334,6 +334,9 @@ class OriginalStateStore:
             records = self.records()
             if any(request.resource not in records for request in requests):
                 raise OriginalStateError('An administrator must first preserve this original state')
+            if source == 'domain' and any(records[request.resource]['source'] != 'domain'
+                                          for request in requests):
+                raise OriginalStateError('An administrator must first confirm domain ownership')
             return [copy.deepcopy(records[request.resource]) for request in requests]
         GLib, _ = _glib()
         with self._locked():
@@ -361,6 +364,26 @@ class OriginalStateStore:
             if changed:
                 self._write(records)
             return [copy.deepcopy(records[request.resource]) for request in requests]
+
+    def promote_domain(self, captures):
+        """Protect accepted domain ownership without observing or recapturing OS state."""
+        captures = dict(captures)
+        if not captures:
+            return {}
+        writable = self.writable()
+        with self._locked() if writable else nullcontext():
+            records = self.records()
+            if any(resource not in records or records[resource]['capture_id'] != capture_id
+                   for resource, capture_id in captures.items()):
+                raise OriginalStateError('Stale original-state ownership promotion')
+            changed = any(records[resource]['source'] != 'domain' for resource in captures)
+            if changed and not writable:
+                raise OriginalStateError('An administrator must first confirm domain ownership')
+            if changed:
+                for resource in captures:
+                    records[resource]['source'] = 'domain'
+                self._write(records)
+            return {resource: copy.deepcopy(records[resource]) for resource in captures}
 
     def forget(self, captures):
         """Acknowledge completed restores, never a newer management period."""
