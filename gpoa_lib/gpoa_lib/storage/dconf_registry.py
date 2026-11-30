@@ -333,15 +333,6 @@ class Dconf_registry():
         lines = content.splitlines()
         if any(line.strip().startswith('system-db:dirty_gpoa') for line in lines):
             raise ValueError('dirty_gpoa must never be included in a dconf profile')
-        uid_layer = f'system-db:default{uid}'
-        if uid_layer not in [line.strip() for line in lines]:
-            positions = [i for i, line in enumerate(lines) if line.strip() == 'system-db:default']
-            if len(positions) != 1:
-                raise ValueError('User profile requires an unambiguous default layer')
-            position = positions[0]
-            lines[position:position + 1] = [uid_layer, lines[position], uid_layer]
-            content = '\n'.join(lines) + '\n'
-
         legacy = (f'user-db:user\nsystem-db:distr\nsystem-db:policy\n'
                   f'system-db:policy{uid}\nsystem-db:local\nsystem-db:default\n'
                   f'system-db:local\nsystem-db:policy{uid}\nsystem-db:policy\nsystem-db:distr\n')

@@ -216,7 +216,7 @@ class gpoa_controller:
             if self.is_machine and not nodomain:
                 save_options['complete_machine'] = True
             # These modes consume the accepted policy snapshot. Appending a
-            # local-only update would retain removed keys above default forever.
+            # local-only update would retain removed assignments indefinitely.
             save_nodomain = False
 
         if not self.noupdate:
@@ -288,10 +288,14 @@ class gpoa_controller:
         self._registry_view = None
         if getattr(self, 'registry_view_mode', 'legacy') == 'profile':
             from gpoa_lib.storage.registry_profile import RegistryProfileView
-            self._registry_view = RegistryProfileView(Dconf_registry, self.policy_uid, contextual=True)
+            self._registry_view = RegistryProfileView(
+                Dconf_registry, self.policy_uid, contextual=True,
+                managed=getattr(self, '_managed_snapshot', Dconf_registry.global_registry_dict))
         elif getattr(self, 'registry_view_mode', 'legacy') == 'policy':
             from gpoa_lib.storage.registry_profile import RegistryPolicyView
-            self._registry_view = RegistryPolicyView(Dconf_registry, self.policy_uid, contextual=True)
+            self._registry_view = RegistryPolicyView(
+                Dconf_registry, self.policy_uid, contextual=True,
+                managed=getattr(self, '_managed_snapshot', Dconf_registry.global_registry_dict))
 
     def prepare_original_history(self):
         self._original_store = None
@@ -299,48 +303,36 @@ class gpoa_controller:
         self._original_resets = []
         self._historical_gsettings = []
         self._original_completed = set()
+        self._original_capture = None
+        self._original_records = {}
+        from gpoa_lib.storage.original_state import PrivateOriginalStateStore as OriginalStateStore
+        store = OriginalStateStore(self.policy_uid)
+        try:
+            self._original_records = store.records()
+        except Exception as exc:
+            raise ApplicationPreflightError('Private original state is unavailable: ' +
+                                             original_state_error(exc)) from exc
         if getattr(self, 'registry_view_mode', 'legacy') == 'legacy':
-            if self.noupdate or self.__args.nodomain:
-                from gpoa_lib.storage.original_state import read_database
-                suffix = '' if self.policy_uid is None else str(self.policy_uid)
-                policy = read_database(Path('/etc/dconf/db/policy' + suffix), missing_ok=True)
-                if CAPTURE_PENDING + '/' + CAPTURE_PENDING_KEY in policy:
-                    raise ApplicationPreflightError(
-                        'Original-state capture is pending; refresh policy in profile or policy mode')
+            if self._original_records:
+                raise ApplicationPreflightError('Managed original state requires profile or policy mode')
+            from gpoa_lib.storage.original_state import read_database
+            suffix = '' if self.policy_uid is None else str(self.policy_uid)
+            policy = read_database(Path('/etc/dconf/db/policy' + suffix), missing_ok=True)
+            if CAPTURE_PENDING + '/' + CAPTURE_PENDING_KEY in policy:
+                raise ApplicationPreflightError('Original-state capture is pending; refresh in profile or policy mode')
             return
-        from gpoa_lib.storage.original_state import OriginalStateStore, read_database
-        self._original_store = OriginalStateStore(self.policy_uid)
-        suffix = '' if self.policy_uid is None else str(self.policy_uid)
-        # Freeze history before the backend replaces policy or cached loading
-        # discards Previous. All GVariant types count as existing keys.
-        previous = read_database(Path('/etc/dconf/db/policy' + suffix), missing_ok=True)
-        stamp = previous.get(CAPTURE_PENDING + '/' + CAPTURE_PENDING_KEY)
-        pending = set(stamp.unpack()) if stamp is not None and stamp.get_type_string() == 'as' else set()
-        self._original_previous = {}
-        for path, value in previous.items():
-            path = path.removeprefix('Previous/')
-            folded = path.casefold()
-            if (folded not in pending and folded.startswith('software/') and not folded.startswith(
-                    ('software/basealt/policies/preferences/', 'software/basealt/policies/gpopriority/'))):
-                self._original_previous.setdefault(path, value)
-        if is_root():
-            try:
-                self._original_store.remember_previous(self._original_previous)
-                if self.policy_uid is not None:
-                    OriginalStateStore().remember_previous({})
-            except Exception as exc:
-                from gpoa_lib.frontend.original_state import SUPPORTED_HANDLERS
-                self._original_failures = dict.fromkeys(
-                    SUPPORTED_HANDLERS, 'Original-state storage unavailable: ' + original_state_error(exc))
-            if self.policy_uid is not None and self.registry_view_mode == 'profile':
-                Dconf_registry.apply_template(self.policy_uid, preserve_existing=True)
+        self._original_store = store
+        if is_root() and self.policy_uid is not None and self.registry_view_mode == 'profile':
+            Dconf_registry.apply_template(self.policy_uid, preserve_existing=True)
 
     def mark_pending_originals(self):
         if getattr(self, '_original_store', None) is None:
             return
         from gpoa_lib.frontend.original_state import pending_original_paths
         data = Dconf_registry.global_registry_dict
-        keys = pending_original_paths(data, self._original_previous, is_machine=self.is_machine)
+        known = {path for record in self._original_records.values()
+                 for path in (record['path'], *record['aliases'])}
+        keys = pending_original_paths(data, known, is_machine=self.is_machine)
         if keys:
             # Publish with the policy itself so a retry can distinguish an
             # interrupted first capture from pre-existing management.
@@ -362,7 +354,7 @@ class gpoa_controller:
         store = getattr(self, '_original_store', None)
         if store is None:
             return
-        from gpoa_lib.frontend.original_state import OriginalCapture
+        from gpoa_lib.frontend.original_state import ManagedCapture as OriginalCapture
         if self._original_failures:
             from gpoa_lib.frontend.original_state import BROWSERS
             from gpoa_lib.frontend.applier_frontend import check_enabled
@@ -373,22 +365,17 @@ class gpoa_controller:
             self._original_failures = {name: error for name, error in self._original_failures.items()
                                        if name in flags and check_enabled(self._registry_view, flags[name], False)}
             return
+        from gpoa_lib.storage.managed_scope import assignment_context
+        source, complete = assignment_context(self._registry_view._managed_data)
         capture = OriginalCapture(self._registry_view, store, uid=self.policy_uid,
-                                  previous=self._original_previous)
+                                   source=source, complete=complete,
+                                   records=self._original_records)
+        self._original_capture = capture
         self._original_failures = capture.capture()
         pending = Dconf_registry.global_registry_dict.get(CAPTURE_PENDING, {})
         self._original_completed = capture.completed_pending(pending.get(CAPTURE_PENDING_KEY, ()))
-        # New clean originals can supply whole-file writers with unrelated
-        # existing settings. Take the final common applier/plugin snapshot now.
-        self.prepare_registry_view()
         try:
-            self._original_failures.update(capture.prepare_aliases(self._registry_view))
-            if self.registry_view_mode == 'profile':
-                from gpoa_lib.storage.original_state import read_database
-                self._registry_view._original_values = {
-                    path.casefold(): value for path, value in
-                    read_database(store.directory / store.names[0], missing_ok=True).items()}
-                self._original_resets = capture.user_resets(self._registry_view)
+            self._original_resets = capture.user_resets()
             if self.policy_uid is None:
                 self._historical_gsettings = capture.historical_gsettings_paths()
         except Exception as exc:
@@ -408,6 +395,7 @@ class gpoa_controller:
             options['gsettings_resets'] = self._original_resets
         if getattr(self, '_original_store', None) is not None:
             options['historical_gsettings'] = self._historical_gsettings
+        appl = None
         try:
             appl = frontend_manager(self.username, self.is_machine, **options)
             appl.apply_parameters()
@@ -419,6 +407,17 @@ class gpoa_controller:
             logdata.update(einfo)
             log('E4', logdata)
             raise
+        finally:
+            capture = getattr(self, '_original_capture', None)
+            if capture is not None and appl is not None:
+                try:
+                    completed = capture.finish(appl.resource_results)
+                    if capture.restorations.keys() - set(completed) and self._frontend_error is None:
+                        self._frontend_error = ApplicationPreflightError(
+                            'Original-state restoration did not complete; private state retained for retry')
+                except Exception as exc:
+                    self._frontend_error = ApplicationPreflightError(
+                        'Cannot acknowledge original-state restoration: ' + original_state_error(exc))
 
     def start_plugins(self, is_machine, username):
         '''
