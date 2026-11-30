@@ -109,8 +109,10 @@ class system_gsettings:
     def prepare(self):
         config = configparser.ConfigParser(interpolation=None)
         config.optionxform = str
-        if getattr(self, 'preserve_unrelated_settings', False):
-            original = _read(Path(self.override_file_path))
+        override_path = Path(self.override_file_path)
+        preserve = getattr(self, 'preserve_unrelated_settings', False)
+        if preserve:
+            original = _read(override_path)
             if original:
                 config.read_string(original.decode('utf-8'))
             for schema, key in getattr(self, 'removed_keys', ()):
@@ -140,11 +142,14 @@ class system_gsettings:
         if getattr(self, 'preserve_unrelated_locks', False) and previous:
             retained = [line for line in previous.decode('utf-8').splitlines() if line not in touched]
             lock_data = ''.join(line + '\n' for line in sorted(set(retained + self.locks)))
-        files = {Path(self.override_file_path): override.getvalue().encode('utf-8'),
+        files = {override_path: override.getvalue().encode('utf-8'),
                   self.lock_path: lock_data.encode('utf-8'),
                   Path(self.__path_profile): self.__profile_data.encode('utf-8')}
-        expected = {path: previous if path == self.lock_path else _read(path) for path in files}
-        if getattr(self, 'preserve_unrelated_settings', False) and expected[Path(self.__path_profile)] is not None:
+        expected = {path: _read(path) for path in files if path not in (override_path, self.lock_path)}
+        # Guard the bytes used by the merge, not a later, possibly edited file.
+        expected[override_path] = original if preserve else _read(override_path)
+        expected[self.lock_path] = previous
+        if preserve and expected[Path(self.__path_profile)] is not None:
             files[Path(self.__path_profile)] = expected[Path(self.__path_profile)]
         self.locks_changed = previous != files[self.lock_path]
         return files, expected
