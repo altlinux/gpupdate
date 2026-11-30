@@ -15,6 +15,20 @@ from test.test_original_state_cli import CONTROL
 from test.test_registry_profile_cli import BOOTSTRAP, FIXTURE, LOCAL_POLICY
 
 
+class UserContextResultsTests(unittest.TestCase):
+    def test_child_returns_resource_results_as_well_as_preference_markers(self):
+        import json
+        class Applier:
+            def user_context_apply(self):
+                return ApplierResult.applied('gsettings_user', [
+                    ItemStatus('gsettings:org.example.test:text', 'restore', 'success')])
+        payload = json.loads(json.dumps(apply_user_context({'gsettings': Applier()})))
+        self.assertEqual(payload['markers'], [])
+        self.assertEqual(payload['results'][0]['items'], [
+            {'key': 'gsettings:org.example.test:text', 'action': 'restore',
+             'result': 'success', 'detail': ''}])
+
+
 @unittest.skipUnless(shutil.which('bwrap') and shutil.which('dconf'),
                      'bubblewrap and dconf are required')
 class ManagedStateCliTests(unittest.TestCase):
