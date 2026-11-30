@@ -448,7 +448,8 @@ class OriginalCapture(_AliasPreparation):
             except Exception as exc:
                 for resource in promotions:
                     self.failures[self._handler(resource)] = (
-                        'Domain ownership preparation failed: ' + original_state_error(exc))
+                        'Domain ownership preparation failed; administrator confirmation required: ' +
+                        original_state_error(exc))
         self.plan = plan_resources(self.current, self.records, source=self.source, complete=self.complete)
         self.failures.update(self.prepare_aliases(self.storage))
         handlers = [('control', 'ControlApplier'),
