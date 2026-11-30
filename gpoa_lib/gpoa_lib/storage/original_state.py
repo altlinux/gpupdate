@@ -42,6 +42,7 @@ from .dconf_registry import decode_dconf_path
 
 
 MAX_BYTES = 64 * 1024 * 1024
+DEFAULT_DIRECTORY = '/var/lib/gpupdate/original-state'
 CAPTURE_PENDING = 'GPUpdate/Diagnostics/OriginalCapturePending'
 CAPTURE_PENDING_KEY = 'Keys'
 
@@ -150,7 +151,7 @@ def _sync_directory(path):
 class OriginalStateStore:
     """One root-owned private database per Machine/UID; no dconf INI sources."""
 
-    def __init__(self, uid=None, *, directory='/var/lib/gpupdate/original-state', timeout=10):
+    def __init__(self, uid=None, *, directory=DEFAULT_DIRECTORY, timeout=10):
         if uid is not None and (type(uid) is not int or uid <= 0):
             raise ValueError('Original-state UID must be a positive integer')
         self.uid = uid
@@ -197,18 +198,39 @@ class OriginalStateStore:
             parent = parent.parent
         return os.access(parent, os.W_OK)
 
+    def _ensure_traversal(self, path):
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISDIR(info.st_mode) or info.st_uid not in (0, os.geteuid()) or
+                    info.st_mode & 0o022):
+                raise OriginalStateError('Untrusted private state parent')
+            mode = stat.S_IMODE(info.st_mode)
+            if mode & 0o111 != 0o111:
+                os.fchmod(fd, mode | 0o111)
+                os.fsync(fd)
+        finally:
+            os.close(fd)
+
     @contextmanager
     def _locked(self):
         self._check_ancestors()
         created = [path for path in (*reversed(self.root.parents), self.root) if not path.exists()]
-        self.root.mkdir(mode=0o711, parents=True, exist_ok=True)
-        self._check(self.root, directory=True, private=False)
         for path in created:
+            path.mkdir(mode=0o711, exist_ok=True)
+            self._ensure_traversal(path)
             _sync_directory(path.parent)
+        self._check(self.root, directory=True, private=False)
+        if self.root == Path(DEFAULT_DIRECTORY):
+            # Repair the known service parents created by an earlier restrictive
+            # umask, without changing arbitrary existing ancestors or file modes.
+            self._ensure_traversal(self.root.parent)
+            self._ensure_traversal(self.root)
         if self.uid is not None:
+            self._ensure_traversal(self.root)
             parent = self.root / 'users'
             parent.mkdir(mode=0o711, exist_ok=True)
-            self._check(parent, directory=True, private=False)
+            self._ensure_traversal(parent)
             _sync_directory(self.root)
         if not self.directory.exists():
             # Publish an initialized scope atomically. A failed first reader or
