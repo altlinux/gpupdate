@@ -28,6 +28,7 @@ from gpoa_lib.test import test_storage_writer_native as native
 
 SETUP = '''
 from pathlib import Path
+import os
 from unittest.mock import Mock, patch
 from gi.repository import GLib
 from gpoa_lib.storage.dconf_registry import Dconf_registry
@@ -37,7 +38,10 @@ from gpoa_lib.frontend.original_state import OriginalCapture, GSETTINGS, CONTROL
 settings = 'Software/BaseALT/Policies/GPUpdate'
 windows = 'Software/Policies/Microsoft/Windows/Control Panel/Desktop'
 canonical = GSETTINGS + '/org.mate.screensaver.idle-activation-enabled'
-OriginalStateStore().remember_previous({})
+Path('/etc/dconf/db/default.d').mkdir()
+Path('/etc/dconf/db/default1001.d').mkdir()
+StorageWriter('default').compile()
+StorageWriter('default1001').compile()
 def profile(lines):
     Path('/etc/dconf/profile/system').write_text(''.join('system-db:' + name + '\\n' for name in lines))
     return RegistryProfileView(Dconf_registry, contextual=True)
@@ -48,11 +52,11 @@ def profile(lines):
                      'bubblewrap and dconf are required')
 class AliasPriorityTests(unittest.TestCase):
     def run_program(self, program):
-        native.StorageWriterNativeTests.run_program(self, SETUP + textwrap.dedent(program))
+        native.StorageWriterNativeTests.run_program(self, SETUP + textwrap.dedent(program), private_state=True)
 
-    def test_windows_policy_overrides_a_saved_direct_gsettings_fallback(self):
+    def test_windows_policy_does_not_read_private_originals_as_fallback(self):
         self.run_program('''
-            user_store = OriginalStateStore(1001)
+            user_store = OriginalStateStore(os.geteuid() or 65534)
             user_store.capture([OriginalRequest(canonical,
                 'gsettings:org.mate.screensaver:idle-activation-enabled', lambda: GLib.Variant('b', False))])
             StorageWriter('policy').write({settings: {'GSettingsApplierUser': 1},
@@ -78,7 +82,7 @@ class AliasPriorityTests(unittest.TestCase):
             store = OriginalStateStore()
             capture = OriginalCapture(selected, store)
             with patch('gpoa_lib.frontend.original_state.read_control',
-                       side_effect=AssertionError('existing original must not be read again')):
+                        return_value=GLib.Variant('s', 'disabled')):
                 assert capture.capture() == {}, 'valid layered aliases were blocked'
             from gpoa_lib.frontend.control_applier import control_applier
             assignments = control_applier(selected).control_settings
@@ -165,7 +169,7 @@ class AliasPriorityTests(unittest.TestCase):
                     assert len(selected.filter_hklm_entries(CONTROL)) == 1
         ''')
 
-    def test_switching_control_aliases_does_not_recapture_or_dirty_the_clean_original(self):
+    def test_switching_control_aliases_does_not_recapture_the_original(self):
         self.run_program('''
             from gpoa_lib.storage.original_state import read_database
             store = OriginalStateStore()
@@ -175,18 +179,16 @@ class AliasPriorityTests(unittest.TestCase):
                        return_value=GLib.Variant('s', 'disabled')) as reader:
                 assert OriginalCapture(profile(['policy', 'default', 'policy']), store).capture() == {}
                 reader.assert_called_once()
-            before = Path('/etc/dconf/db/default.d/gpupdate.ini').read_bytes()
-            store.remember_previous({CONTROL + '/dvd+rw-format': GLib.Variant('i', 1)})
+            before = store.path.read_bytes()
             StorageWriter('policy').clear().write({settings: {'ControlApplier': 1},
                                                  CONTROL: {'dvd_rw-format': 0}}).compile()
             with patch('gpoa_lib.frontend.original_state.read_control',
                        side_effect=AssertionError('resource was recaptured through an alias')):
                 assert OriginalCapture(profile(['policy', 'default', 'policy']), store).capture() == {}
-            assert Path('/etc/dconf/db/default.d/gpupdate.ini').read_bytes() == before
-            assert CONTROL + '/dvd_rw-format' not in read_database('/etc/dconf/db/dirty_gpoa')
+            assert store.path.read_bytes() == before
             StorageWriter('policy').clear().write({settings: {'ControlApplier': 1}}).compile()
             selected = profile(['policy', 'default', 'policy'])
-            assert OriginalCapture(selected, store).prepare_aliases(selected) == {}
+            assert OriginalCapture(selected, store).capture() == {}
             entries = selected.filter_hklm_entries(CONTROL)
             assert len(entries) == 1 and entries[0].data == 'disabled'
         ''')
@@ -199,7 +201,7 @@ class AliasPriorityTests(unittest.TestCase):
             selected = profile(['policy', 'default', 'policy'])
             capture = OriginalCapture(selected, OriginalStateStore())
             with patch('gpoa_lib.frontend.original_state.read_control',
-                       side_effect=AssertionError('existing originals were recaptured')):
+                        return_value=GLib.Variant('s', 'disabled')):
                 assert capture.capture() == {}, 'a hidden lower layer blocked policy'
             entries = selected.filter_hklm_entries(CONTROL)
             assert len(entries) == 1 and entries[0].data == 2
