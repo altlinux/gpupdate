@@ -26,6 +26,7 @@ from ..util.browser_policy import (browser_policy_documents, is_json_object,
 from ..util.atomic_files import publish_files
 
 from .applier_frontend import applier_frontend, check_enabled
+from .browser_state import publish_managed_browser, confirmed_browser_items
 from ..applier_result import ApplierResult, ItemStatus, STATUS_APPLIED, STATUS_PARTIAL, RESULT_SUCCESS, RESULT_FAILED
 
 
@@ -63,6 +64,9 @@ class chromium_applier(applier_frontend):
         destfilerec = os.path.join(self.__recommended_policies_path, 'policies.json')
         restored, recommended = browser_policy_documents(
             self.policies_json, getattr(self, 'original_policies', {}))
+        if publish_managed_browser(getattr(self, 'storage', None), 'chromium',
+                [(destfile, '', restored), (destfilerec, '/Recommended', recommended)]):
+            return
         prepared = {destfile: json.dumps(restored).encode('utf-8'),
                     destfilerec: json.dumps(recommended).encode('utf-8')}
         publish_files(prepared)
@@ -77,6 +81,7 @@ class chromium_applier(applier_frontend):
             try:
                 self.create_dict(self.chromium_keys)
                 self.machine_apply()
+                items.extend(confirmed_browser_items(getattr(self, 'storage', None), 'chromium'))
                 items.append(ItemStatus(key='managed/policies.json', action='create', result=RESULT_SUCCESS))
                 items.append(ItemStatus(key='recommended/policies.json', action='create', result=RESULT_SUCCESS))
             except Exception as exc:
