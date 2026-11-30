@@ -32,7 +32,7 @@ import sys
 
 from .applier_frontend import check_enabled, check_windows_mapping_enabled
 from ..storage.original_state import (
-    OriginalRequest, OriginalStateError, original_state_error, read_database,
+    OriginalRequest, OriginalStateError, original_state_error,
 )
 from ..storage.registry_profile import _identity
 from .gsettings_mapping import WINDOWS_GSETTINGS
@@ -67,7 +67,7 @@ def _under(path, branch):
     return path.casefold().startswith(branch.casefold().rstrip('/') + '/')
 
 
-def pending_original_paths(data, previous, *, is_machine):
+def pending_original_paths(data, known, *, is_machine):
     """List new policy inputs whose handlers must capture before changing them."""
     branches = [GSETTINGS]
     aliases = set()
@@ -75,7 +75,7 @@ def pending_original_paths(data, previous, *, is_machine):
         branches.extend((CONTROL, GSETTINGS + 'Locks', *(entry[1] for entry in BROWSERS.values())))
     else:
         aliases = {path.casefold() for path in WINDOWS_GSETTINGS}
-    historical = {path.casefold() for path in previous}
+    historical = {path.casefold() for path in known}
     pending = set()
     for branch, values in data.items():
         if not isinstance(values, dict) or not branch.casefold().startswith('software/'):
@@ -250,213 +250,6 @@ class _AliasPreparation:
 
 
 class OriginalCapture(_AliasPreparation):
-    def __init__(self, storage, store, *, uid=None, previous=()):
-        self.storage = storage
-        self.store = store
-        self.uid = uid
-        self.previous = set(previous)
-        self._extra_previous = set()
-        self._completed = set()
-        self._completed_browser_objects = set()
-        self.failures = {}
-
-
-    def _gsettings(self, data):
-        selected = {}
-        override_entries = set()
-        for path in data:
-            if _under(path, GSETTINGS):
-                schema, _, key = path.rpartition('/')[2].rpartition('.')
-                if not schema or not key:
-                    raise OriginalStateError('Invalid GSettings policy key')
-                selected[(schema, key)] = []
-        if self.uid is not None and check_windows_mapping_enabled(self.storage):
-            for alias, resource in WINDOWS_GSETTINGS.items():
-                if any(path.casefold() == alias.casefold() for path in data):
-                    selected.setdefault(resource, []).append(alias)
-        # The Machine writer replaces its entire override. Preserve unrelated
-        # existing entries too, rather than passing it a truncated original.
-        if self.uid is None:
-            override = Path('/usr/share/glib-2.0/schemas/zzz_policy.gschema.override')
-            if override.exists() or override.is_symlink():
-                if override.is_symlink() or not override.is_file():
-                    raise OriginalStateError('Untrusted GSettings override')
-                config = configparser.ConfigParser(interpolation=None)
-                config.optionxform = str
-                with override.open() as stream:
-                    config.read_file(stream)
-                for schema in config.sections():
-                    for key in config[schema]:
-                        selected.setdefault((schema, key), [])
-                        override_entries.add((schema, key))
-        requests = []
-        from gi.repository import Gio
-        source = Gio.SettingsSchemaSource.get_default()
-        machine_context = None
-        for schema, key in selected:
-            definition = source.lookup(schema, False) if source is not None else None
-            if definition is None or not definition.has_key(key):
-                if (schema, key) in override_entries:
-                    raise OriginalStateError('Existing GSettings override schema/key is unavailable')
-                # Native appliers ignore uninstalled schemas and missing keys.
-                # They cannot change these resources, so there is no original
-                # or lock to capture and no reason to block supported settings.
-                continue
-            aliases = tuple(alias for alias, target in WINDOWS_GSETTINGS.items()
-                            if target == (schema, key))
-            canonical = GSETTINGS + '/' + schema + '.' + key
-            requests.append(OriginalRequest(canonical, 'gsettings:' + schema + ':' + key,
-                lambda schema=schema, key=key: read_gsetting(schema, key, self.uid), aliases))
-            if self.uid is None:
-                from gi.repository import GLib
-                if definition.get_path() is None:
-                    raise OriginalStateError('GSettings requires an installed fixed-path schema')
-                native_path = definition.get_path() + key
-                if machine_context is None:
-                    lockfile = Path('/etc/dconf/db/policy.d/locks/policy')
-                    locks = set()
-                    if lockfile.exists() or lockfile.is_symlink():
-                        if (lockfile.is_symlink() or not lockfile.is_file() or
-                                lockfile.stat().st_size > 1024 * 1024):
-                            raise OriginalStateError('Untrusted GSettings locks')
-                        locks.update(lockfile.read_text().splitlines())
-                    dirty = read_database(self.store.directory / self.store.names[1], missing_ok=True)
-                    history = {path.casefold() for path in (*self.previous, *dirty)}
-                    machine_context = locks, history
-                locks, history = machine_context
-                lockpath = 'Software/BaseALT/Policies/GSettingsLocks/' + schema + '.' + key
-                if any(alias.casefold() in history for alias in (canonical, *aliases)):
-                    self._extra_previous.add(lockpath)
-                requests.append(OriginalRequest(lockpath, 'gsettings-lock:' + schema + ':' + key,
-                    lambda locked=native_path in locks: GLib.Variant('i', int(locked))))
-        return requests
-
-    def _browser(self, handler, data):
-        from gi.repository import GLib
-        _, branch, files = BROWSERS[handler]
-        dirty = read_database(self.store.directory / self.store.names[1], missing_ok=True)
-        history = self.previous | set(dirty)
-        previously_managed = any(_under(path, branch) for path in history)
-        requests = []
-        for number, (filename, suffix) in enumerate(files):
-            resource = 'browser-file:' + filename
-            snapshot_path = 'gpoa-original-files/' + handler + '/file' + str(number)
-            original = self.store.capture([OriginalRequest(snapshot_path, resource,
-                lambda filename=filename: _json_snapshot(filename, handler))],
-                previous=(snapshot_path,) if previously_managed else ())[0]
-            target = self.store.names[1] if original['status'] == 'dirty' else self.store.names[0]
-            saved = read_database(self.store.directory / target, missing_ok=True).get(snapshot_path)
-            payload = {} if saved is None else _browser_payload(bytes(saved.unpack()), handler)
-            current_branch = branch + suffix
-            configured = {path[len(current_branch) + 1:].split('/')[0]
-                          for path in data if _under(path, current_branch)}
-            if not suffix:
-                configured.discard('Recommended')
-            for key in sorted(set(payload) | configured):
-                if not _valid_browser_policy_name(key):
-                    raise OriginalStateError('Browser policy name cannot be represented in the registry')
-                path = current_branch + '/' + key
-                observation = (None if key not in payload else GLib.Variant(
-                    '(ss)', ('gpoa-json-v1', json.dumps(payload[key], ensure_ascii=False, allow_nan=False))))
-                # A whole-file snapshot can contain both old policy output and
-                # independent administrator settings. Quarantine known managed
-                # top-level objects, not every neighbour in the same JSON file.
-                if any(old.casefold() == path.casefold() or _under(old, path)
-                       for old in history):
-                    self._extra_previous.add(path)
-                requests.append(OriginalRequest(path, 'browser:' + handler + suffix + ':' + key,
-                                                lambda value=observation: value))
-        return requests
-
-    def capture(self):
-        data = _flat(self.storage)
-        handlers = (('control', 'ControlApplier'), ('gsettings', 'GSettingsApplierUser'
-                     if self.uid is not None else 'GSettingsApplier'))
-        if self.uid is None:
-            handlers += tuple((name, definition[0]) for name, definition in BROWSERS.items())
-        for name, flag in handlers:
-            if name == 'control' and self.uid is not None:
-                continue
-            if not check_enabled(self.storage, flag, False):
-                continue
-            try:
-                if name == 'control':
-                    from .appliers.control import control_subst
-                    aliases = self._control_aliases(self.storage)
-                    if getattr(self.storage, '_contextual', False) is True:
-                        self.storage.resolve_aliases(aliases)
-                    requests, resources = [], set()
-                    for path in _flat(self.storage):
-                        if not _under(path, CONTROL):
-                            continue
-                        leaf = path.rpartition('/')[2]
-                        facility = control_subst(leaf)
-                        if facility in resources:
-                            raise OriginalStateError('Ambiguous control aliases')
-                        resources.add(facility)
-                        requests.append(OriginalRequest(path, 'control:' + facility,
-                            lambda name=leaf: read_control(name), aliases[facility][0]))
-                elif name == 'gsettings':
-                    conflict = self.user_alias_conflict(self.storage)
-                    if conflict is not None:
-                        raise OriginalStateError(conflict)
-                    requests = self._gsettings(_flat(self.storage))
-                else:
-                    requests = self._browser(name, data)
-                if requests:
-                    self.store.capture(requests, previous=self.previous | self._extra_previous)
-                    for request in requests:
-                        self._completed.update(path.casefold() for path in (request.path, *request.aliases))
-                        if name in BROWSERS:
-                            self._completed_browser_objects.add(request.path.casefold())
-            except Exception as exc:
-                # OS values, filenames and subprocess diagnostics can be secret.
-                self.failures[name] = 'Original-state capture failed: ' + original_state_error(exc)
-        return dict(self.failures)
-
-    def completed_pending(self, paths):
-        """Keep disabled/unsupported inputs pending, not previously managed."""
-        completed = self._completed.intersection(paths)
-        for path in paths:
-            if path in completed:
-                continue
-            ancestor = path.rpartition('/')[0]
-            while ancestor:
-                if ancestor in self._completed_browser_objects:
-                    completed.add(path)
-                    break
-                ancestor = ancestor.rpartition('/')[0]
-        return completed
-
-    def historical_gsettings_paths(self):
-        from gi.repository import Gio
-        source = Gio.SettingsSchemaSource.get_default()
-        result = []
-        for path in self.previous:
-            if _under(path, GSETTINGS):
-                schema, _, key = path.rpartition('/')[2].rpartition('.')
-                definition = source.lookup(schema, True) if source is not None else None
-                if definition is not None and definition.get_path():
-                    result.append(definition.get_path() + key)
-        return result
-
-    def user_resets(self, storage):
-        if self.uid is None:
-            return []
-        data = {path.casefold() for path in _flat(storage)}
-        if not check_windows_mapping_enabled(storage):
-            data.difference_update(alias.casefold() for alias in WINDOWS_GSETTINGS)
-        result = []
-        for resource, record in self.store.records().items():
-            if resource.startswith('gsettings:') and record['status'] == 'absent':
-                aliases = set(record.get('aliases', ())) | {record['path'].casefold()}
-                if not aliases & data:
-                    _, schema, key = resource.split(':', 2)
-                    result.append((schema, key))
-        return result
-
-
-class ManagedCapture(_AliasPreparation):
     """Plan current assignments and explicit restores from private state only."""
 
     def __init__(self, storage, store, *, uid=None, source='domain', complete=True, records=None):

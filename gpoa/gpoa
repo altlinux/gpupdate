@@ -354,7 +354,7 @@ class gpoa_controller:
         store = getattr(self, '_original_store', None)
         if store is None:
             return
-        from gpoa_lib.frontend.original_state import ManagedCapture as OriginalCapture
+        from gpoa_lib.frontend.original_state import OriginalCapture
         if self._original_failures:
             from gpoa_lib.frontend.original_state import BROWSERS
             from gpoa_lib.frontend.applier_frontend import check_enabled
