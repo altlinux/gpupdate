@@ -514,7 +514,7 @@ def read_policy_layers(uid=None, *, timeout=30, _variants=None, _layers=None):
 class RegistryProfileView:
     """Read registry values from a fixed profile view; delegate GPP/state unchanged."""
 
-    def __init__(self, storage, uid=None, *, timeout=30, contextual=False):
+    def __init__(self, storage, uid=None, *, timeout=30, contextual=False, managed=None):
         self._storage = storage
         self.uid = uid
         self._variants = {}
@@ -524,7 +524,20 @@ class RegistryProfileView:
         self._alias_assignments = {}
         self._timeout = timeout
         self._registry = (self._read(uid, timeout=timeout, _variants=self._variants, _layers=self._layers)
-                          if contextual else self._read(uid, timeout=timeout))
+                           if contextual else self._read(uid, timeout=timeout))
+        self._managed = copy.deepcopy(managed)
+        self._managed_data = None
+        self._scope = None
+        if managed is not None:
+            from .managed_scope import assignment_paths, resource_aliases, select_registry
+            from ..frontend.applier_frontend import check_windows_mapping_enabled
+            aliases_uid = uid if check_windows_mapping_enabled(StorageAdapter(data=self._registry)) else None
+            self._scope = resource_aliases(assignment_paths(managed), aliases_uid)
+            self._registry = select_registry(self._registry, self._scope)
+            reader = getattr(storage, 'get_dictionary_from_dconf_file_db', None)
+            self._managed_data = (reader(uid, strict=True) if reader is not None else
+                                  copy.deepcopy(managed))
+        self._current_registry = copy.deepcopy(self._registry)
         self._registry_flat = flatten_dictionary(self._registry)
         self._contextual = contextual
         self._machine_registry = (self._read(None, timeout=timeout)
@@ -554,7 +567,11 @@ class RegistryProfileView:
 
     def assignment_active(self, path):
         path = path.replace('\\', '/').strip('/').casefold()
+        if self._scope is not None and path not in self._scope and not path.startswith(
+                'software/basealt/policies/gpupdate/'):
+            return False
         return self._alias_choices.get(path, path) == path
+
 
     def __getattr__(self, name):
         return getattr(self._storage, name)
@@ -562,7 +579,7 @@ class RegistryProfileView:
     def get_storage(self, dictionary=None):
         if dictionary is not None:
             return copy.deepcopy(dictionary)
-        return self._overlay(self._storage.get_storage())
+        return self._overlay(self._managed_data if self._managed_data is not None else self._storage.get_storage())
 
     def _overlay(self, managed, registry=None):
         data = {section: copy.deepcopy(values)
@@ -579,14 +596,23 @@ class RegistryProfileView:
                 path = Path('/etc/dconf/db/policy')
                 managed = (self._storage.get_dictionary_from_dconf_file_db(strict=True)
                            if path.exists() or path.is_symlink() else {})
-                return self._plugin_snapshot(managed, self._machine_registry)
+                registry = self._machine_registry
+                if self._scope is not None:
+                    from .managed_scope import assignment_paths, resource_aliases, select_registry
+                    paths = assignment_paths(managed, required=path.exists() or path.is_symlink())
+                    registry = select_registry(registry, resource_aliases(paths))
+                return self._plugin_snapshot(managed, registry)
             # Cross-target GPP/ownership dependencies retain their legacy source.
             return self._storage.get_policy_data(uid)
-        managed = self._storage.get_dictionary_from_dconf_file_db(uid, strict=True)
-        return self._plugin_snapshot(managed, machine=uid is None)
+        managed = (self._managed_data if self._managed_data is not None else
+                   self._storage.get_dictionary_from_dconf_file_db(uid, strict=True))
+        return self._plugin_snapshot(managed, self._current_registry, machine=uid is None)
 
     def _plugin_snapshot(self, managed, registry=None, *, machine=True):
         data = self._overlay(managed, registry)
+        if vars(self).get('_scope') is not None:
+            from .managed_scope import MANIFEST
+            data.pop(MANIFEST, None)
         if (CA_MANIFEST_BRANCH in managed and
                 data.get(CA_MANIFEST_BRANCH) != managed[CA_MANIFEST_BRANCH]):
             # A lock must not silently downgrade a modern CA snapshot to the
