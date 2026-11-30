@@ -97,6 +97,21 @@ class OriginalStateTests(unittest.TestCase):
         self.assertEqual(records[0], records[1])
         self.assertEqual(self.store.value(records[0][0]).unpack(), calls[0])
 
+    def test_lock_timeout_does_not_observe_or_change_a_resource(self):
+        self.store.capture([])
+        with (self.store.directory / '.lock').open('rb') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            other = OriginalStateStore(directory=self.root, timeout=0.03)
+            with self.assertRaises(OriginalStateError):
+                other.capture([self.request(reader=lambda: self.fail('observed while locked'))])
+        self.assertEqual(self.store.records(), {})
+
+    def test_unsafe_lock_is_rejected_before_observation(self):
+        self.store.capture([])
+        lock = self.store.directory / '.lock'
+        lock.chmod(0o666)
+        with self.assertRaises(OriginalStateError):
+            self.store.capture([self.request(reader=lambda: self.fail('unsafe lock was used'))])
 
     def test_corrupt_or_deleted_state_is_not_a_clean_installation(self):
         self.store.capture([self.request()])
@@ -153,6 +168,17 @@ class OriginalStateTests(unittest.TestCase):
                 self.store.capture([self.request('x' * 5000)])
         self.assertEqual(self.store.path.read_bytes(), before)
 
+    def test_machine_state_is_private_and_user_state_has_read_only_uid_acl(self):
+        self.store.capture([self.request()])
+        self.assertEqual(self.store.path.stat().st_mode & 0o077, 0)
+        self.assertEqual(self.store.directory.stat().st_mode & 0o077, 0)
+        uid = os.geteuid() or 65534
+        user = OriginalStateStore(uid, directory=self.root)
+        user.capture([self.request('user')])
+        self.assertNotEqual(user.path, self.store.path)
+        self.assertEqual(user.value(user.records()['control:example']).unpack(), 'user')
+        self.assertEqual(user.path.stat().st_mode & 0o027, 0)
+        self.assertTrue(os.getxattr(user.path, 'system.posix_acl_access'))
 
     def test_invalid_uids_are_rejected(self):
         for uid in (0, -1, True, '1001'):
@@ -164,3 +190,36 @@ class OriginalStateTests(unittest.TestCase):
             with self.subTest(resource_type=type(resource)), self.assertRaises(OriginalStateError):
                 self.store.capture([self.request(resource=resource,
                     reader=lambda: self.fail('Invalid identity reached the OS reader'))])
+
+    def test_full_domain_assignment_protects_a_locally_captured_original_from_partial_release(self):
+        first = self.store.capture([self.request()], source='local')[0]
+        second = self.store.capture([self.request('must not recapture')], source='domain')[0]
+        self.assertEqual(second['source'], 'domain')
+        self.assertEqual(second['capture_id'], first['capture_id'])
+        self.assertEqual(self.store.value(second).unpack(), 'original')
+
+    @unittest.skipUnless(os.geteuid() == 0, 'cross-UID ACL enforcement requires real root')
+    def test_target_uid_can_only_read_its_own_root_owned_originals(self):
+        native.StorageWriterNativeTests.run_program(self, '''
+import os, pwd, subprocess, sys
+from pathlib import Path
+from gi.repository import GLib
+from gpoa_lib.storage.original_state import OriginalStateStore, OriginalRequest
+uid = pwd.getpwnam('nobody').pw_uid
+for target, value in ((None, 'machine'), (uid, 'one'), (uid + 1, 'two')):
+    store = OriginalStateStore(target)
+    store.capture([OriginalRequest('Software/Example/key', 'fixture', lambda value=value: GLib.Variant('s', value))])
+    assert store.value(store.records()['fixture']).unpack() == value
+own = OriginalStateStore(uid).path
+foreign = OriginalStateStore(uid + 1).path
+machine = OriginalStateStore().path
+assert own.stat().st_uid == 0
+def run(code, path):
+    return subprocess.run([sys.executable, '-I', '-B', '-c', 'import os,sys; ' + code, str(path)],
+        user=uid, group=uid, extra_groups=(), capture_output=True).returncode
+assert run('open(sys.argv[1], "rb").read()', own) == 0
+assert run('open(sys.argv[1], "rb").read()', foreign) != 0
+assert run('open(sys.argv[1], "rb").read()', machine) != 0
+assert run('open(sys.argv[1], "wb")', own) != 0
+assert run('os.chmod(sys.argv[1], 0o666)', own) != 0
+''', private_state=True)
