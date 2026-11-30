@@ -91,23 +91,28 @@ def backend_factory(dc, username, is_machine, no_domain = False):
     return back
 
 def save_dconf(username, is_machine, nodomain=None, uid=None, *, strict=False,
-               update_profile=True, complete_machine=False):
+                update_profile=True, complete_machine=False, assignment_source='domain', assignment_complete=True):
     uid = _save_uid(username, is_machine, uid)
     target_file = get_dconf_config_file(uid)
     add_preferences_to_global_registry_dict(username, is_machine)
     Dconf_registry.update_dict_to_previous()
-    _publish_dconf(target_file, uid, nodomain, strict, update_profile, complete_machine)
+    _publish_dconf(target_file, uid, nodomain, strict, update_profile, complete_machine,
+                   assignment_source, assignment_complete)
 
 
 def save_dconf_without_previous(username, is_machine, nodomain=None, uid=None, *,
-                                strict=False, update_profile=True, complete_machine=False):
+                                strict=False, update_profile=True, complete_machine=False,
+                                assignment_source='domain', assignment_complete=True):
     uid = _save_uid(username, is_machine, uid)
     target_file = get_dconf_config_file(uid)
     add_preferences_to_global_registry_dict(username, is_machine)
-    _publish_dconf(target_file, uid, nodomain, strict, update_profile, complete_machine)
+    _publish_dconf(target_file, uid, nodomain, strict, update_profile, complete_machine,
+                   assignment_source, assignment_complete)
 
 
-def _publish_dconf(target_file, uid, nodomain, strict, update_profile, complete_machine):
+def _publish_dconf(target_file, uid, nodomain, strict, update_profile, complete_machine,
+                   assignment_source='domain', assignment_complete=True):
+    accepted_assignments = strict
     # Branch-filter metadata can upgrade publication to strict mode, but it
     # does not retroactively make legacy backend retrieval complete.
     complete_machine = complete_machine and strict and uid is None and not nodomain
@@ -122,6 +127,14 @@ def _publish_dconf(target_file, uid, nodomain, strict, update_profile, complete_
     if update_profile:
         Dconf_registry.apply_template(uid)
     data = Dconf_registry.global_registry_dict | metadata
+    if accepted_assignments:
+        from gpoa_lib.storage.managed_scope import with_assignment_manifest
+        data = with_assignment_manifest(data, source=assignment_source, complete=assignment_complete)
+    else:
+        # Strict compilation due to a branch stamp does not make legacy
+        # retrieval complete. Also invalidate a manifest retained by append.
+        from gpoa_lib.storage.managed_scope import MANIFEST
+        data = data | {MANIFEST: {'Version': 0}}
     options = {'complete_machine': True} if complete_machine else {}
     create_dconf_ini_file(target_file, data, uid, nodomain, strict=strict, **options)
 

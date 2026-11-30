@@ -35,6 +35,7 @@ def _restore_filters(entries):
 def load_cached_policy(username, uid, is_machine):
     data = Dconf_registry.get_dictionary_from_dconf_file_db(uid, strict=True)
     check_cached_branch(data)
+    accepted = deepcopy(data)
     data = without_branch_metadata(data)
     data = {k: v for k, v in data.items() if not k.startswith('Previous/')}
     prefix = 'Software/BaseALT/Policies/Preferences/' + ('Machine' if is_machine else username)
@@ -74,3 +75,4 @@ def load_cached_policy(username, uid, is_machine):
     Dconf_registry.global_registry_dict['Previous/' + prefix] = deepcopy(data.get(prefix, {}))
     for name, objects in restored.items():
         setattr(Dconf_registry, name, objects)
+    return accepted
