@@ -131,6 +131,81 @@ assert Path('/tmp/control-state').read_text().strip() == 'disabled'
 assert OriginalStateStore().records() == {}
 ''')
 
+    def test_partial_refresh_recovers_domain_ownership_from_an_interrupted_cache(self):
+        self.run_program('''
+write_policy('enabled')
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+store = OriginalStateStore()
+original = store.records()['control:example']
+assert original['source'] == 'local'
+# Model interruption after accepting a full domain snapshot, before state preparation.
+StorageWriter('policy').clear().write(with_assignment_manifest({
+    settings: dict(flags, ControlApplier=0), control_branch: {'example': 'enabled'}},
+    source='domain', complete=True)).compile()
+write_policy(None)
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+assert Path('/tmp/control-state').read_text().strip() == 'enabled'
+assert store.records() == {'control:example': dict(original, source='domain')}
+done = run_cli('--noupdate')
+assert done.returncode == 0, done.stdout + done.stderr
+assert store.records() == {'control:example': dict(original, source='domain')}
+# A configured local backend is complete and may end the same period.
+config.write_text('[gpoa]\\nbackend = local\\nlocal-policy = /tmp/private-local-policy\\n')
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+assert Path('/tmp/control-state').read_text().strip() == 'disabled'
+assert store.records() == {}
+''')
+
+    def test_partial_refresh_does_not_infer_prior_ownership_from_untrusted_cache(self):
+        self.run_program('''
+write_policy('enabled')
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+store = OriginalStateStore()
+before = store.path.read_bytes()
+write_policy(None)
+for kind in ('missing-manifest', 'invalid-manifest', 'corrupt-database'):
+    data = {settings: flags}
+    if kind == 'invalid-manifest':
+        data['GPUpdate/ManagedAssignments'] = {'Version': 0}
+    StorageWriter('policy').clear().write(data).compile()
+    policy = Path('/etc/dconf/db/policy')
+    if kind == 'corrupt-database':
+        policy.write_bytes(b'not a GVDB database')
+    cached = policy.read_bytes()
+    done = run_cli('--nodomain')
+    assert done.returncode != 0, (kind, done.stdout, done.stderr)
+    assert 'refresh complete policy' in done.stderr, done.stderr
+    assert store.path.read_bytes() == before
+    assert policy.read_bytes() == cached
+    assert Path('/tmp/control-state').read_text().strip() == 'enabled'
+# A complete accepted refresh can repair the cache and establish absence.
+config.write_text('[gpoa]\\nbackend = local\\nlocal-policy = /tmp/private-local-policy\\n')
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+assert Path('/tmp/control-state').read_text().strip() == 'disabled'
+assert store.records() == {}
+''')
+
+    def test_foreign_cached_fragment_cannot_promote_local_ownership_to_domain(self):
+        self.run_program('''
+write_policy('enabled')
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+StorageWriter('policy').clear().write(with_assignment_manifest({settings: flags},
+    source='domain', complete=True)).compile()
+Path('/etc/dconf/db/policy.d/foreign.ini').write_text('[' + control_branch + ']\\nexample="enabled"\\n')
+StorageWriter('policy').compile()
+write_policy(None)
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+assert Path('/tmp/control-state').read_text().strip() == 'disabled'
+assert OriginalStateStore().records() == {}
+''')
+
     def test_failed_first_observation_can_be_retried_without_changing_the_original(self):
         self.run_program('''
 write_policy('enabled')
