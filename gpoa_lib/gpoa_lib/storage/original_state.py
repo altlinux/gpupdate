@@ -24,6 +24,7 @@ policy value is evidence of previous management, never an OS observation.
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+import copy
 import fcntl
 import hashlib
 import json
@@ -34,6 +35,7 @@ import struct
 import subprocess
 import tempfile
 import time
+import uuid
 
 from .dconf_registry import decode_dconf_path, encode_dconf_path
 
@@ -482,3 +484,149 @@ class OriginalStateStore:
             else:
                 raise OriginalStateError('An administrator must first preserve this original state')
         return result
+
+
+def _json(value):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True,
+                      separators=(',', ':'))
+
+
+def _unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise OriginalStateError('Duplicate private state field')
+        result[key] = value
+    return result
+
+
+def _sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+class _PrivateStateDatabase:
+    """One root-owned private database per Machine/UID; no dconf INI sources."""
+
+    def __init__(self, uid=None, *, directory='/var/lib/gpupdate/original-state', timeout=10):
+        if uid is not None and (type(uid) is not int or uid <= 0):
+            raise ValueError('Original-state UID must be a positive integer')
+        self.uid = uid
+        self.root = Path(directory)
+        self.directory = self.root / ('machine' if uid is None else 'users/' + str(uid))
+        self.path = self.directory / 'state.gvdb'
+        self.timeout = timeout
+
+    def _acl(self, directory=False):
+        if self.uid is None:
+            return None
+        entries = ((0x01, 7 if directory else 6, 0xffffffff),
+                   (0x02, 5 if directory else 4, self.uid), (0x04, 0, 0xffffffff),
+                   (0x10, 5 if directory else 4, 0xffffffff), (0x20, 0, 0xffffffff))
+        return struct.pack('<I', 2) + b''.join(struct.pack('<HHI', *item) for item in entries)
+
+    def _check(self, path, *, directory=False, private=True):
+        info = path.lstat()
+        kind = stat.S_ISDIR if directory else stat.S_ISREG
+        if (not kind(info.st_mode) or not directory and info.st_nlink != 1 or info.st_mode & 0o022 or
+                info.st_uid not in (0, os.geteuid())):
+            raise OriginalStateError('Untrusted private state path')
+        if private:
+            acl = self._acl(directory)
+            if acl is None:
+                if info.st_mode & 0o077:
+                    raise OriginalStateError('Private state is readable by another identity')
+            elif info.st_mode & 0o007 or os.getxattr(path, 'system.posix_acl_access') != acl:
+                raise OriginalStateError('Private user state has unexpected access permissions')
+
+    def _check_ancestors(self):
+        for parent in (self.directory, *self.directory.parents):
+            if parent.is_symlink():
+                raise OriginalStateError('Symlink in private state path')
+            if parent.exists():
+                info = parent.stat()
+                if (not stat.S_ISDIR(info.st_mode) or
+                        info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX):
+                    raise OriginalStateError('Untrusted private state directory')
+
+
+    @staticmethod
+    def value(record):
+        if record['status'] == 'absent':
+            return None
+        GLib, _ = _glib()
+        value = GLib.Variant.parse(None, record['literal'], None, None)
+        if value.get_type_string() != record['type']:
+            raise OriginalStateError('Original-state value type mismatch')
+        return value
+
+    def records(self):
+        """Read without creating directories, acquiring locks or changing state."""
+        try:
+            self._check_ancestors()
+            if not self.directory.exists() and not self.directory.is_symlink():
+                return {}
+            self._check(self.directory, directory=True)
+            self._check(self.path)
+            values = read_database(self.path)
+            if set(values) != {'gpoa-state/version', 'gpoa-state/records', 'gpoa-state/checksum'}:
+                raise OriginalStateError('Incomplete private state database')
+            if any(values['gpoa-state/' + name].get_type_string() != kind
+                   for name, kind in (('version', 'i'), ('records', 's'), ('checksum', 's'))):
+                raise OriginalStateError('Invalid private state envelope types')
+            if values['gpoa-state/version'].unpack() != 1:
+                raise OriginalStateError('Unsupported private state version')
+            payload = values['gpoa-state/records'].get_string()
+            if hashlib.sha256(payload.encode()).hexdigest() != values['gpoa-state/checksum'].get_string():
+                raise OriginalStateError('Private state checksum mismatch')
+            records = json.loads(payload, object_pairs_hook=_unique_fields)
+            if type(records) is not dict:
+                raise OriginalStateError('Invalid private state records')
+            for resource, record in records.items():
+                if (type(record) is not dict or record.get('resource') != resource or
+                        not isinstance(resource, str) or not 0 < len(resource) <= 1024 or
+                        record.get('status') not in ('saved', 'absent') or
+                        record.get('source') not in ('local', 'domain') or
+                        type(record.get('capture_id')) is not str or
+                        uuid.UUID(hex=record['capture_id']).hex != record['capture_id'] or
+                        type(record.get('aliases')) is not list or
+                        any(type(path) is not str or normalize_key(path) != path
+                            for path in (record.get('path'), *record['aliases']))):
+                    raise OriginalStateError('Invalid private state record')
+                if record['status'] == 'absent' and (record.get('type') is not None or record.get('literal') is not None):
+                    raise OriginalStateError('Invalid private absence record')
+                self.value(record)
+            return records
+        except OriginalStateError:
+            raise
+        except Exception as exc:
+            raise OriginalStateError('Cannot read private state: ' + type(exc).__name__) from None
+
+    def _write(self, records, *, directory=None):
+        directory = self.directory if directory is None else directory
+        GLib, _ = _glib()
+        payload = _json(records)
+        if len(payload.encode()) > MAX_BYTES // 2:
+            raise OriginalStateError('Private state exceeds size limit')
+        text = ('[gpoa-state]\nversion=1\nrecords=' + GLib.Variant('s', payload).print_(True) +
+                '\nchecksum=' + GLib.Variant('s', hashlib.sha256(payload.encode()).hexdigest()).print_(True) + '\n')
+        with tempfile.TemporaryDirectory(prefix='.state-', dir=directory) as temporary:
+            root = Path(temporary)
+            inputs = root / 'input'
+            inputs.mkdir(mode=0o700)
+            (inputs / 'records').write_text(text, encoding='utf-8')
+            output = root / 'state'
+            result = subprocess.run(['/usr/bin/dconf', 'compile', str(output), str(inputs)],
+                                    stdin=subprocess.DEVNULL, capture_output=True, timeout=self.timeout)
+            if result.returncode or result.stderr:
+                raise OriginalStateError('Private state compilation failed')
+            os.chmod(output, 0o600)
+            if self.uid is not None:
+                os.setxattr(output, 'system.posix_acl_access', self._acl())
+            with output.open('rb') as stream:
+                os.fsync(stream.fileno())
+            os.replace(output, directory / 'state.gvdb')
+            _sync_directory(directory)
