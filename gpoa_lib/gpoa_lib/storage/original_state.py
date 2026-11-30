@@ -82,16 +82,16 @@ def _read_database_table(path, *, missing_ok=False):
             return None, None
         raise
     if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022:
-        raise OriginalStateError('Untrusted original-state database')
+        raise OriginalStateError('Untrusted database')
     if os.geteuid() == 0 and info.st_uid != 0:
-        raise OriginalStateError('Original-state database is not root-owned')
-    with path.open('rb') as stream:
+        raise OriginalStateError('Database is not root-owned')
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
         content = stream.read(MAX_BYTES + 1)
     if len(content) > MAX_BYTES:
-        raise OriginalStateError('Original-state database exceeds size limit')
+        raise OriginalStateError('Database exceeds size limit')
     GLib, Gvdb = _glib()
-    table = Gvdb.Table.new_from_bytes(GLib.Bytes.new(content), False)
-    return table, content
+    return Gvdb.Table.new_from_bytes(GLib.Bytes.new(content), False), content
 
 
 def _table_values(table):
@@ -101,13 +101,13 @@ def _table_values(table):
         if value is not None:
             key = decode_dconf_path(name.strip('/'))
             if key in result:
-                raise OriginalStateError('Ambiguous original-state key')
+                raise OriginalStateError('Ambiguous database key')
             result[key] = value
     return result
 
 
 def read_database(path, *, missing_ok=False):
-    """Read every GVariant type; absence is not a read/decoding error."""
+    """Read typed values; a malformed database is never known absence."""
     table, _ = _read_database_table(path, missing_ok=missing_ok)
     return {} if table is None else _table_values(table)
 
