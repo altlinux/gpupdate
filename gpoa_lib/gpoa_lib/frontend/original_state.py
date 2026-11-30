@@ -418,20 +418,37 @@ class OriginalCapture(_AliasPreparation):
             raise OriginalStateError('This resource cannot restore a missing value')
         self.restorations[resource] = record
 
+    @classmethod
+    def assignment_resources(cls, paths, uid=None, *, windows_mapping=True):
+        """Classify accepted targets without constructing handlers or reading OS state."""
+        windows = {key.casefold() for key in WINDOWS_GSETTINGS}
+        resources = set()
+        for path in paths:
+            handler, resource = cls._resource(path, uid)
+            if handler == 'control' and uid is not None:
+                continue
+            if uid is not None and path.casefold() in windows and not windows_mapping:
+                continue
+            if resource is not None:
+                resources.add(resource)
+        return frozenset(resources)
+
     def capture(self):
         from ..storage.managed_scope import assignment_paths, plan_resources
         managed = getattr(self.storage, '_managed', None)
         paths = assignment_paths(managed) if managed is not None else tuple(_flat(self.storage, effective=False))
-        windows = {key.casefold() for key in WINDOWS_GSETTINGS}
-        mapping = self.uid is not None and check_windows_mapping_enabled(self.storage)
-        for path in paths:
-            handler, resource = self._resource(path, self.uid)
-            if handler == 'control' and self.uid is not None:
-                continue
-            if self.uid is not None and path.casefold() in windows and not mapping:
-                continue
-            if resource is not None:
-                self.current.add(resource)
+        self.current.update(self.assignment_resources(paths, self.uid,
+                            windows_mapping=check_windows_mapping_enabled(self.storage)))
+        if self.source == 'domain' and self.complete:
+            promotions = {resource: self.records[resource]['capture_id']
+                          for resource in self.current & self.records.keys()
+                          if self.records[resource]['source'] != 'domain'}
+            try:
+                self.records.update(self.store.promote_domain(promotions))
+            except Exception as exc:
+                for resource in promotions:
+                    self.failures[self._handler(resource)] = (
+                        'Domain ownership preparation failed: ' + original_state_error(exc))
         self.plan = plan_resources(self.current, self.records, source=self.source, complete=self.complete)
         self.failures.update(self.prepare_aliases(self.storage))
         handlers = [('control', 'ControlApplier'),
