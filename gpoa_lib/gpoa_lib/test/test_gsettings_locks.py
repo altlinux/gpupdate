@@ -11,6 +11,32 @@ from gpoa_lib.frontend.gsettings_publication import GSettingsPublicationError, p
 
 
 class GSettingsLocksTest(unittest.TestCase):
+    def test_managed_absence_restore_is_repeatable_and_restores_locks(self):
+        for initial in (None, b'', b'[org.example.Test]\nuntouched="keep"\n',
+                        b'[org.example.Test]\ntext="managed"\n',
+                        b'[org.example.Test]\ntext="managed"\nuntouched="keep"\n'):
+            with self.subTest(initial=initial), TemporaryDirectory() as root:
+                _, override, locks, profile, _, old = self.prepare_applier(root)
+                if initial is None:
+                    override.unlink()
+                else:
+                    override.write_bytes(initial)
+                settings = system_gsettings(str(override))
+                settings._system_gsettings__path_locks = str(locks)
+                settings._system_gsettings__path_profile = str(profile)
+                settings.preserve_unrelated_settings = True
+                settings.preserve_unrelated_locks = True
+                settings.removed_keys = {('org.example.Test', 'text')}
+                settings.restored_locks = {'/fixture/text': True}
+                for _ in range(2):
+                    files, expected = settings.prepare()
+                    publish_gsettings(override, old, locks, files, expected,
+                                      preserve_legacy_override=True)
+                    self.assertNotIn('text =', override.read_text())
+                    if initial and b'untouched=' in initial:
+                        self.assertIn('untouched = "keep"', override.read_text())
+                    self.assertEqual(locks.read_bytes(), b'/fixture/text\n')
+
     def test_managed_merge_rejects_an_edit_after_the_override_snapshot(self):
         with TemporaryDirectory() as root:
             _, override, locks, profile, policy, old = self.prepare_applier(root)
@@ -102,6 +128,7 @@ class GSettingsLocksTest(unittest.TestCase):
         (schemas / 'fixture.gschema.xml').write_text(
             '<schemalist><schema id="org.example.Test" path="/fixture/">'
             '<key name="text" type="s"><default>"default"</default></key>'
+            '<key name="untouched" type="s"><default>"factory"</default></key>'
             '</schema></schemalist>')
         path = schemas / 'zzz_policy.gschema.override'
         path.write_bytes(b"[org.example.Test]\ntext = 'old'\n")
