@@ -116,9 +116,10 @@ class system_gsettings:
             if original:
                 config.read_string(original.decode('utf-8'))
             for schema, key in getattr(self, 'removed_keys', ()):
-                config.remove_option(schema, key)
-                if config.has_section(schema) and not config.items(schema):
-                    config.remove_section(schema)
+                if config.has_section(schema):
+                    config.remove_option(schema, key)
+                    if not config.items(schema):
+                        config.remove_section(schema)
         restored_locks = getattr(self, 'restored_locks', {})
         self.locks = [path for path, locked in restored_locks.items() if locked]
         touched = set(getattr(self, 'historical_paths', ()))
