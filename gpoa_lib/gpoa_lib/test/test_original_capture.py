@@ -122,3 +122,54 @@ class OriginalCaptureTests(unittest.TestCase):
             with patch('gpoa_lib.frontend.original_state.read_control', return_value=GLib.Variant('s', 'actual')):
                 assert OriginalCapture(view({settings: flags, CONTROL: {'example': 1}}), store).capture() == {}
         ''')
+
+    def test_partial_local_snapshot_does_not_restore_domain_resources_even_from_cache(self):
+        self.run_program('''
+            flags['ControlApplier'] = 1
+            record = store.capture([OriginalRequest(CONTROL + '/example', 'control:example',
+                                   lambda: GLib.Variant('s', 'actual'))], source='domain')[0]
+            selected = view({settings: flags})
+            capture = OriginalCapture(selected, store, source='local', complete=False)
+            assert capture.capture() == {}
+            assert not capture.restorations
+            assert selected.get_key_value(CONTROL + '/example') is None
+            assert store.records()['control:example'] == record
+            full = OriginalCapture(view({settings: flags}), store, source='domain', complete=True)
+            assert full.capture() == {}
+            assert set(full.restorations) == {'control:example'}
+        ''')
+
+    def test_browser_captures_only_owned_objects_with_exact_json_types(self):
+        self.run_program('''
+            flag, branch, _ = BROWSERS['firefox']
+            flags[flag] = 1
+            target = Path('/tmp/browser.json')
+            target.write_text(json.dumps({'policies': {'Local': '007', 'Change': {'nested': [False, None]}}}))
+            with patch.dict(BROWSERS, {'firefox': (flag, branch, ((str(target), ''),))}):
+                selected = view({settings: flags, branch: {'Change': 0, 'New': 1}})
+                assert OriginalCapture(selected, store).capture() == {}
+                assert set(store.records()) == {'browser:firefox:change', 'browser:firefox:new'}
+                saved = store.value(store.records()['browser:firefox:change']).unpack()
+                assert saved[0] == 'gpoa-json-v1' and json.loads(saved[1]) == {'nested': [False, None]}
+                assert store.records()['browser:firefox:new']['status'] == 'absent'
+                original = dict(store.records())
+                target.write_text('{malformed')
+                assert OriginalCapture(view({settings: flags, branch: {'Change': 1, 'New': 0}}), store).capture() == {}
+                assert store.records() == original
+        ''')
+
+    def test_invalid_browser_original_can_be_repaired_before_first_capture(self):
+        self.run_program('''
+            flag, branch, _ = BROWSERS['firefox']
+            flags[flag] = 1
+            target = Path('/tmp/browser.json')
+            with patch.dict(BROWSERS, {'firefox': (flag, branch, ((str(target), ''),))}):
+                for invalid in ('{broken', '[]', '{"policies":{"Bad/Key":true}}', '{"policies":{"Local":NaN}}'):
+                    target.write_text(invalid)
+                    failures = OriginalCapture(view({settings: flags, branch: {'Change': 1}}), store).capture()
+                    assert set(failures) == {'firefox'}, failures
+                    assert store.records() == {}
+                target.write_text('{"policies":{"Change":true}}')
+                assert OriginalCapture(view({settings: flags, branch: {'Change': 1}}), store).capture() == {}
+                assert store.records()['browser:firefox:change']['status'] == 'saved'
+        ''')
