@@ -29,6 +29,7 @@ BRANCH_LIST_KEY = FILTER_KEY + '/Branches'
 DIAGNOSTICS = 'GPUpdate/Diagnostics'
 SKIPPED_GPOS = DIAGNOSTICS + '/SkippedGPOs'
 SNAPSHOT = DIAGNOSTICS + '/BranchFilterSnapshot'
+MANAGED_ASSIGNMENTS = 'GPUpdate/ManagedAssignments'
 _NUMBER = r'[1-9][0-9]{0,5}'
 _BRANCH = re.compile(
     rf'p{_NUMBER}(?:_loongarch64)?|c{_NUMBER}f{_NUMBER}|'
@@ -150,7 +151,8 @@ def reserved_registry_key(path):
     """Neither the selector nor client-generated metadata is an assignment."""
     normalized = _normalize(path)
     return (_under(normalized, FILTER_KEY.lower()) or
-            _under(normalized, DIAGNOSTICS.lower()))
+            _under(normalized, DIAGNOSTICS.lower()) or
+            _under(normalized, MANAGED_ASSIGNMENTS.lower()))
 
 
 def allowed_branches(entries):
