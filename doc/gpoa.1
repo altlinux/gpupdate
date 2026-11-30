@@ -43,6 +43,9 @@ Show a list of available backends for applying policies.
 .TP
 \fB--nodomain\fP
 Operate without a domain controller. Apply only local policy.
+With a domain backend this provides only partial local authority; a refresh
+with the configured local backend is complete. See ORIGINAL SETTINGS for
+ownership and cache constraints.
 .TP
 \fB--noupdate\fP
 Apply the selected target's cached policy without retrieving policies from
@@ -53,8 +56,9 @@ and uses cached application automatically.
 .PP
 This skips backend retrieval and the controller's refreshed policy-snapshot
 publications, not all storage writes.
-In \fBprofile\fP and \fBpolicy\fP modes, root can still capture clean originals
-and dirty history. Profile mode can create or migrate the standard UID profile.
+In \fBprofile\fP and \fBpolicy\fP modes, root can still capture originals,
+persist domain ownership and acknowledge restorations in private state.
+Profile mode can create or update a recognized standard UID profile.
 Appliers can rewrite generated outputs and locks; plugins also write their own
 state. OS settings can still change.
 .TP
@@ -87,8 +91,11 @@ registry-view = profile
 .fi
 .PP
 An explicit \fB--registry-view=legacy\fP restores legacy inputs for that
-invocation. Profile mode also works with \fB--noupdate\fP, which still applies
-settings and is not a dry-run.
+invocation, but is rejected while the target has private original records or
+pending captures. Restore and acknowledge outstanding originals, and resolve
+pending captures, in a modern mode before switching. Do not delete state to
+bypass this guard. Profile mode also works with \fB--noupdate\fP, which still
+applies settings and is not a dry-run.
 .PP
 Machine registry parameters use \fB/etc/dconf/profile/system\fP; user parameters
 use \fB/run/dconf/user/<UID>\fP. The system profile must already exist. Root uses
@@ -127,9 +134,11 @@ per dconf command, 64 KiB of profile text and 64 MiB per validated system databa
 Root's user-override check reads all defaults in one bounded libdconf worker
 with the target user's identity, under the same deadline and output limits.
 .PP
-Compilation errors stop profile-mode execution before subsequent appliers or
-plugins. Failure of the final compilation does not roll back earlier applier
-changes.
+In modern modes, failure of the initial policy/policyUID compilation prevents
+appliers from using stale inputs. Failure of the final policy compilation stops
+late plugins without rolling back earlier applier changes. A Machine GSettings
+schema/lock compilation failure preserves that handler's live outputs, but
+independent handlers and late plugins can still run; the CLI reports failure.
 .
 .SH "ORIGINAL SETTINGS"
 Supported CLI handlers save originals once per management period in
@@ -156,8 +165,21 @@ their separate journals. Distribution default layers are not rewritten and no
 migration from the unpublished default/dirty format is provided.
 .PP
 Cached modern execution requires the assignment manifest saved by a modern
-refresh. A corrupt/unavailable cache or failed/partial retrieval is not policy
-withdrawal. An explicit local-only pass does not establish domain-policy absence.
+refresh. Cached legacy execution does not require that modern manifest, but
+still obeys the original-state and pending-capture guard above. A corrupt or
+unavailable cache or failed/partial retrieval is not policy withdrawal.
+.PP
+With a domain backend, \fB--nodomain\fP provides only partial local authority
+and cannot release domain-owned resources. A refresh with the configured
+\fBlocal\fP backend is complete, even with \fB--nodomain\fP, and may restore
+withdrawn resources recorded from either source. Before a partial local refresh
+replaces the cache, the CLI completes pending ownership promotion recorded by a
+complete domain manifest in that cache. If local original records remain and
+the prior cache or its manifest is unreadable or invalid, a complete refresh
+is required.
+An unprivileged cached User pass must wait for administrative promotion before
+applying a domain assignment whose ownership record is still local.
+.PP
 Blocked handlers report a safe reason; zero failed items do not imply success.
 .PP
 Uninstalled GSettings schemas or missing keys are skipped, without processing
