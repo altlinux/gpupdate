@@ -572,7 +572,6 @@ class RegistryProfileView:
             return False
         return self._alias_choices.get(path, path) == path
 
-
     def add_restoration(self, path, value):
         """Private CLI input, never included in the plugins' current-GPO snapshot."""
         path = path.replace('\\', '/').strip('/')
@@ -586,6 +585,42 @@ class RegistryProfileView:
         self._alias_choices[path.casefold()] = path.casefold()
         self._alias_assignments.pop(path.casefold(), None)
 
+    def handler_required(self, name):
+        if self._scope is None:
+            return True
+        lifecycle = self.__dict__.get('managed_lifecycle')
+        if lifecycle is not None and name in ('control', 'gsettings', 'firefox', 'thunderbird',
+                                              'chromium', 'yandex_browser'):
+            return lifecycle.required(name)
+        from ..handler_catalog import builtin_handlers
+        spec = builtin_handlers().get(name)
+        branches = spec.branches if spec is not None else ()
+        if name == 'laps_applier':
+            branches = ('Software/BaseALT/Policies/Laps', 'Software/Policies/Microsoft Services/AdmPwd')
+        if name == 'cifs':
+            branches = tuple('Software/BaseALT/Policies/GPUpdate/' + field for field in
+                             ('DriveMapsHome', 'DriveMapsHomeUser', 'TimeoutAutofs',
+                              'TimeoutAutofsUser', 'CifsaclDisable', 'DriveMapsHomeDisableNet',
+                              'DriveMapsHomeDisableNetUser'))
+        if any(within_branch(path, branch.casefold()) for path in self._scope for branch in branches):
+            return True
+        preference = {'scripts': 'Scripts', 'files': 'Files', 'folders': 'Folders',
+                      'ini': 'Inifiles', 'envvar': 'Environmentvariables', 'cifs': 'Drives',
+                      'cups': 'Printers', 'shortcuts': 'Shortcuts', 'networkshare': 'Networkshares',
+                      'systemd': 'Services'}.get(name)
+        if preference is not None:
+            from ast import literal_eval
+            for section, fields in (self._managed_data or {}).items():
+                if section.removeprefix('Previous/').startswith('Software/BaseALT/Policies/Preferences/'):
+                    value = fields.get(preference)
+                    if isinstance(value, str):
+                        try:
+                            value = literal_eval(value)
+                        except (ValueError, SyntaxError):
+                            return True
+                    if value:
+                        return True
+        return False
 
     def __getattr__(self, name):
         return getattr(self._storage, name)
