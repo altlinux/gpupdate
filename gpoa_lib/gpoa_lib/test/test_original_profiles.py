@@ -16,7 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-"""UID stack generation extends the existing template and keeps repetitions."""
+"""UID stack generation keeps the distribution template, not private originals."""
 
 import shutil
 import textwrap
@@ -63,14 +63,13 @@ from gpoa_lib.storage.dconf_registry import Dconf_registry
                 raise AssertionError('unprotected profile directory was accepted')
         ''')
 
-    def test_fallback_contains_default_uid_on_both_sides_of_default(self):
+    def test_fallback_keeps_default_without_injecting_private_state(self):
         self.run_program('''
             with patch.object(Dconf_registry, '_Dconf_registry__template_file', '/tmp/missing-template'):
                 Dconf_registry.apply_template(1001)
             content = Path('/run/dconf/user/1001').read_text()
             expected = ('user-db:user\\nsystem-db:distr\\nsystem-db:policy\\n'
-                'system-db:policy1001\\nsystem-db:local\\nsystem-db:default1001\\n'
-                'system-db:default\\nsystem-db:default1001\\nsystem-db:local\\n'
+                'system-db:policy1001\\nsystem-db:local\\nsystem-db:default\\nsystem-db:local\\n'
                 'system-db:policy1001\\nsystem-db:policy\\nsystem-db:distr\\n')
             assert content == expected, content
             assert 'dirty_gpoa' not in content
@@ -84,8 +83,8 @@ from gpoa_lib.storage.dconf_registry import Dconf_registry
             with patch.object(Dconf_registry, '_Dconf_registry__template_file', str(template)):
                 Dconf_registry.apply_template(1001)
             actual = Path('/run/dconf/user/1001').read_text()
-            assert actual == ('user-db:user\\nsystem-db:company\\nsystem-db:default1001\\n'
-                'system-db:default\\nsystem-db:default1001\\nsystem-db:company\\nsystem-db:policy1001\\n')
+            assert actual == ('user-db:user\\nsystem-db:company\\nsystem-db:default\\n'
+                'system-db:company\\nsystem-db:policy1001\\n')
         ''')
 
     def test_custom_runtime_profile_is_not_silently_replaced(self):
