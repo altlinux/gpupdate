@@ -164,3 +164,80 @@ except ValueError:
 else:
     raise AssertionError('Legacy retrieval was promoted to a trusted complete snapshot')
 ''')
+
+    def test_machine_gsettings_restores_absence_and_preserves_other_override_keys(self):
+        with tempfile.TemporaryDirectory() as schemas:
+            self.run_program('''
+from gi.repository import Gio
+schemas = Path('/usr/share/glib-2.0/schemas')
+(schemas / 'fixture.gschema.xml').write_text(
+    '<schemalist><schema id="org.example.Test" path="/fixture/">'
+    '<key name="text" type="s"><default>"factory"</default></key>'
+    '<key name="untouched" type="s"><default>"factory"</default></key>'
+    '</schema></schemalist>')
+subprocess.run(['/usr/bin/glib-compile-schemas', '--strict', str(schemas)], check=True)
+override = schemas / 'zzz_policy.gschema.override'
+override.write_text('[org.example.Test]\\nuntouched="foreign"\\n')
+legacy = schemas / '0_policy.gschema.override'
+legacy.write_text('[org.example.Test]\\ntext="legacy"\\n')
+legacy_before = legacy.read_bytes()
+flags['ControlApplier'] = 0
+flags['GSettingsApplier'] = 1
+write_policy(None)
+tree = ET.parse(directory / 'Registry.pol.xml')
+entry = ET.SubElement(tree.getroot(), 'Entry', type='1')
+ET.SubElement(entry, 'Key').text = 'Software/BaseALT/Policies/gsettings'.replace('/', chr(92))
+ET.SubElement(entry, 'ValueName').text = 'org.example.Test.text'
+ET.SubElement(entry, 'Value').text = 'managed'
+tree.getroot().set('num_entries', str(len(tree.getroot())))
+tree.write(directory / 'Registry.pol.xml', encoding='utf-8')
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+assert 'untouched' in override.read_text(), override.read_text()
+assert 'managed' in override.read_text(), override.read_text()
+assert legacy.exists() and legacy.read_bytes() == legacy_before, 'An independent override was removed'
+assert 'gsettings:org.example.test:text' in OriginalStateStore().records()
+write_policy(None)
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+assert 'untouched' in override.read_text(), override.read_text()
+assert 'text =' not in override.read_text(), override.read_text()
+assert OriginalStateStore().records() == {}
+source = Gio.SettingsSchemaSource.new_from_directory(str(schemas), None, False)
+assert source.lookup('org.example.Test', False).get_key('text').get_default_value().unpack() == 'legacy'
+''', binds=('--bind', schemas, '/usr/share/glib-2.0/schemas'))
+
+
+    def test_partial_local_gsettings_pass_preserves_domain_state_and_lock(self):
+        with tempfile.TemporaryDirectory() as schemas:
+            self.run_program('''
+from gi.repository import GLib
+from gpoa_lib.storage.original_state import OriginalRequest
+schemas = Path('/usr/share/glib-2.0/schemas')
+(schemas / 'fixture.gschema.xml').write_text(
+    '<schemalist><schema id="org.example.Test" path="/fixture/">'
+    '<key name="domain" type="s"><default>"factory"</default></key>'
+    '<key name="local" type="s"><default>"factory"</default></key>'
+    '</schema></schemalist>')
+subprocess.run(['/usr/bin/glib-compile-schemas', str(schemas)], check=True)
+override = schemas / 'zzz_policy.gschema.override'
+override.write_text('[org.example.Test]\\ndomain="domain-policy"\\n')
+locks = Path('/etc/dconf/db/policy.d/locks/policy')
+locks.parent.mkdir(parents=True, exist_ok=True)
+locks.write_text('/fixture/domain\\n')
+store = OriginalStateStore()
+domain = store.capture([OriginalRequest('Software/BaseALT/Policies/gsettings/org.example.Test.domain',
+    'gsettings:org.example.test:domain', lambda: GLib.Variant('(bssb)', (False, '', '', False)))],
+    source='domain')[0]
+flags.update(ControlApplier=0, GSettingsApplier=1)
+write_policy(None, [('Software/BaseALT/Policies/gsettings', 'org.example.Test.local', 1, 'local-policy')])
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+assert '/fixture/domain' in locks.read_text().splitlines(), locks.read_text()
+assert 'domain-policy' in override.read_text(), override.read_text()
+write_policy(None)
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+assert '/fixture/domain' in locks.read_text().splitlines(), locks.read_text()
+assert store.records() == {'gsettings:org.example.test:domain': domain}, store.records()
+''', binds=('--bind', schemas, '/usr/share/glib-2.0/schemas'))
