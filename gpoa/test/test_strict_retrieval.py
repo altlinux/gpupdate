@@ -154,6 +154,7 @@ class StrictRetrievalTests(unittest.TestCase):
                 controller.registry_view_mode = 'profile'
                 controller._gpoa_controller__args.nodomain = nodomain
                 controller.prepare_original_history = Mock()
+                controller._original_records = {}
                 controller.prepare_registry_view = Mock()
                 controller.prepare_originals = Mock()
                 controller.start_frontend = Mock()
