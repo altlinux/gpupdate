@@ -508,7 +508,7 @@ def _sync_directory(path):
         os.close(fd)
 
 
-class _PrivateStateDatabase:
+class PrivateOriginalStateStore:
     """One root-owned private database per Machine/UID; no dconf INI sources."""
 
     def __init__(self, uid=None, *, directory='/var/lib/gpupdate/original-state', timeout=10):
@@ -552,6 +552,59 @@ class _PrivateStateDatabase:
                         info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX):
                     raise OriginalStateError('Untrusted private state directory')
 
+    def writable(self):
+        parent = self.directory
+        while not parent.exists() and not parent.is_symlink():
+            parent = parent.parent
+        return os.access(parent, os.W_OK)
+
+    @contextmanager
+    def _locked(self):
+        self._check_ancestors()
+        created = [path for path in (*reversed(self.root.parents), self.root) if not path.exists()]
+        self.root.mkdir(mode=0o711, parents=True, exist_ok=True)
+        self._check(self.root, directory=True, private=False)
+        for path in created:
+            _sync_directory(path.parent)
+        if self.uid is not None:
+            parent = self.root / 'users'
+            parent.mkdir(mode=0o711, exist_ok=True)
+            self._check(parent, directory=True, private=False)
+            _sync_directory(self.root)
+        if not self.directory.exists():
+            # Publish an initialized scope atomically. A failed first reader or
+            # compiler must not leave an empty directory masquerading as lost state.
+            with tempfile.TemporaryDirectory(prefix='.initialize-', dir=self.directory.parent) as stage:
+                stage = Path(stage)
+                if self.uid is not None:
+                    os.setxattr(stage, 'system.posix_acl_access', self._acl(True))
+                self._write({}, directory=stage)
+                try:
+                    os.rename(stage, self.directory)
+                except OSError:
+                    if not self.directory.exists():
+                        raise
+                _sync_directory(self.directory.parent)
+        self._check(self.directory, directory=True)
+        fd = os.open(self.directory / '.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW |
+                     os.O_NONBLOCK | os.O_CLOEXEC, 0o600)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or
+                    info.st_nlink != 1 or info.st_mode & 0o077):
+                raise OriginalStateError('Untrusted private state lock')
+            deadline = time.monotonic() + self.timeout
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise OriginalStateError('Private state lock timed out')
+                    time.sleep(0.02)
+            yield
+        finally:
+            os.close(fd)
 
     @staticmethod
     def value(record):
@@ -630,3 +683,55 @@ class _PrivateStateDatabase:
                 os.fsync(stream.fileno())
             os.replace(output, directory / 'state.gvdb')
             _sync_directory(directory)
+
+    def capture(self, requests, *, source='domain'):
+        requests = tuple(requests)
+        if source not in ('local', 'domain'):
+            raise ValueError('Invalid original-state source')
+        if any(type(request.resource) is not str or not 0 < len(request.resource) <= 1024
+               for request in requests):
+            raise OriginalStateError('Invalid original-state resource identity')
+        if not self.writable():
+            records = self.records()
+            if any(request.resource not in records for request in requests):
+                raise OriginalStateError('An administrator must first preserve this original state')
+            return [copy.deepcopy(records[request.resource]) for request in requests]
+        GLib, _ = _glib()
+        with self._locked():
+            records = self.records()
+            changed = False
+            for request in requests:
+                if request.resource in records:
+                    if source == 'domain' and records[request.resource]['source'] == 'local':
+                        # Once a complete domain pass owns the resource, a
+                        # local-only absence cannot release it in this period.
+                        records[request.resource]['source'] = 'domain'
+                        changed = True
+                    continue
+                value = request.reader()
+                if value is not None and not isinstance(value, GLib.Variant):
+                    raise TypeError('OS reader must return a GVariant or known absence')
+                records[request.resource] = {
+                    'resource': request.resource, 'path': normalize_key(request.path),
+                    'aliases': sorted({normalize_key(path) for path in request.aliases}),
+                    'capture_id': uuid.uuid4().hex, 'status': 'absent' if value is None else 'saved',
+                    'type': None if value is None else value.get_type_string(),
+                    'literal': None if value is None else value.print_(True), 'source': source,
+                }
+                changed = True
+            if changed:
+                self._write(records)
+            return [copy.deepcopy(records[request.resource]) for request in requests]
+
+    def forget(self, captures):
+        """Acknowledge completed restores, never a newer management period."""
+        if not captures:
+            return
+        with self._locked():
+            records = self.records()
+            for resource, capture_id in captures.items():
+                if resource in records and records[resource]['capture_id'] != capture_id:
+                    raise OriginalStateError('Stale original-state acknowledgement')
+            for resource in captures:
+                records.pop(resource, None)
+            self._write(records)
