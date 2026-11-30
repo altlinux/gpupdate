@@ -295,6 +295,25 @@ class gsettings_applier_user(DualContextApplier):
 
         # Create GSettings policy with highest available priority
         self.gsettings.apply()
+        items = []
+        lifecycle = vars(self).get('storage')
+        lifecycle = None if lifecycle is None else vars(lifecycle).get('managed_lifecycle')
+        if lifecycle is not None:
+            source = Gio.SettingsSchemaSource.get_default()
+            for resource, record in lifecycle.restorations.items():
+                if not resource.startswith('gsettings:'):
+                    continue
+                schema, _, key = record['path'].rpartition('/')[2].rpartition('.')
+                definition = source.lookup(schema, True) if source is not None else None
+                if definition is None or not definition.has_key(key) or not definition.get_path():
+                    items.append(ItemStatus(resource, 'restore', RESULT_FAILED,
+                                            'Original GSettings schema/key is unavailable'))
+                    continue
+                expected = lifecycle.store.value(record)
+                actual = Gio.Settings.new_full(definition, None, None).get_user_value(key)
+                restored = actual is None if expected is None else actual is not None and actual.equal(expected)
+                items.append(ItemStatus(resource, 'restore', RESULT_SUCCESS if restored else RESULT_FAILED))
+        return items
 
     def user_context_apply(self):
         if self.__module_enabled:
@@ -302,7 +321,7 @@ class gsettings_applier_user(DualContextApplier):
             log('D87')
             items = []
             try:
-                self.run()
+                items.extend(self.run())
                 items.append(ItemStatus(key='schemas', action='set', result=RESULT_SUCCESS))
             except Exception as exc:
                 items.append(ItemStatus(key='schemas', action='set', result=RESULT_FAILED, detail=str(exc)))

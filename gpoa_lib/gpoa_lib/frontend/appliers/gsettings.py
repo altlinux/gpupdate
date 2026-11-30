@@ -238,5 +238,6 @@ class user_gsetting:
         # Get typed value by schema
         result = glib_value(self.schema, self.path, value, settings)
         # Set the value
-        settings.set_value(self.path, result)
+        if not settings.set_value(self.path, result):
+            raise RuntimeError('GSettings did not accept the value')
         settings.sync()
