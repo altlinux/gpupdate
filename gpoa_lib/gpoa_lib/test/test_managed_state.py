@@ -91,7 +91,9 @@ class ManagedProfileTests(unittest.TestCase):
                 lambda: GLib.Variant('s', 'original'))], source='local')[0]
             with patch('os.access', return_value=False):
                 capture = OriginalCapture(view, store)
-                self.assertEqual(set(capture.capture()), {'control'})
+                failures = capture.capture()
+                self.assertEqual(set(failures), {'control'})
+                self.assertIn('administrator', failures['control'])
             self.assertEqual(store.records()['control:example'], first)
             self.assertEqual(capture.restorations, {})
 
