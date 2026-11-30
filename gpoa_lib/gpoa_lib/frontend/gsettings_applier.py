@@ -133,13 +133,35 @@ class gsettings_applier(applier_frontend):
                 data = getattr(setting, 'native_variant', data)
             self.gsettings.append(schema, path, data, lock, helper)
 
+        restores = getattr(self, 'original_restores', {})
+        if restores:
+            removed, restored_locks = set(), {}
+            source = Gio.SettingsSchemaSource.get_default()
+            for (schema, key), (value, locked) in restores.items():
+                definition = source.lookup(schema, True) if source else None
+                if definition is None or not definition.has_key(key) or not definition.get_path():
+                    raise ValueError('Restoration requires the original GSettings schema/key')
+                restored_locks[definition.get_path() + key] = locked
+                if value is None:
+                    removed.add((schema, key))
+                else:
+                    self.gsettings.append(schema, key, value, locked, None)
+            self.gsettings.removed_keys = removed
+            self.gsettings.restored_locks = restored_locks
+
         # An empty snapshot can still mean removal of a previously applied
         # override or lock. Only a genuinely unmanaged target is a no-op.
         if not self.gsettings.needs_publication(self.override_old_file):
             return items
         files, expected = self.gsettings.prepare()
+        options = ({'preserve_legacy_override': True}
+                   if getattr(self.gsettings, 'preserve_unrelated_settings', False) else {})
         publish_gsettings(Path(self.gsettings.override_file_path), Path(self.override_old_file),
-                          self.gsettings.lock_path, files, expected)
+                          self.gsettings.lock_path, files, expected, **options)
+        lifecycle = vars(self).get('storage')
+        lifecycle = None if lifecycle is None else vars(lifecycle).get('managed_lifecycle')
+        if lifecycle is not None:
+            items.extend(lifecycle.confirmed_items('gsettings'))
         items.append(ItemStatus(key='schemas', action='set', result=RESULT_SUCCESS))
         return items
 

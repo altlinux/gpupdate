@@ -34,12 +34,12 @@ class GSettingsPublicationError(RuntimeError):
         self.diagnostic = diagnostic
 
 
-def _compile_schemas(override, old_override, content, expected):
+def _compile_schemas(override, old_override, content, expected, *, preserve_legacy_override=False):
     with TemporaryDirectory(prefix='gpupdate-schemas-') as temporary:
         stage = Path(temporary)
         has_schemas = False
         for source in override.parent.iterdir():
-            if (source in (override, old_override) or
+            if (source == override or source == old_override and not preserve_legacy_override or
                     not source.name.endswith(('.gschema.xml', '.gschema.override'))):
                 continue
             data = _read(source)
@@ -67,7 +67,7 @@ def _validate_locks(content):
             raise ValueError('Invalid Machine GSettings lock path')
 
 
-def publish_gsettings(override, old_override, locks, files, expected):
+def publish_gsettings(override, old_override, locks, files, expected, *, preserve_legacy_override=False):
     expected = dict(expected)
     changes = {path: data for path, data in files.items() if expected[path] != data}
     database_files = {}
@@ -87,11 +87,12 @@ def publish_gsettings(override, old_override, locks, files, expected):
     if (override in changes or expected[old_override] is not None or expected[compiled] is None or
             compiled.stat().st_mtime_ns < override.stat().st_mtime_ns):
         try:
-            binary = _compile_schemas(override, old_override, files[override], expected)
+            binary = _compile_schemas(override, old_override, files[override], expected,
+                                      preserve_legacy_override=preserve_legacy_override)
         except Exception as exc:
             raise GSettingsPublicationError(exc, 'Machine GSettings schema compilation failed; '
                                                 'live files were not changed') from exc
-        if expected[old_override] is not None:
+        if expected[old_override] is not None and not preserve_legacy_override:
             changes[old_override] = None
         if binary is not None:
             database_files[compiled] = binary

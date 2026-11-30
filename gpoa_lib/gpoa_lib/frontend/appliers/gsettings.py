@@ -83,6 +83,9 @@ class system_gsettings:
 
     def needs_publication(self, old_override):
         """Do not confuse uninstalled input with an existing managed resource."""
+        if getattr(self, 'preserve_unrelated_settings', False):
+            return bool(self.gsettings or getattr(self, 'removed_keys', ()) or
+                        getattr(self, 'restored_locks', {}))
         previous_settings = False
         for path in (Path(self.override_file_path), Path(old_override)):
             content = _read(path)
@@ -105,8 +108,19 @@ class system_gsettings:
 
     def prepare(self):
         config = configparser.ConfigParser(interpolation=None)
-        self.locks = []
+        config.optionxform = str
+        if getattr(self, 'preserve_unrelated_settings', False):
+            original = _read(Path(self.override_file_path))
+            if original:
+                config.read_string(original.decode('utf-8'))
+            for schema, key in getattr(self, 'removed_keys', ()):
+                config.remove_option(schema, key)
+                if config.has_section(schema) and not config.items(schema):
+                    config.remove_section(schema)
+        restored_locks = getattr(self, 'restored_locks', {})
+        self.locks = [path for path, locked in restored_locks.items() if locked]
         touched = set(getattr(self, 'historical_paths', ()))
+        touched.update(restored_locks)
 
         for gsetting in self.gsettings:
             logdata = {}
@@ -127,9 +141,11 @@ class system_gsettings:
             retained = [line for line in previous.decode('utf-8').splitlines() if line not in touched]
             lock_data = ''.join(line + '\n' for line in sorted(set(retained + self.locks)))
         files = {Path(self.override_file_path): override.getvalue().encode('utf-8'),
-                 self.lock_path: lock_data.encode('utf-8'),
-                 Path(self.__path_profile): self.__profile_data.encode('utf-8')}
+                  self.lock_path: lock_data.encode('utf-8'),
+                  Path(self.__path_profile): self.__profile_data.encode('utf-8')}
         expected = {path: previous if path == self.lock_path else _read(path) for path in files}
+        if getattr(self, 'preserve_unrelated_settings', False) and expected[Path(self.__path_profile)] is not None:
+            files[Path(self.__path_profile)] = expected[Path(self.__path_profile)]
         self.locks_changed = previous != files[self.lock_path]
         return files, expected
 
