@@ -191,17 +191,7 @@ def _json_snapshot(filename, handler):
     return GLib.Variant('ay', list(content))
 
 
-class OriginalCapture:
-    def __init__(self, storage, store, *, uid=None, previous=()):
-        self.storage = storage
-        self.store = store
-        self.uid = uid
-        self.previous = set(previous)
-        self._extra_previous = set()
-        self._completed = set()
-        self._completed_browser_objects = set()
-        self.failures = {}
-
+class _AliasPreparation:
     @staticmethod
     def _control_aliases(storage):
         from .appliers.control import control_subst
@@ -244,6 +234,32 @@ class OriginalCapture:
             except Exception as exc:
                 failures['gsettings'] = 'GSettings alias resolution failed: ' + type(exc).__name__
         return failures
+
+    def user_alias_conflict(self, storage):
+        """Resolve supported User aliases before any OS capture or assignment."""
+        if self.uid is None or not check_enabled(storage, 'GSettingsApplierUser', False):
+            return None
+        if (not check_windows_mapping_enabled(storage) or
+                getattr(storage, '_contextual', False) is not True):
+            return None
+        try:
+            self._prepare_gsettings_aliases(storage)
+        except Exception as exc:
+            return 'GSettings alias resolution failed: ' + type(exc).__name__
+        return None
+
+
+class OriginalCapture(_AliasPreparation):
+    def __init__(self, storage, store, *, uid=None, previous=()):
+        self.storage = storage
+        self.store = store
+        self.uid = uid
+        self.previous = set(previous)
+        self._extra_previous = set()
+        self._completed = set()
+        self._completed_browser_objects = set()
+        self.failures = {}
+
 
     def _gsettings(self, data):
         selected = {}
@@ -438,16 +454,3 @@ class OriginalCapture:
                     _, schema, key = resource.split(':', 2)
                     result.append((schema, key))
         return result
-
-    def user_alias_conflict(self, storage):
-        """Resolve supported User aliases before any OS capture or assignment."""
-        if self.uid is None or not check_enabled(storage, 'GSettingsApplierUser', False):
-            return None
-        if (not check_windows_mapping_enabled(storage) or
-                getattr(storage, '_contextual', False) is not True):
-            return None
-        try:
-            self._prepare_gsettings_aliases(storage)
-        except Exception as exc:
-            return 'GSettings alias resolution failed: ' + type(exc).__name__
-        return None
