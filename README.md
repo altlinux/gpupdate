@@ -41,13 +41,15 @@ CLI entry points, backends and GPT parsers remain under `gpoa/`.
 
 - **Registry views and originals**: ordinary `gpoa` defaults to `profile`, adds
   isolated `policy` inputs and retains explicit `legacy`. Supported Control,
-  GSettings and browser originals are captured once; previous management stays
-  in non-profile `dirty_gpoa*` databases. Restoration is not universal or a
-  transaction. Explicit SDK sources and GPP/Preferences keep their own semantics.
+  GSettings and browser originals live in private per-target state, never in a
+  profile. Current GPOs select targets; profile layers supply effective values.
+  Removed assignments are explicitly restored and acknowledged, independently
+  of `Previous`. This is not universal rollback or an OS/state transaction.
+  Explicit SDK sources and GPP/Preferences keep their own semantics.
 - **GSettings safety**: missing schemas/keys are skipped without empty
   publication. Machine schema/lock compilations are prepared before publication;
   real failures preserve live files and fail the pass after independent handlers.
-  Only a verified empty, unlocked binary may gain its first original-state INI.
+  Unrelated override keys, independent override files and locks are retained.
 - **Exact ALT branch filtering**: each GPO's Machine/User part is evaluated
   independently using offline branch metadata. Base branches do not include
   their ports. See [configuration and diagnostics](doc/gpo-branch-filter.md).
@@ -208,15 +210,17 @@ profile reads are errors, never reasons to switch sources silently.
 
 Profile mode uses the existing `/etc/dconf/profile/system` for machine policy
 and `/run/dconf/user/<UID>` for user policy. Root uses the existing template
-generator to create/migrate the standard UID stack, adding `default<UID>` around
-`default`. Unknown custom runtime profiles require explicit migration. It does
+generator to create the standard UID stack without injecting original-state
+layers. Unknown custom runtime profiles require explicit migration. It does
 not rewrite the system profile or deduplicate entries. Machine profiles support
 `system-db:` entries; user profiles also support a leading `user-db:` entry.
 dconf itself resolves priorities and locks. Registry values under `/Software/`
-and `/SOFTWARE/` retain their native types. After successful compilation (or
-cached-policy loading) and original-state publication, registry inputs are shared by built-in
-appliers and plugins, including after the final policy save. Profile values are
-not copied into the backend's writable policy dictionary.
+and `/SOFTWARE/` retain their native types. Only current GPO assignments (including
+supported resource aliases) select application targets. A profile-only key cannot
+introduce unrelated work. After compilation/cached loading a detached snapshot
+supplies current inputs to built-in appliers and plugins through the final save.
+Private restore inputs are never passed to plugins as current assignments.
+Profile values are not copied into the backend's writable policy dictionary.
 
 This is **not a merged GPP/Preferences mode**. The
 `Software/BaseALT/Policies/Preferences` and
@@ -228,15 +232,19 @@ opt into profile mode through this configuration. SDK runners can separately
 select the effective profile with `registry_profile=True`; see the
 [SDK profile source](API_REFERENCE.md#effective-dconf-profile-source).
 
-Before supported handlers change OS settings, missing originals are saved once
-to `default.d/gpupdate.ini` or `default<UID>.d/gpupdate.ini`. Previous management
-is quarantined in `dirty_gpoa` / `dirty_gpoa<UID>`; these databases **never belong
-in a profile**. Capture failure blocks the affected handler, not independent
-handlers. Clean defaults are active recurring fallback inputs, not passive
-backups. Policy-only execution never reads them as registry inputs.
+Before supported handlers change OS settings, originals are saved once per
+management period under `/var/lib/gpupdate/original-state/machine/state.gvdb` or
+`users/<UID>/state.gvdb`. These private databases **never belong in a profile**.
+When an accepted snapshot withdraws a resource, its handler explicitly restores
+the original and the confirmed record is removed. Failures retain it for retry;
+reassignment captures a new original. `Previous` delays do not affect this plan.
+Capture failure blocks the affected handler, not independent handlers. Existing
+distribution `default` layers are not modified. No migration from the unpublished
+default/dirty design is provided. `--noupdate` requires a trusted assignment
+manifest from a modern refresh and still applies settings; it is not read-only.
 
 See [original-state semantics and coverage](doc/original-state.md), including
-upgrade/history limitations and the outstanding Source release gate.
+coverage/retry limits and the outstanding Source release gate.
 
 User profile reads run with the target UID, primary GID and supplementary groups,
 using the account's NSS home and normalized XDG paths, without starting a session
