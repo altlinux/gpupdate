@@ -2,6 +2,7 @@
 # Copyright (C) 2026 BaseALT Ltd.
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -13,7 +14,7 @@ from gpoa_lib.storage.original_state import OriginalRequest, OriginalStateStore
 from gpoa_lib.storage.registry_profile import RegistryProfileView
 from gpoa_lib.storage.storage_adapter import StorageAdapter
 from gpoa_lib.storage.managed_scope import with_assignment_manifest
-from gpoa_lib.frontend.original_state import OriginalCapture, CONTROL
+from gpoa_lib.frontend.original_state import OriginalCapture, CONTROL, GSETTINGS
 from gpoa_lib.applier_result import ApplierResult, ItemStatus
 from gpoa_lib.test import test_storage_writer_native as native
 
@@ -44,6 +45,82 @@ class ManagedStateTests(unittest.TestCase):
 
 
 class ManagedProfileTests(unittest.TestCase):
+    def test_disabled_alias_assignments_promote_the_recorded_logical_resource(self):
+        uid = os.geteuid() or 65534
+        canonical = GSETTINGS + '/org.mate.background.picture-filename'
+        cases = (
+            (None, CONTROL + '/dvd_rw-format', CONTROL + '/dvd+rw-format', 'control:dvd+rw-format'),
+            (uid, canonical, canonical, 'gsettings:org.mate.background:picture-filename'),
+            (uid, 'Software/Microsoft/Windows/CurrentVersion/Policies/System/Wallpaper',
+             canonical, 'gsettings:org.mate.background:picture-filename'),
+        )
+        flags = dict.fromkeys(('ControlApplier', 'GSettingsApplier', 'GSettingsApplierUser',
+                              'FirefoxApplier', 'ThunderbirdApplier', 'ChromiumApplier',
+                              'YandexBrowserApplier'), 0)
+        for uid, assignment, saved, resource in cases:
+            with self.subTest(assignment=assignment), tempfile.TemporaryDirectory() as directory:
+                section, _, key = assignment.rpartition('/')
+                data = {'Software/BaseALT/Policies/GPUpdate': flags, section: {key: 'managed'}}
+                class Profile(RegistryProfileView):
+                    @staticmethod
+                    def _read(uid, **options):
+                        return data
+                managed = with_assignment_manifest(data)
+                view = Profile(StorageAdapter(data=managed), uid, managed=managed)
+                store = OriginalStateStore(uid, directory=directory)
+                first = store.capture([OriginalRequest(saved, resource,
+                    lambda: GLib.Variant('s', 'original'))], source='local')[0]
+                capture = OriginalCapture(view, store, uid=uid)
+                self.assertEqual(capture.capture(), {})
+                self.assertEqual(store.records()[resource], dict(first, source='domain'))
+
+    def test_failed_ownership_promotion_blocks_only_its_handler(self):
+        flags = dict.fromkeys(('ControlApplier', 'GSettingsApplier', 'FirefoxApplier',
+                               'ThunderbirdApplier', 'ChromiumApplier', 'YandexBrowserApplier'), 0)
+        flags['ControlApplier'] = 1
+        data = {'Software/BaseALT/Policies/GPUpdate': flags, CONTROL: {'example': 'managed'}}
+        class Profile(RegistryProfileView):
+            @staticmethod
+            def _read(uid, **options):
+                return data
+        managed = with_assignment_manifest(data)
+        view = Profile(StorageAdapter(data=managed), managed=managed)
+        with tempfile.TemporaryDirectory() as directory:
+            store = OriginalStateStore(directory=directory)
+            first = store.capture([OriginalRequest(CONTROL + '/example', 'control:example',
+                lambda: GLib.Variant('s', 'original'))], source='local')[0]
+            with patch('os.access', return_value=False):
+                capture = OriginalCapture(view, store)
+                self.assertEqual(set(capture.capture()), {'control'})
+            self.assertEqual(store.records()['control:example'], first)
+            self.assertEqual(capture.restorations, {})
+
+    def test_complete_domain_assignment_promotes_ownership_with_disabled_handlers(self):
+        flags = dict.fromkeys(('ControlApplier', 'GSettingsApplier', 'FirefoxApplier',
+                               'ThunderbirdApplier', 'ChromiumApplier', 'YandexBrowserApplier'), 0)
+        configuration = {'Software/BaseALT/Policies/GPUpdate': flags}
+        class Profile(RegistryProfileView):
+            @staticmethod
+            def _read(uid, **options):
+                return Profile.data
+        def view(data, *, source, complete):
+            Profile.data = data
+            managed = with_assignment_manifest(data, source=source, complete=complete)
+            return Profile(StorageAdapter(data=managed), managed=managed)
+        with tempfile.TemporaryDirectory() as directory:
+            store = OriginalStateStore(directory=directory)
+            original = store.capture([OriginalRequest(CONTROL + '/example', 'control:example',
+                lambda: GLib.Variant('s', 'disabled'))], source='local')[0]
+            current = view({**configuration, CONTROL: {'example': 'enabled'}},
+                           source='domain', complete=True)
+            self.assertEqual(OriginalCapture(current, store).capture(), {})
+            self.assertEqual(store.records()['control:example'], dict(original, source='domain'))
+            removed = view(configuration, source='local', complete=False)
+            partial = OriginalCapture(removed, store, source='local', complete=False)
+            self.assertEqual(partial.capture(), {})
+            self.assertEqual(partial.plan.restore, frozenset())
+            self.assertEqual(store.records()['control:example'], dict(original, source='domain'))
+
     def test_laps_routing_accepts_windows_and_basealt_assignments_only(self):
         configuration = {'Software/BaseALT/Policies/GPUpdate': {'LapsApplier': 1}}
         for branch in ('SOFTWARE/Microsoft/Windows/CurrentVersion/Policies/LAPS',
