@@ -305,7 +305,7 @@ class gpoa_controller:
         self._original_completed = set()
         self._original_capture = None
         self._original_records = {}
-        from gpoa_lib.storage.original_state import PrivateOriginalStateStore as OriginalStateStore
+        from gpoa_lib.storage.original_state import OriginalStateStore
         store = OriginalStateStore(self.policy_uid)
         try:
             self._original_records = store.records()
