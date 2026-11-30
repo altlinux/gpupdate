@@ -98,6 +98,62 @@ class OriginalStateTests(unittest.TestCase):
         self.assertEqual(self.store.value(records[0][0]).unpack(), calls[0])
 
 
+    def test_corrupt_or_deleted_state_is_not_a_clean_installation(self):
+        self.store.capture([self.request()])
+        before = self.store.path.read_bytes()
+        for content in (b'not GVDB', before[:24], before[:-1]):
+            with self.subTest(size=len(content)):
+                self.store.path.write_bytes(content)
+                with self.assertRaises(OriginalStateError):
+                    self.store.records()
+        self.store.path.unlink()
+        with self.assertRaises(OriginalStateError):
+            self.store.capture([self.request('must not recapture')])
+
+    def test_symlinked_scope_or_database_is_rejected(self):
+        self.store.capture([self.request()])
+        other = self.root / 'foreign'
+        other.write_bytes(self.store.path.read_bytes())
+        self.store.path.unlink()
+        self.store.path.symlink_to(other)
+        with self.assertRaises(OriginalStateError):
+            self.store.records()
+        self.assertEqual(other.read_bytes()[:8], b'GVariant')
+
+    def test_symlinked_ancestor_is_not_used_for_reading_or_writing(self):
+        self.store.capture([self.request()])
+        link = self.root / 'alias'
+        link.symlink_to(self.root, target_is_directory=True)
+        other = OriginalStateStore(directory=link)
+        with self.assertRaises(OriginalStateError):
+            other.records()
+
+    def test_publication_failure_preserves_existing_originals(self):
+        self.store.capture([self.request()])
+        before = self.store.path.read_bytes()
+        with patch('gpoa_lib.storage.original_state.os.replace', side_effect=OSError('interrupted')):
+            with self.assertRaises(OSError):
+                self.store.capture([self.request('second', resource='second')])
+        self.assertEqual(self.store.path.read_bytes(), before)
+        self.assertEqual(set(self.store.records()), {'control:example'})
+
+    def test_compilation_failure_does_not_leave_a_broken_initialized_scope(self):
+        with patch('gpoa_lib.storage.original_state.subprocess.run',
+                   return_value=subprocess.CompletedProcess([], 1, stderr=b'private error')):
+            with self.assertRaises(OriginalStateError):
+                self.store.capture([self.request()])
+        self.assertEqual(self.store.records(), {})
+        self.store.capture([self.request()])
+
+    def test_oversized_state_is_rejected_before_publication(self):
+        self.store.capture([])
+        before = self.store.path.read_bytes()
+        with patch('gpoa_lib.storage.original_state.MAX_BYTES', 4096):
+            with self.assertRaises(OriginalStateError):
+                self.store.capture([self.request('x' * 5000)])
+        self.assertEqual(self.store.path.read_bytes(), before)
+
+
     def test_invalid_uids_are_rejected(self):
         for uid in (0, -1, True, '1001'):
             with self.subTest(uid=uid), self.assertRaises(ValueError):
