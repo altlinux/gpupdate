@@ -61,6 +61,7 @@ def run_cli(*arguments):
 
 FIXTURE = '''
 import json
+from gpoa_lib.storage.managed_scope import with_assignment_manifest
 settings = 'Software/BaseALT/Policies/GPUpdate'
 branch = 'Software/Example/Settings'
 disabled = ('LapsApplier ControlApplier PolkitApplier SystemdApplier FirefoxApplier '
@@ -70,7 +71,7 @@ disabled = ('LapsApplier ControlApplier PolkitApplier SystemdApplier FirefoxAppl
     'InifilesApplier KdeApplier PackagesApplier').split()
 flags = dict.fromkeys(disabled, 0)
 flags.update(Plugins=1, PluginsList="['Probe']")
-StorageWriter('policy').write({settings: flags, branch: {'Setting': 'policy'}}).compile()
+StorageWriter('policy').write(with_assignment_manifest({settings: flags, branch: {'Setting': 'policy'}})).compile()
 StorageWriter('local').write({branch: {'Fallback': 'local'}}).compile()
 profile = Path('/etc/dconf/profile/system')
 profile.write_text('system-db:policy\\nsystem-db:local\\n')
@@ -126,7 +127,7 @@ os.execv(real, ['dconf', *sys.argv[1:]])
 @unittest.skipUnless(shutil.which('bwrap') and shutil.which('dconf'),
                      'bubblewrap and dconf are required for native CLI tests')
 class RegistryProfileCliTests(unittest.TestCase):
-    def run_program(self, program, *, runtime_profiles=False, wrap_compiler=False):
+    def run_program(self, program, *, runtime_profiles=False, wrap_compiler=False, as_root=False):
         with tempfile.TemporaryDirectory() as temporary:
             binds = ()
             if wrap_compiler:
@@ -137,14 +138,16 @@ class RegistryProfileCliTests(unittest.TestCase):
                          '--ro-bind', str(compiler), '/usr/bin/dconf')
             native.StorageWriterNativeTests.run_program(self,
                 'from pathlib import Path\n' + BOOTSTRAP + textwrap.dedent(program),
-                runtime_profiles=runtime_profiles, binds=binds)
+                runtime_profiles=runtime_profiles, binds=binds, as_root=as_root, private_state=True)
 
-    @unittest.skipUnless(os.geteuid() == 0, 'root is required for Machine refresh')
+    def run_machine_program(self, program, *, wrap_compiler=False):
+        self.run_program(program, runtime_profiles=True, wrap_compiler=wrap_compiler, as_root=True)
+
     def test_uninstalled_machine_gsettings_do_not_fail_refresh_or_publish_empty_files(self):
         with tempfile.TemporaryDirectory() as schemas:
             native.StorageWriterNativeTests.run_program(self,
                 'from pathlib import Path\n' + BOOTSTRAP + FIXTURE + LOCAL_POLICY + '''
-from gpoa_lib.storage.original_state import read_database, CAPTURE_PENDING, CAPTURE_PENDING_KEY
+from gpoa_lib.storage.original_state import read_database, OriginalStateStore, CAPTURE_PENDING, CAPTURE_PENDING_KEY
 config.write_text('[gpoa]\\nlocal-policy = /tmp/private-local-policy\\n')
 tree = ET.parse(directory / 'Registry.pol.xml')
 for entry in tree.getroot():
@@ -166,15 +169,15 @@ for _ in range(2):
     assert ('Software/BaseALT/Policies/gsettings/' + name).casefold() in pending, pending
     assert not Path('/usr/share/glib-2.0/schemas/zzz_policy.gschema.override').exists()
     assert not Path('/etc/dconf/db/policy.d/locks/policy').exists()
-''', binds=('--ro-bind', schemas, '/usr/share/glib-2.0/schemas'))
+''', binds=('--ro-bind', schemas, '/usr/share/glib-2.0/schemas'),
+                as_root=True, runtime_profiles=True, private_state=True)
 
-    @unittest.skipUnless(os.geteuid() == 0, 'root is required for Machine refresh')
     def test_gsettings_captures_from_an_empty_binary_and_restores_after_removal(self):
         with tempfile.TemporaryDirectory() as schemas:
             native.StorageWriterNativeTests.run_program(self,
                 'from pathlib import Path\n' + BOOTSTRAP + FIXTURE + LOCAL_POLICY + '''
 from gi.repository import Gio
-from gpoa_lib.storage.original_state import read_database, CAPTURE_PENDING, CAPTURE_PENDING_KEY
+from gpoa_lib.storage.original_state import read_database, OriginalStateStore, CAPTURE_PENDING, CAPTURE_PENDING_KEY
 schemas = Path('/usr/share/glib-2.0/schemas')
 (schemas / 'fixture.gschema.xml').write_text(
     '<schemalist><schema id="org.example.Test" path="/fixture/">'
@@ -202,7 +205,9 @@ done = run_cli('--nodomain')
 assert done.returncode == 0, done.stdout + done.stderr
 assert marker.exists(), 'Independent plugin did not run'
 originals = read_database('/etc/dconf/db/default')
-assert originals[branch + '/' + name].unpack() == 'original'
+assert originals == {}, originals
+record = OriginalStateStore().records()['gsettings:org.example.test:text']
+assert OriginalStateStore.value(record).unpack() == (False, '', '', False)
 policy = read_database('/etc/dconf/db/policy')
 assert CAPTURE_PENDING + '/' + CAPTURE_PENDING_KEY not in policy
 source = Gio.SettingsSchemaSource.new_from_directory(str(schemas), None, False)
@@ -218,8 +223,10 @@ assert done.returncode == 0, done.stdout + done.stderr
 source = Gio.SettingsSchemaSource.new_from_directory(str(schemas), None, False)
 assert source.lookup('org.example.Test', False).get_key('text').get_default_value().unpack() == 'original'
 assert '/fixture/text' not in Path('/etc/dconf/db/policy.d/locks/policy').read_text().splitlines()
-assert read_database('/etc/dconf/db/default')[branch + '/' + name].equal(originals[branch + '/' + name])
-''', binds=('--bind', schemas, '/usr/share/glib-2.0/schemas'))
+assert read_database('/etc/dconf/db/default') == {}
+assert OriginalStateStore().records() == {}
+''', binds=('--bind', schemas, '/usr/share/glib-2.0/schemas'),
+                as_root=True, runtime_profiles=True, private_state=True)
 
     def test_help_exposes_all_registry_view_modes(self):
         self.run_program('''
@@ -312,14 +319,13 @@ save_dconf('fixture-user', False, uid=1007)
 assert user_profile.exists(), 'legacy profile generation changed'
 ''', runtime_profiles=True)
 
-    @unittest.skipUnless(os.geteuid() == 0, 'Machine CLI execution requires root')
     def test_cached_cli_profile_mode_and_legacy_override_do_not_rewrite_policy(self):
-        self.run_program(FIXTURE + '''
+        self.run_machine_program(FIXTURE + '''
 before = Path('/etc/dconf/db/policy').read_bytes()
 done = run_cli('--noupdate', '--registry-view=profile')
 assert done.returncode == 0, done.stderr
 received = json.loads(marker.read_text())
-assert received[branch] == {'Setting': 'policy', 'Fallback': 'local'}, received
+assert received[branch] == {'Setting': 'policy'}, received
 assert Path('/etc/dconf/db/policy').read_bytes() == before
 marker.unlink()
 done = run_cli('--noupdate', '--registry-view=legacy')
@@ -327,20 +333,18 @@ assert done.returncode == 0, done.stderr
 assert json.loads(marker.read_text())[branch] == {'Setting': 'policy'}
 ''')
 
-    @unittest.skipUnless(os.geteuid() == 0, 'Machine CLI execution requires root')
     def test_normal_update_reads_the_profile_after_compiling_the_new_policy(self):
-        self.run_program(FIXTURE + LOCAL_POLICY + '''
+        self.run_machine_program(FIXTURE + LOCAL_POLICY + '''
 done = run_cli('--nodomain', '--registry-view=profile')
 assert done.returncode == 0, done.stdout + done.stderr
 received = json.loads(marker.read_text())
-assert received[branch] == {'Setting': 'updated', 'Fallback': 'local'}, received
+assert received[branch] == {'Setting': 'updated'}, received
 managed = StorageAdapter.from_dconf_path('/etc/dconf/db/policy').get_dict()
 assert managed[branch] == {'Setting': 'updated'}, managed
 ''')
 
-    @unittest.skipUnless(os.geteuid() == 0, 'Machine CLI execution requires root')
     def test_failed_compilation_never_applies_stale_profile_inputs(self):
-        self.run_program(FIXTURE + LOCAL_POLICY + '''
+        self.run_machine_program(FIXTURE + LOCAL_POLICY + '''
 before = Path('/etc/dconf/db/policy').read_bytes()
 Path('/etc/dconf/db/policy.d/invalid').write_text('[invalid]\\nvalue=NOT_A_GVARIANT\\n')
 done = run_cli('--nodomain', '--registry-view=profile')
@@ -349,32 +353,29 @@ assert not marker.exists(), 'a plugin ran after failed compilation'
 assert Path('/etc/dconf/db/policy').read_bytes() == before
 ''')
 
-    @unittest.skipUnless(os.geteuid() == 0, 'Machine CLI execution requires root')
     def test_final_save_does_not_recapture_the_profile_for_plugins(self):
-        self.run_program(FIXTURE + LOCAL_POLICY + '''
+        self.run_machine_program(FIXTURE + LOCAL_POLICY + '''
 done = run_cli('--nodomain', '--registry-view=profile')
 assert done.returncode == 0, done.stdout + done.stderr
-assert json.loads(marker.read_text())[branch] == {'Setting': 'updated', 'Fallback': 'local'}
+assert json.loads(marker.read_text())[branch] == {'Setting': 'updated'}
 actual = StorageAdapter.from_dconf_path('/etc/dconf/db/local').get_dict()
 assert actual[branch] == {'Fallback': 'changed'}, actual
 ''', wrap_compiler=True)
 
-    @unittest.skipUnless(os.geteuid() == 0, 'Machine CLI execution requires root')
     def test_failed_final_compilation_stops_plugin_execution(self):
-        self.run_program(FIXTURE + LOCAL_POLICY + '''
+        self.run_machine_program(FIXTURE + LOCAL_POLICY + '''
 env['GPOA_TEST_FAIL_FINAL'] = '1'
 done = run_cli('--nodomain', '--registry-view=profile')
 assert done.returncode != 0, done.stdout + done.stderr
 assert not marker.exists(), 'a plugin ran after failed final compilation'
 ''', wrap_compiler=True)
 
-    @unittest.skipUnless(os.geteuid() == 0, 'Machine CLI execution requires root')
     def test_configuration_enables_profile_mode_and_cli_legacy_overrides_it(self):
-        self.run_program(FIXTURE + '''
+        self.run_machine_program(FIXTURE + '''
 config.write_text('[gpoa]\\nregistry-view = profile\\n')
 done = run_cli('--noupdate')
 assert done.returncode == 0, done.stdout + done.stderr
-assert json.loads(marker.read_text())[branch] == {'Setting': 'policy', 'Fallback': 'local'}
+assert json.loads(marker.read_text())[branch] == {'Setting': 'policy'}
 marker.unlink()
 profile.unlink()
 done = run_cli('--noupdate', '--registry-view=legacy')
@@ -382,9 +383,8 @@ assert done.returncode == 0, done.stdout + done.stderr
 assert json.loads(marker.read_text())[branch] == {'Setting': 'policy'}
 ''')
 
-    @unittest.skipUnless(os.geteuid() == 0, 'Machine CLI execution requires root')
     def test_invalid_mode_configuration_fails_before_plugins_run(self):
-        self.run_program(FIXTURE + '''
+        self.run_machine_program(FIXTURE + '''
 config.write_text('[gpoa]\\nregistry-view = typo\\n')
 done = run_cli('--noupdate')
 assert done.returncode != 0, done.stdout + done.stderr
@@ -392,9 +392,8 @@ assert 'registry-view must be legacy, profile or policy' in done.stderr
 assert not marker.exists(), 'a plugin ran with invalid mode configuration'
 ''')
 
-    @unittest.skipUnless(os.geteuid() == 0, 'Machine CLI execution requires root')
     def test_missing_invalid_and_corrupt_profile_sources_do_not_fall_back(self):
-        self.run_program(FIXTURE + '''
+        self.run_machine_program(FIXTURE + '''
 for content in (None, '', 'not-a-profile\\n'):
     if content is None:
         profile.unlink()
