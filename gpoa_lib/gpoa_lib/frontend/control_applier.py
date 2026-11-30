@@ -19,7 +19,7 @@
 from ..util.logging import log
 
 from .applier_frontend import applier_frontend, check_enabled
-from .appliers.control import control, decode_control_state
+from .appliers.control import control, control_subst, decode_control_state
 from ..applier_result import (
     ApplierResult, ItemStatus, STATUS_APPLIED, STATUS_PARTIAL, STATUS_FAILED,
     RESULT_SUCCESS, RESULT_FAILED,
@@ -72,6 +72,17 @@ class control_applier(applier_frontend):
             name = cont.get_control_name()
             if success:
                 items.append(ItemStatus(key=name, action='set', result=RESULT_SUCCESS))
+                lifecycle = vars(self.storage).get('managed_lifecycle')
+                resource = 'control:' + control_subst(name).casefold()
+                record = None if lifecycle is None else lifecycle.restorations.get(resource)
+                if record is not None:
+                    try:
+                        from .original_state import read_control
+                        restored = read_control(name).equal(lifecycle.store.value(record))
+                    except Exception:
+                        restored = False
+                    items.append(ItemStatus(resource, 'restore', RESULT_SUCCESS if restored else RESULT_FAILED,
+                                            '' if restored else 'Control restoration was not confirmed'))
             else:
                 items.append(ItemStatus(key=name, action='set', result=RESULT_FAILED,
                                         detail=cont.error or 'Unable to set control ' + name))
