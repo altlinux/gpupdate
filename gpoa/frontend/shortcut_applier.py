@@ -208,13 +208,23 @@ class shortcut_applier_user(applier_frontend):
     def get_machine_shortcuts(self):
         result = []
         try:
-            storage_machine_dict =  self.storage.get_dictionary_from_dconf_file_db()
+            if getattr(self.storage, '_contextual', False) is True:
+                _, complete = self.storage.machine_policy_context()
+                if not complete:
+                    raise ValueError('Merged shortcuts require a complete Machine snapshot')
+                storage_machine_dict = self.storage.get_policy_data()
+            else:
+                storage_machine_dict = self.storage.get_dictionary_from_dconf_file_db()
             machine_shortcuts = storage_machine_dict.get(
-                self.__DCONF_REGISTRY_PATH_PREFERENCES_MACHINE, dict()).get('Shortcuts')
-            shortcut_objs =  string_to_literal_eval(machine_shortcuts)
+                self.__DCONF_REGISTRY_PATH_PREFERENCES_MACHINE, {}).get('Shortcuts', [])
+            shortcut_objs = string_to_literal_eval(machine_shortcuts)
+            if not isinstance(shortcut_objs, list) or not all(isinstance(obj, dict) for obj in shortcut_objs):
+                raise ValueError('Invalid Machine shortcut preferences')
             for obj in shortcut_objs:
                 result.append(shortcut.from_machine_dict(obj))
         except Exception as exc:
+            if getattr(self.storage, '_contextual', False) is True:
+                raise
             log('D207', {'exc': str(exc)})
             return None
         return _filter_objects(result, self.username)

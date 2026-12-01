@@ -656,6 +656,9 @@ class RegistryProfileView:
             return complete
         if current:
             return True
+        if (name == 'shortcuts' and self.uid is not None and
+                self.get_key_value('/Software/BaseALT/Policies/GPUpdate/ShortcutsMerge')):
+            return True
         preference = {'scripts': 'Scripts', 'files': 'Files', 'folders': 'Folders',
                       'ini': 'Inifiles', 'envvar': 'Environmentvariables', 'cifs': 'Drives',
                       'cups': 'Printers', 'shortcuts': 'Shortcuts', 'networkshare': 'Networkshares',
