@@ -236,6 +236,43 @@ assert OriginalStateStore().records() == {}
             assert '{legacy,profile,policy}' in done.stdout, done.stdout
         ''')
 
+    def test_cached_native_values_do_not_look_like_a_replaced_publication(self):
+        self.run_machine_program(FIXTURE + '''
+Path('/etc/dconf/db/policy.d/native').write_text(
+    '[Unrelated/Native]\\nFlag=true\\nNumbers=[1, 2]\\nEmpty=@as []\\n')
+StorageWriter('policy').compile()
+before = Path('/etc/dconf/db/policy').read_bytes()
+for mode in ('profile', 'policy'):
+    done = run_cli('--noupdate', '--registry-view=' + mode)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert marker.exists(), 'Independent plugin did not run'
+    assert Path('/etc/dconf/db/policy').read_bytes() == before
+''')
+
+    def test_fresh_publication_receipt_rejects_replacement_before_profile_capture(self):
+        self.run_program(FIXTURE + '''
+sys.path[:0] = [str(source_root / 'gpoa'), str(source_root)]
+from backend import save_dconf
+from gpoa_lib.storage.dconf_registry import Dconf_registry
+from gpoa_lib.storage.registry_profile import RegistryProfileView
+Dconf_registry._gpt_read_flag = True
+Dconf_registry.global_registry_dict = {settings: flags, branch: {'Setting': 'accepted'}}
+receipt = save_dconf('fixture', True, strict=True, update_profile=False)
+assert receipt is not None
+view = RegistryProfileView(Dconf_registry, contextual=True, managed=Dconf_registry.global_registry_dict,
+                           policy_snapshot=receipt)
+assert view.get_key_value(branch + '/Setting') == 'accepted'
+StorageWriter('policy').clear().write(with_assignment_manifest(
+    {settings: flags}, source='local', complete=False)).compile()
+try:
+    RegistryProfileView(Dconf_registry, contextual=True, managed=Dconf_registry.global_registry_dict,
+                        policy_snapshot=receipt)
+except ValueError:
+    pass
+else:
+    raise AssertionError('Fresh receipt accepted a different publication')
+''')
+
     def test_missing_user_cache_fails_without_traceback_or_publication(self):
         self.run_program(FIXTURE + '''
 import pwd
