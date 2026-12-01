@@ -78,7 +78,7 @@ def determine_username(username=None):
 
     return name
 
-def apply_user_context(user_appliers):
+def apply_user_context(user_appliers, *, safe_diagnostics=False):
     results = []
     for applier_name, applier_object in user_appliers.items():
         log('D55', {'name': applier_name})
@@ -99,7 +99,7 @@ def apply_user_context(user_appliers):
                 }
                 log('I37', logdata)
         except Exception as exc:
-            logdata = {'applier': applier_name, 'exception': str(exc)}
+            logdata = {'applier': applier_name, 'exception': type(exc).__name__ if safe_diagnostics else str(exc)}
             log('E20', logdata)
             results.append(ApplierResult.failed(applier_name, 'User handler failed').to_dict())
     markers = [marker for applier in user_appliers.values()
@@ -320,7 +320,8 @@ class frontend_manager:
                     result.metadata['elapsed'] = t.elapsed
                 self._collect_result(applier_name, result, elapsed=t.elapsed)
             except Exception as exc:
-                logdata = {'applier_name': applier_name, 'msg': str(exc)}
+                logdata = {'applier_name': applier_name, 'msg': (
+                    type(exc).__name__ if getattr(self, '_registry_view', None) is not None else str(exc))}
                 log('E24', logdata)
                 if applier_name == 'package':
                     self._collect_result(applier_name, ApplierResult.failed('package', 'Packages failed'))
@@ -349,7 +350,8 @@ class frontend_manager:
                         result.metadata['elapsed'] = t.elapsed
                     self._collect_result(applier_name, result, elapsed=t.elapsed)
                 except Exception as exc:
-                    logdata = {'applier': applier_name, 'exception': str(exc)}
+                    logdata = {'applier': applier_name, 'exception': (
+                        type(exc).__name__ if getattr(self, '_registry_view', None) is not None else str(exc))}
                     log('E19', logdata)
                     if applier_name == 'package':
                         self._collect_result(applier_name, ApplierResult.failed('package_user', 'Packages failed'))
@@ -361,7 +363,8 @@ class frontend_manager:
                 with TimedExecution('fork_user_context') as ft:
                     user_appliers = {name: applier for name, applier in self.user_appliers.items()
                                      if name != 'package'}
-                    payload = with_privileges(self.username, lambda: apply_user_context(user_appliers))
+                    payload = with_privileges(self.username, lambda: apply_user_context(
+                        user_appliers, safe_diagnostics=getattr(self, '_registry_view', None) is not None))
                 if type(payload) is not dict or set(payload) != {'markers', 'results'}:
                     raise ValueError('Invalid user-context result')
                 child_results = []
@@ -378,7 +381,8 @@ class frontend_manager:
                 merge_applied_markers(payload['markers'])
                 log('D332', {'username': self.username, 'elapsed': round(ft.elapsed, 3)})
             except Exception as exc:
-                logdata = {'username': self.username, 'exception': str(exc)}
+                logdata = {'username': self.username, 'exception': (
+                    type(exc).__name__ if getattr(self, '_registry_view', None) is not None else str(exc))}
                 log('E30', logdata)
                 self._collect_result('user_context', ApplierResult.failed(
                     'user_context', 'User context did not return complete results'))
@@ -397,7 +401,8 @@ class frontend_manager:
                         result.metadata['elapsed'] = t.elapsed
                     self._collect_result(applier_name, result, elapsed=t.elapsed)
                 except Exception as exc:
-                    logdata = {'applier_name': applier_name, 'message': str(exc)}
+                    logdata = {'applier_name': applier_name, 'message': (
+                        type(exc).__name__ if getattr(self, '_registry_view', None) is not None else str(exc))}
                     log('E11', logdata)
                     if getattr(self, '_registry_view', None) is not None:
                         self._collect_result(applier_name, ApplierResult.failed(applier_name, 'Policy handler failed'))
