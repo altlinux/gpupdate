@@ -131,7 +131,7 @@ def _parse_native(data, branch):
             any(type(origin) is not str or not ORIGIN.fullmatch(origin) for origin in origins[1:]) or
             len(set(origins[1:])) != len(records)):
         raise TrustError('Incomplete or invalid CA contribution manifest')
-    desired, seen, skipped, rejected_keys = {}, set(), [], set()
+    desired, seen, skipped, rejected_rows = {}, set(), [], set()
     for path, values in records:
         origin = _normalized(path).removeprefix(prefix + '/')
         if not ORIGIN.fullmatch(origin) or origin in seen or not isinstance(values, dict):
@@ -147,7 +147,7 @@ def _parse_native(data, branch):
             raise TrustError(label + ': invalid CA contribution record')
         rows = zip(pairs[1::2], pairs[2::2])
         skipped.extend(_merge_anchors(desired, rows, checked, label=label,
-                                      rejected_keys=rejected_keys))
+                                      rejected_rows=rejected_rows))
         if len(desired) > MAX_ANCHORS:
             raise TrustError('Too many CA anchors')
     if seen != set(origins[1:]):
@@ -155,14 +155,17 @@ def _parse_native(data, branch):
     # During migration both views are written by the same SDK. A partial view
     # or a lock that hides part of either projection must not remove trust.
     flat, flat_skipped = _parse_flat(data, branch, checked, projection=True)
-    flat_names = {key.casefold() for path, fields in data.items()
-                  if _normalized(path) == _normalized(branch) and isinstance(fields, dict)
-                  for key in fields}
+    from ...util.util import clean_data
+    explained = rejected_rows | {(key, clean_data(value)) for key, value in rejected_rows}
+    flat_rows = [(key.casefold(), value) for path, fields in data.items()
+                 if _normalized(path) == _normalized(branch) and isinstance(fields, dict)
+                 for key, value in fields.items()]
     # The legacy projection can sanitize a malformed value (e.g. remove an
     # embedded line break). Such a row must never supply an anchor on its own.
-    if (any(flat.get(key) != value and (key not in rejected_keys or key not in flat_names)
-            for key, value in desired.items()) or
-            (flat.keys() - desired.keys()) - rejected_keys or (flat_skipped and not skipped)):
+    explained_keys = {key for key, value in flat_rows if type(value) is str and (key, value) in explained}
+    if (any(flat.get(key) != value and key not in explained_keys for key, value in desired.items()) or
+            any((key not in desired or key not in flat) and
+                (type(value) is not str or (key, value) not in explained) for key, value in flat_rows)):
         raise TrustError('CA contribution records differ from the effective CA list')
     return desired, skipped
 
@@ -250,7 +253,7 @@ def _parse_flat(data, branch, checked, *, projection=False):
     return desired, skipped
 
 
-def _merge_anchors(desired, rows, checked, *, label, reject_duplicates=True, rejected_keys=None):
+def _merge_anchors(desired, rows, checked, *, label, reject_duplicates=True, rejected_rows=None):
     skipped, seen = [], set()
     for row, (name, value) in enumerate(rows, 1):
         field = f'{label}: CA row {row}'
@@ -268,8 +271,8 @@ def _merge_anchors(desired, rows, checked, *, label, reject_duplicates=True, rej
         except (TrustError, x509.DuplicateExtension) as exc:
             reason = str(exc) if isinstance(exc, TrustError) else 'duplicate X.509 extension'
             skipped.append((field, reason))
-            if rejected_keys is not None and KEY.fullmatch(key):
-                rejected_keys.add(key)
+            if rejected_rows is not None and type(value) is str:
+                rejected_rows.add((key, value))
             continue
         seen.add(key)
         pem = checked[identity]
@@ -468,10 +471,10 @@ def require_windows_snapshot(record, windows):
         raise TrustError('Windows CA snapshot is unavailable; refresh machine policy')
 
 
-def reconcile(desired, anchors, state, *, allow_removals=True, windows=None):
+def reconcile(desired, anchors, state, *, allow_removals=True, windows=None, complete=True):
     with anchors.locked():
         record = saved_record(state.records(NAMESPACE))
-        if allow_removals:
+        if complete:
             require_windows_snapshot(record, windows)
         if not desired and record is None:
             return None

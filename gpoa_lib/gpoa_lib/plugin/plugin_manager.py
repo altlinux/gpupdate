@@ -192,6 +192,11 @@ class plugin_manager:
             from ..status_execution import execute_status
             from ..storage.policy_source import select_policy_data
 
+            if self._registry_view is not None and vars(self._registry_view).get('_contextual') is True:
+                _, complete = self._registry_view.machine_policy_context()
+                if not complete:
+                    return result
+                self._registry_view.validate_machine_snapshot()
             machine = (self._registry_view.get_policy_data() if self._registry_view is not None else
                        without_windows_ca_snapshot(
                            registry_factory().get_dictionary_from_dconf_file_db(strict=True)))

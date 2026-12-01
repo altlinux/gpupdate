@@ -82,7 +82,7 @@ class CertificatesApplier(FrontendPlugin):
             validating = False
             changed = reconcile(desired, self.anchors, self.state,
                                 allow_removals=self.allow_removals and not skipped,
-                                windows=windows)
+                                windows=windows, complete=self.allow_removals)
             if skipped:
                 result = ApplierResult(self.plugin_name, 'partial',
                                        items=[ItemStatus(field, 'add', 'skipped', reason)

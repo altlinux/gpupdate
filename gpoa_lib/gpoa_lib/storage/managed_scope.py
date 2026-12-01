@@ -93,12 +93,12 @@ def resource_aliases(paths, uid=None):
 
 
 def select_registry(data, paths, *, configuration=True):
-    from .windows_ca_policy import WINDOWS_CA_TRANSPORT, WINDOWS_CA_VALUE
+    from .windows_ca_policy import reserved_windows_ca_key
     selected = {}
     for section, values in data.items():
         entries = {key: copy.deepcopy(value) for key, value in values.items()
                     if (section + '/' + key).casefold() in paths or
-                    (section.casefold() == WINDOWS_CA_TRANSPORT.casefold() and key == WINDOWS_CA_VALUE) or
+                    reserved_windows_ca_key(section) or
                     configuration and section.casefold() == CONFIG.casefold()}
         if entries:
             selected[section] = entries
