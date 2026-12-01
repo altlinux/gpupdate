@@ -20,6 +20,7 @@
 
 from contextlib import redirect_stderr
 import io
+import logging
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -28,6 +29,25 @@ from gpoa_lib.applier_result import ApplierResult, ItemStatus
 
 
 class OriginalPreflightTests(TestCase):
+    def test_scoped_exception_logs_do_not_publish_arbitrary_backend_text(self):
+        failed, independent = Mock(), Mock()
+        failed.apply.side_effect = OSError('private-backend-value')
+        independent.apply.return_value = ApplierResult.applied('independent')
+        manager = frontend_manager.__new__(frontend_manager)
+        manager.is_machine, manager.username = True, 'fixture'
+        manager._registry_view = Mock()
+        manager.results, manager.blocked_appliers = [], {}
+        manager.machine_appliers = {'polkit': failed, 'independent': independent}
+        stream = io.StringIO()
+        with patch.object(logging.getLogger(), 'handlers', [logging.StreamHandler(stream)]), \
+                patch('frontend.frontend_manager.plugin_manager',
+                      return_value=Mock(packages_ready=True, results=[])), \
+                patch('frontend.frontend_manager.is_root', return_value=True):
+            with self.assertRaises(ApplicationPreflightError):
+                manager.apply_parameters()
+        self.assertNotIn('private-backend-value', stream.getvalue())
+        independent.apply.assert_called_once_with()
+
     def test_scoped_handler_failures_are_reported_after_independent_work(self):
         for name in ('control', 'firefox', 'thunderbird', 'chromium', 'yandex_browser', 'polkit'):
             for raises in (False, True):
