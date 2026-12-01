@@ -22,7 +22,7 @@ polkit.addRule(function (action, subject) {
 	if ((action.id == "org.freedesktop.udisks2.filesystem-mount" ||
 	    action.id == "org.freedesktop.udisks2.filesystem-mount-system" ||
 	    action.id == "org.freedesktop.udisks2.filesystem-mount-other-seat") &&
-	    subject.user == "{{User}}" ) {
+	    subject.user == {{ User | tojson }} ) {
 		return polkit.Result.NO;
 	}
 });
