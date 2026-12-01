@@ -8,9 +8,65 @@ from unittest.mock import Mock, patch
 
 from frontend import shortcut_applier as shortcuts
 from gpt.shortcuts import shortcut, TargetType
+from gpoa_lib.storage.dconf_registry import Dconf_registry
 
 
 class ShortcutCompatibilityTest(unittest.TestCase):
+    def test_last_machine_shortcut_is_cleaned_when_current_preferences_are_empty(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(Dconf_registry, 'global_registry_dict', {}), \
+                patch.object(Dconf_registry, '_gpt_read_flag', True), \
+                patch('gpoa_lib.util.preference_paths.expand_windows_var', side_effect=lambda value, user: value):
+            target = Path(directory, 'withdrawn.desktop')
+            target.write_text('old managed shortcut')
+            previous = {'uid': 'withdrawn', 'policy_guid': 'old', 'dest': str(target.with_suffix('')),
+                        'remove_policy': True, 'action': 'C'}
+            Dconf_registry.global_registry_dict['Previous/Software/BaseALT/Policies/Preferences/Machine'] = {
+                'Shortcuts': [previous]}
+            storage = Mock()
+            storage.get_key_value.return_value = 1
+            storage.get_shortcuts.return_value = []
+            shortcuts.shortcut_applier(storage).apply()
+            self.assertFalse(target.exists())
+
+    def test_origin_replacement_cleanup_preserves_the_current_shortcut_and_receipt(self):
+        for origin in (None, 'previous.test'):
+            with self.subTest(previous_origin=origin), tempfile.TemporaryDirectory() as home, \
+                    patch.object(shortcuts, 'get_homedir', return_value=home), \
+                    patch.object(shortcuts, 'homedir_exists', return_value=True), \
+                    patch.object(shortcuts, 'mark_shortcut_trusted'), \
+                    patch.object(shortcuts, 'expand_windows_var', side_effect=lambda value, user: value), \
+                    patch('gpoa_lib.util.preference_paths.expand_windows_var', side_effect=lambda value, user: value), \
+                    patch.object(Dconf_registry, 'global_registry_dict', {}), \
+                    patch.object(Dconf_registry, '_gpt_read_flag', True):
+                obj = shortcut(str(Path(home, 'link')), '/bin/true', '', 'Current', 'R')
+                obj.dest = str(Path(home, 'link'))
+                obj.uid, obj.policy_guid, obj.policy_origin = 'same-item', 'same-guid', 'trusted.test'
+                obj.apply_once, obj.remove_policy = True, True
+                obj.set_usercontext(False)
+                previous = dict(obj, applied='old-origin-stamp')
+                if origin is None:
+                    previous.pop('policy_origin')
+                else:
+                    previous['policy_origin'] = origin
+                Dconf_registry.global_registry_dict['Previous/Software/BaseALT/Policies/Preferences/user'] = {
+                    'Shortcuts': [previous]}
+                storage = Mock()
+                storage.get_key_value.side_effect = lambda path: 0 if path.endswith('/ShortcutsMerge') else 1
+                storage.get_shortcuts.return_value = [obj]
+                applier = shortcuts.shortcut_applier_user(storage, 'user')
+                applier.admin_context_apply()
+                target = Path(home, 'link.desktop')
+                self.assertTrue(target.is_file(), 'withdrawal deleted the accepted origin replacement')
+                content, stamp = target.read_bytes(), obj.applied
+                applier.user_context_apply()
+                applier.admin_context_apply()
+                self.assertEqual(target.read_bytes(), content)
+                self.assertEqual(obj.applied, stamp)
+                storage.get_shortcuts.return_value = []
+                applier.admin_context_apply()
+                self.assertFalse(target.exists(), 'a withdrawn destination was not cleaned')
+
     def test_machine_fields_and_url_type_survive_reconstruction(self):
         values = dict(dest='%DesktopDir%/link', path='https://example.org', arguments='',
                       name='Example', action='U', type='URL', icon='browser', comment='Description',
@@ -50,6 +106,8 @@ class ShortcutCompatibilityTest(unittest.TestCase):
                 patch.object(shortcuts, 'homedir_exists', return_value=True), \
                 patch.object(shortcuts, 'get_user_info', return_value=SimpleNamespace(pw_uid=os.geteuid())), \
                 patch.object(shortcuts, 'expand_windows_var', side_effect=lambda value, user: value.replace('%HOME%', home)), \
+                patch('gpoa_lib.util.preference_paths.expand_windows_var',
+                      side_effect=lambda value, user: value.replace('%HOME%', home)), \
                 patch.object(shortcuts.shutil, 'which', return_value='/usr/bin/gio'), \
                 patch.object(shortcuts.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout='', stderr='')) as run:
             obj = shortcut('link', '/usr/bin/true', '', 'Link', 'C')
