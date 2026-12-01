@@ -345,7 +345,7 @@ class OriginalStateStore:
             os.replace(output, directory / 'state.gvdb')
             _sync_directory(directory)
 
-    def capture(self, requests, *, source='domain'):
+    def capture(self, requests, *, source='domain', defer=None):
         requests = tuple(requests)
         if source not in ('local', 'domain'):
             raise ValueError('Invalid original-state source')
@@ -372,7 +372,12 @@ class OriginalStateStore:
                         records[request.resource]['source'] = 'domain'
                         changed = True
                     continue
-                value = request.reader()
+                try:
+                    value = request.reader()
+                except Exception as exc:
+                    if defer is None or defer(request, exc) is not True:
+                        raise
+                    continue
                 if value is not None and not isinstance(value, GLib.Variant):
                     raise TypeError('OS reader must return a GVariant or known absence')
                 records[request.resource] = {
@@ -385,7 +390,7 @@ class OriginalStateStore:
                 changed = True
             if changed:
                 self._write(records)
-            return [copy.deepcopy(records[request.resource]) for request in requests]
+            return [copy.deepcopy(records[request.resource]) for request in requests if request.resource in records]
 
     def rekey(self, replacements):
         """Change logical identities without replacing any captured original."""

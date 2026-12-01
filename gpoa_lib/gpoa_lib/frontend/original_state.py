@@ -446,29 +446,13 @@ class OriginalCapture(_AliasPreparation):
 
     def _capture_controls(self, requests):
         from .appliers.control import ControlUnavailableError
-
-        # Keep the available observations in one atomic state publication even
-        # when several uninstalled facilities have to be removed from the batch.
-        # A retry must not reread an already observed original or save absence.
-        observed = {}
-        def observe(request):
-            if request.resource not in observed:
-                observed[request.resource] = request.reader()
-            return observed[request.resource]
-        requests = [OriginalRequest(request.path, request.resource,
-                                    lambda request=request: observe(request), request.aliases)
-                    for request in requests]
-        while requests:
-            try:
-                return requests, self.store.capture(requests, source=self.source)
-            except ControlUnavailableError as exc:
-                resource = 'control:' + exc.facility.casefold()
-                available = [request for request in requests if request.resource != resource]
-                if len(available) == len(requests):
-                    raise
-                self.unavailable_controls.add(resource)
-                requests = available
-        return [], []
+        def defer(request, exc):
+            if not isinstance(exc, ControlUnavailableError) or request.resource != 'control:' + exc.facility.casefold():
+                return False
+            self.unavailable_controls.add(request.resource)
+            return True
+        captured = self.store.capture(requests, source=self.source, defer=defer)
+        return [request for request in requests if request.resource not in self.unavailable_controls], captured
 
     @classmethod
     def assignment_resources(cls, paths, uid=None, *, windows_mapping=True):
