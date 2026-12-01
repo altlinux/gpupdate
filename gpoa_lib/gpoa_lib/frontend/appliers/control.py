@@ -74,6 +74,16 @@ def decode_control_state(value):
         return True, value[1]
     return False, value
 
+
+def control_diagnostic(name, operation, exc):
+    if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.+\-]{0,254}', name):
+        return 'Control operation failed'
+    reason = type(exc).__name__
+    if isinstance(exc, ControlCommandError):
+        reason = ('timed out after {} seconds'.format(exc.timeout) if exc.timeout is not None else
+                  'failed (exit code {})'.format(exc.returncode))
+    return 'Control {} {}: {}'.format(name, operation, reason)
+
 def control_subst(preg_name):
     '''
     This is a workaround for control names which can't be used in
@@ -91,12 +101,13 @@ def control_subst(preg_name):
     return result
 
 class control:
-    def __init__(self, name, value):
+    def __init__(self, name, value, *, private_diagnostics=False):
         if type(value) != int and type(value) != str:
             raise Exception('Unknown type of value for control')
         self.control_name = control_subst(name)
         self.control_value = value
         self.error = None
+        self.private_diagnostics = private_diagnostics
         self.possible_values = self._query_control_values()
         if self.possible_values == None:
             raise Exception('Unable to query possible values')
@@ -169,6 +180,8 @@ class control:
             logdata['control'] = self.control_name
             logdata['value from'] = self.possible_values
             logdata['by index'] = int_status
+            if self.private_diagnostics:
+                logdata = {'control': self.control_name}
             log('E41', logdata)
             return None
 
@@ -198,6 +211,8 @@ class control:
                 logdata = {}
                 logdata['control'] = self.control_name
                 logdata['impossible values'] = self.control_value
+                if self.private_diagnostics:
+                    logdata = {'control': self.control_name}
                 log('E42', logdata)
                 return False
         elif type(self.control_value) == str:
@@ -207,22 +222,30 @@ class control:
                 logdata = {}
                 logdata['control'] = self.control_name
                 logdata['impossible values'] = self.control_value
+                if self.private_diagnostics:
+                    self.error = 'Unsupported Control state'
+                    logdata = {'control': self.control_name}
                 log('E59', logdata)
                 return False
             status = self.control_value
         logdata = {}
         logdata['control'] = self.control_name
         logdata['status'] = status
+        if self.private_diagnostics:
+            logdata = {'control': self.control_name}
         log('D68', logdata)
 
         try:
             self._run_control(status)
             return True
         except Exception as exc:
-            self.error = str(exc) or type(exc).__name__
+            self.error = (control_diagnostic(self.control_name, 'set', exc) if self.private_diagnostics else
+                          str(exc) or type(exc).__name__)
             logdata = {}
             logdata['control'] = self.control_name
             logdata['status'] = status
             logdata['exc'] = exc
+            if self.private_diagnostics:
+                logdata = {'control': self.control_name, 'error_type': type(exc).__name__}
             log('E43', logdata)
             return False

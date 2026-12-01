@@ -19,7 +19,9 @@
 from ..util.logging import log
 
 from .applier_frontend import applier_frontend, check_enabled
-from .appliers.control import control, control_subst, decode_control_state, ControlUnavailableError
+from .appliers.control import (
+    control, control_subst, decode_control_state, ControlUnavailableError, control_diagnostic,
+)
 from ..applier_result import (
     ApplierResult, ItemStatus, STATUS_APPLIED, STATUS_PARTIAL, STATUS_FAILED,
     RESULT_SUCCESS, RESULT_FAILED, RESULT_SKIPPED,
@@ -58,8 +60,11 @@ class control_applier(applier_frontend):
                     requested = value if literal else int(value)
                 except ValueError:
                     requested = value
-                self.controls.append(control(valuename, requested))
+                options = {'private_diagnostics': True} if lifecycle is not None else {}
+                self.controls.append(control(valuename, requested, **options))
                 logdata = {'control': valuename, 'value': setting.data}
+                if lifecycle is not None:
+                    logdata = {'control': valuename}
                 log('I3', logdata)
             except ControlUnavailableError as exc:
                 if lifecycle is None:
@@ -69,8 +74,12 @@ class control_applier(applier_frontend):
                     items.append(self._unavailable_control(valuename, resource, lifecycle))
             except Exception as exc:
                 logdata = {'control': valuename, 'exc': exc}
+                detail = str(exc)
+                if lifecycle is not None:
+                    detail = control_diagnostic(control_subst(valuename), 'list', exc)
+                    logdata = {'reason': detail}
                 log('E39', logdata)
-                items.append(ItemStatus(key=valuename, action='set', result=RESULT_FAILED, detail=str(exc)))
+                items.append(ItemStatus(key=valuename, action='set', result=RESULT_FAILED, detail=detail))
         for cont in self.controls:
             success = cont.set_control_status()
             name = cont.get_control_name()
