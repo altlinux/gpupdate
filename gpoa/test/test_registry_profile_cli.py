@@ -249,6 +249,20 @@ for mode in ('profile', 'policy'):
     assert Path('/etc/dconf/db/policy').read_bytes() == before
 ''')
 
+    def test_configured_local_nodomain_refresh_publishes_complete_windows_ca_transport(self):
+        self.run_machine_program(FIXTURE + LOCAL_POLICY + '''
+from gpoa_lib.storage.windows_ca_policy import WINDOWS_CA_TRANSPORT, WINDOWS_CA_VALUE
+for backend, complete in (('local', True), ('samba', False)):
+    config.write_text('[gpoa]\\nbackend = ' + backend + '\\nlocal-policy = /tmp/private-local-policy\\n')
+    done = run_cli('--nodomain', '--registry-view=profile')
+    assert done.returncode == 0, done.stdout + done.stderr
+    data = StorageAdapter.from_dconf_db('policy').get_dict()
+    if complete:
+        assert data[WINDOWS_CA_TRANSPORT][WINDOWS_CA_VALUE] == ['1', 'unset'], data
+    else:
+        assert WINDOWS_CA_TRANSPORT not in data, data
+''')
+
     def test_fresh_publication_receipt_rejects_replacement_before_profile_capture(self):
         self.run_program(FIXTURE + '''
 sys.path[:0] = [str(source_root / 'gpoa'), str(source_root)]
