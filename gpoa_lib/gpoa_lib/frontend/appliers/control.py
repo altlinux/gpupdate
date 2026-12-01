@@ -51,7 +51,7 @@ def _missing_facility(name):
     if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.+\-]{0,254}', name):
         return False
     try:
-        (CONTROL_FACILITIES_DIR / name).stat()
+        (CONTROL_FACILITIES_DIR / name).lstat()
     except FileNotFoundError:
         return True
     except OSError:
