@@ -528,7 +528,9 @@ class RegistryProfileView:
             from .policy_snapshot import PolicySnapshot
             from .managed_scope import MANIFEST
             self._policy_snapshot = PolicySnapshot.read(uid)
-            if MANIFEST in managed and managed != self._policy_snapshot.data:
+            if (MANIFEST in managed and
+                    without_windows_ca_snapshot(managed) !=
+                    without_windows_ca_snapshot(self._policy_snapshot.data)):
                 raise ValueError('Accepted policy changed before profile capture; retry policy')
             managed = self._policy_snapshot.data
             if contextual and uid is not None:
