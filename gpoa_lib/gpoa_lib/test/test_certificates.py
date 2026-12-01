@@ -385,8 +385,42 @@ class CertificatesTest(unittest.TestCase):
         self.assertEqual(result.skipped_count, 1)
         self.assertEqual(set(self.anchors.glob('*.crt')),
                          {self.store.path(key) for key, _ in (first, second)})
+        data[BRANCH][first[0]] = 'different-invalid-row'
+        self.assertEqual(self.apply_snapshot(data).status, 'failed')
         del data[BRANCH][first[0]]
         self.assertEqual(self.apply_snapshot(data).status, 'failed')
+
+    @unittest.skipUnless(preg is not None and shutil.which('dconf'), 'Samba and dconf are required')
+    @with_windows_clock
+    def test_scoped_windows_transport_does_not_discard_malformed_effective_fields(self, _clock):
+        from gpoa_lib import StorageAdapter
+        from gpoa_lib.storage.managed_scope import with_assignment_manifest
+        from gpoa_lib.storage.registry_profile import RegistryProfileView
+        from gpoa_lib.storage.windows_ca_policy import WINDOWS_CA_TRANSPORT
+        self.assertEqual(self.apply_snapshot(self.windows_snapshot(WINDOWS_FIXTURE)).status, 'applied')
+        accepted = self.windows_snapshot()
+        before = self.bundle.read_bytes(), self.state.path.read_bytes()
+        for extra in ({WINDOWS_CA_TRANSPORT: {'Unexpected': 'value'}},
+                      {WINDOWS_CA_TRANSPORT + '/Unexpected': {'Snapshot': ['1', '1']}}):
+            effective = {path: dict(fields) for path, fields in accepted.items()}
+            for path, fields in extra.items():
+                effective.setdefault(path, {}).update(fields)
+            class Profile(RegistryProfileView):
+                @staticmethod
+                def _read(uid, **options):
+                    return effective
+            view = Profile(StorageAdapter(data=accepted), managed=with_assignment_manifest(accepted))
+            self.assertEqual(self.apply_snapshot(view.get_policy_data()).status, 'failed')
+            self.assertEqual(before, (self.bundle.read_bytes(), self.state.path.read_bytes()))
+
+    @unittest.skipUnless(preg is not None and shutil.which('dconf'), 'Samba and dconf are required')
+    @with_windows_clock
+    def test_rejected_native_row_does_not_bypass_missing_windows_snapshot(self, _clock):
+        self.assertEqual(self.apply_snapshot(self.windows_snapshot(WINDOWS_FIXTURE)).status, 'applied')
+        before = self.bundle.read_bytes(), self.state.path.read_bytes()
+        result = self.apply_snapshot({BRANCH: {'invalid': 'invalid'}})
+        self.assertEqual(result.status, 'failed', result.to_dict())
+        self.assertEqual(before, (self.bundle.read_bytes(), self.state.path.read_bytes()))
 
     @unittest.skipUnless(preg is not None and shutil.which('dconf'), 'Samba and dconf are required')
     def test_binary_policy_validates_each_gpo_before_deduplication(self):

@@ -95,7 +95,9 @@ flags = {'Plugins': 1, 'PluginsList': ['CertificatesApplier'],
          'RequiredPluginsBeforePackages': ['certificates_applier']}
 machine = {settings: dict(flags), BRANCH: dict([certificate('Machine CA')])}
 user = {settings: dict(flags), BRANCH: {'bad-user-row': 'not a certificate'}}
-view = SimpleNamespace(uid=1001, get_policy_data=lambda uid=None: machine if uid is None else user)
+view = SimpleNamespace(uid=1001, _contextual=True,
+    machine_policy_context=lambda: ('domain', True), validate_machine_snapshot=lambda: None,
+    get_policy_data=lambda uid=None: machine if uid is None else user)
 state = ResourceStateStore()
 anchors = AnchorStore()
 anchors.anchors.mkdir(parents=True)
@@ -132,6 +134,9 @@ def ready():
         assert manager.results[0].metadata['read_only'] is True
     return manager.packages_ready
 assert ready(), 'packaged Machine trust did not permit Packages preflight'
+view.machine_policy_context = lambda: ('local', False)
+assert not ready(), 'partial Machine CA authority satisfied a User prerequisite'
+view.machine_policy_context = lambda: ('domain', True)
 assert before == (state.path.read_bytes(), anchors.bundle.read_bytes())
 assert anchors.lock.stat().st_mtime_ns == lock_time
 machine[settings]['PluginsList'] = []
