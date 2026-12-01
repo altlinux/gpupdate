@@ -140,10 +140,12 @@ class OriginalCaptureTests(unittest.TestCase):
                         action='list', returncode=1)
                 return GLib.Variant('s', 'disabled')
             with patch('gpoa_lib.frontend.original_state.read_control', side_effect=read):
-                with patch.object(store, '_write', wraps=store._write) as publish:
+                with patch.object(store, '_write', wraps=store._write) as publish, \\
+                        patch.object(store, 'capture', wraps=store.capture) as transaction:
                     capture = OriginalCapture(selected, store)
                     assert capture.capture() == {}
                     assert publish.call_count == 1, publish.call_count
+                    assert transaction.call_count == 1, transaction.call_count
             assert Counter(calls) == Counter(values.keys()), calls
             assert set(store.records()) == {'control:example'}
             assert store.value(store.records()['control:example']).unpack() == 'disabled'
