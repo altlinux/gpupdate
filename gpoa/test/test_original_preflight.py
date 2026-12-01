@@ -129,6 +129,30 @@ class OriginalPreflightTests(TestCase):
         packages.apply.assert_not_called()
         independent.apply.assert_called_once_with()
 
+    def test_stale_machine_prerequisite_does_not_cancel_user_context(self):
+        packages, independent = Mock(), Mock()
+        independent.admin_context_apply.return_value = None
+        independent.user_context_apply.return_value = ApplierResult.applied('gsettings_user')
+        independent.state_manager.applied_markers = []
+        manager = frontend_manager.__new__(frontend_manager)
+        manager.is_machine, manager.username = False, 'fixture'
+        manager.results, manager.resource_results, manager.blocked_appliers = [], [], {}
+        manager._registry_view = Mock()
+        manager._registry_view.validate_snapshot.side_effect = ValueError('snapshot changed')
+        manager.user_appliers = {'package': packages, 'gsettings': independent}
+        def child(username, callback):
+            return callback()
+        with patch('frontend.frontend_manager.plugin_manager',
+                   return_value=Mock(packages_ready=True, results=[])), \
+                patch('frontend.frontend_manager.is_root', return_value=True), \
+                patch('frontend.frontend_manager.with_privileges', side_effect=child):
+            with self.assertRaisesRegex(ApplicationPreflightError, 'Packages failed'):
+                manager.apply_parameters()
+        packages.admin_context_apply.assert_not_called()
+        independent.user_context_apply.assert_called_once_with()
+        self.assertIn('gsettings_user', [result.name for result in manager.results])
+        self.assertNotIn('user_context', [result.name for result in manager.results])
+
     def test_machine_gsettings_failure_is_reported_after_independent_appliers(self):
         gsettings, independent = Mock(), Mock()
         gsettings.apply.return_value = ApplierResult.failed('gsettings', 'compilation failed')
