@@ -45,6 +45,19 @@ class ManagedStateTests(unittest.TestCase):
 
 
 class ManagedProfileTests(unittest.TestCase):
+    def test_shortcut_merge_selects_user_handler_without_user_shortcut_rows(self):
+        branch = 'Software/BaseALT/Policies/GPUpdate'
+        for uid, enabled, expected in ((1234, 1, True), (1234, 0, False), (None, 1, False)):
+            with self.subTest(uid=uid, enabled=enabled):
+                data = {branch: {'ShortcutsMerge': enabled}}
+                class Profile(RegistryProfileView):
+                    @staticmethod
+                    def _read(uid, **options):
+                        return data
+                accepted = with_assignment_manifest(data)
+                view = Profile(StorageAdapter(data=accepted), uid, managed=accepted)
+                self.assertEqual(view.handler_required('shortcuts'), expected)
+
     def test_cifs_names_select_the_handler_without_creating_work_for_empty_inputs(self):
         branch = 'Software/BaseALT/Policies/GPUpdate'
         for field in ('DriveMapsName', 'DriveMapsNameUser', None):
