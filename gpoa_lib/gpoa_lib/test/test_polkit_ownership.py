@@ -17,6 +17,24 @@ from gpoa_lib.storage.storage_adapter import StorageAdapter
 
 
 class PolkitOwnershipTests(unittest.TestCase):
+    def test_published_domain_membership_protects_local_rules_before_partial_refresh(self):
+        from gpoa_lib.test.test_storage_writer_native import StorageWriterNativeTests
+        StorageWriterNativeTests.run_program(self, '''
+from gpoa_lib.storage.resource_state import ResourceStateStore
+from gpoa_lib.storage.managed_scope import with_assignment_manifest
+from gpoa_lib.frontend.polkit_state import has_local_polkit, recover_polkit_ownership
+store = ResourceStateStore()
+namespace, resource = 'polkit-machine', '49-alt_group_policy_permissions'
+record = {'digest': 'a' * 64, 'source': 'local'}
+store.put(namespace, resource, record)
+assert has_local_polkit(None)
+recover_polkit_ownership(with_assignment_manifest({
+    'Software/BaseALT/Policies/GPUpdate': {'PolkitApplier': 0},
+    'Software/BaseALT/Policies/Polkit': {'org.example.action': 'Yes'}}), None)
+assert store.records(namespace)[resource] == dict(record, source='domain')
+assert not has_local_polkit(None)
+''', private_state=True, as_root=True)
+
     def test_withdrawal_survives_history_loss_and_preserves_partial_or_manual_outputs(self):
         branch = 'Software/BaseALT/Policies/Polkit'
         flags = {'Software/BaseALT/Policies/GPUpdate': {'PolkitApplier': 1}}
