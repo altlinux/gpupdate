@@ -41,6 +41,19 @@ class CachedPolicyTests(unittest.TestCase):
         self.assertEqual(Dconf_registry.files[0].applied, 'stamp')
         self.assertEqual(Dconf_registry.global_registry_dict[prefix], Dconf_registry.global_registry_dict['Previous/' + prefix])
 
+    def test_interrupted_withdrawal_keeps_accepted_previous_for_cached_cleanup(self):
+        from gpoa_lib.storage.gpp_state import GppStateManager
+        prefix = 'Software/BaseALT/Policies/Preferences/user'
+        withdrawn = {'uid': 'withdrawn-file', 'remove_policy': True, 'action': 'C',
+                     'policy_guid': 'old-gpo', 'targetPath': '/fixture/old-file'}
+        data = {prefix: {'Files': []}, 'Previous/' + prefix: {'Files': [withdrawn]}}
+        with patch.object(Dconf_registry, 'get_dictionary_from_dconf_file_db', return_value=data):
+            accepted = load_cached_policy('user', 1234, False)
+        removed = []
+        GppStateManager('user').cleanup_removed('Files', [], lambda element, user: removed.append(element))
+        self.assertIn(withdrawn, removed)
+        self.assertEqual(accepted['Previous/' + prefix]['Files'], [withdrawn])
+
     def test_cached_filters_remain_evaluable_and_serializable(self):
         from gpt.filter import Filter
         from gpoa_lib.storage.dconf_registry import _evaluate_filters
