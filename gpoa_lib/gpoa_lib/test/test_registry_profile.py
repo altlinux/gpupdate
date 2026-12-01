@@ -761,7 +761,7 @@ class RegistryProfileTests(unittest.TestCase):
                 branch: {'org.example.user-only': 'No'}, deny: {'Deny_All': 1}}
             instance = polkit_applier_user.__new__(polkit_applier_user)
             instance.storage = SimpleNamespace(
-                _contextual=True, get_policy_data=lambda: {})
+                _contextual=True, machine_policy_context=lambda: ('local', True), get_policy_data=lambda: {})
             assert instance._get_machine_polkit_actions() == set()
             assert not instance._machine_defines_deny_all()
         ''')
