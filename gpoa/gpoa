@@ -220,8 +220,8 @@ class gpoa_controller:
                                 assignment_complete=local or not nodomain)
             if nodomain and not local:
                 self.recover_domain_ownership()
-            # An explicit local-only run has not established domain CA absence.
-            if self.is_machine and not nodomain:
+            # Only a domain backend's local-only pass lacks complete CA authority.
+            if self.is_machine and (local or not nodomain):
                 save_options['complete_machine'] = True
             # These modes consume the accepted policy snapshot. Appending a
             # local-only update would retain removed assignments indefinitely.
