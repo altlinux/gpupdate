@@ -367,6 +367,27 @@ class CertificatesTest(unittest.TestCase):
         self.assert_applied([first, second])
         self.assertFalse(self.store.path(old[0]).exists())
 
+    def test_invalid_winning_projection_does_not_hide_valid_ca_contributions(self):
+        from gpoa_lib.frontend_plugins.certificates.trust import (
+            MANIFEST_BRANCH, MANIFEST_VALUE, RECORD_BRANCH, RECORD_VALUE,
+        )
+        first, second = certificate('Lower CA'), certificate('Independent CA')
+        bad = (first[0], 'invalid-base64')
+        origin = 'gpo-' + 'a' * 64 + '-' + str(UUID(int=1))
+        data = {
+            MANIFEST_BRANCH: {MANIFEST_VALUE: ['1', 'local', origin]},
+            RECORD_BRANCH + '/local': {RECORD_VALUE: ['1', *first, *second]},
+            RECORD_BRANCH + '/' + origin: {RECORD_VALUE: ['1', *bad]},
+            BRANCH: dict([bad, second]),
+        }
+        result = self.apply_snapshot(data)
+        self.assertEqual(result.status, 'partial', result.to_dict())
+        self.assertEqual(result.skipped_count, 1)
+        self.assertEqual(set(self.anchors.glob('*.crt')),
+                         {self.store.path(key) for key, _ in (first, second)})
+        del data[BRANCH][first[0]]
+        self.assertEqual(self.apply_snapshot(data).status, 'failed')
+
     @unittest.skipUnless(preg is not None and shutil.which('dconf'), 'Samba and dconf are required')
     def test_binary_policy_validates_each_gpo_before_deduplication(self):
         from gpoa_lib import Dconf_registry, StorageAdapter, StorageWriter
