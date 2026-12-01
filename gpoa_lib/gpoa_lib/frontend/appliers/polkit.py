@@ -27,15 +27,18 @@ class polkit:
     __template_loader = jinja2.FileSystemLoader(searchpath=__template_path)
     __template_environment = jinja2.Environment(loader=__template_loader)
 
-    def __init__(self, template_name, arglist, username=None):
+    def __init__(self, template_name, arglist, username=None, *, output_namespace='policy'):
+        if output_namespace not in ('policy', 'api'):
+            raise ValueError('Unknown Polkit output namespace')
         self.template_name = template_name
         self.args = arglist
         self.username = username
         self.infilename = '{}.rules.j2'.format(self.template_name)
+        output_name = ('49-z-gpupdate-api-' if output_namespace == 'api' else '') + self.template_name
         if self.username:
-            self.outfile = os.path.join(self.__policy_dir, '{}.{}.rules'.format(self.template_name, self.username))
+            self.outfile = os.path.join(self.__policy_dir, '{}.{}.rules'.format(output_name, self.username))
         else:
-            self.outfile = os.path.join(self.__policy_dir, '{}.rules'.format(self.template_name))
+            self.outfile = os.path.join(self.__policy_dir, '{}.rules'.format(output_name))
 
     def _is_empty(self):
         for key, item in self.args.items():

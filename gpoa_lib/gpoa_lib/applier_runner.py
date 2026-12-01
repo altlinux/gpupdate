@@ -101,6 +101,7 @@ def _get_applier_map():
         'polkit': {
             'class': polkit_applier,
             'branch': r'Software\BaseALT\Policies\Polkit',
+            'kwargs': {'output_namespace': 'api'},
         },
         'systemd': {
             'class': systemd_applier,
@@ -202,7 +203,7 @@ class ApplierRunner:
             data = select_policy_data(data, spec['branches'], keys)
             data = spec['prepare_data'](data)
             storage = StorageAdapter.from_dict(data)
-            obj = entry['class'](storage, execution_context=self.execution_context)
+            obj = entry['class'](storage, execution_context=self.execution_context, **entry.get('kwargs', {}))
             return Result.ok_result(obj)
         except (Exception, SystemExit) as exc:
             return Result.fail(str(exc))
@@ -272,13 +273,14 @@ class ApplierRunner:
             storage = self._get_storage()
 
         extra = entry.get('extra', ())
+        options = entry.get('kwargs', {})
 
         if 'file_cache' in extra:
-            applier = applier_cls(storage, self._get_file_cache())
+            applier = applier_cls(storage, self._get_file_cache(), **options)
         elif 'username' in extra:
-            applier = applier_cls(storage, self._uid_to_username(self.uid))
+            applier = applier_cls(storage, self._uid_to_username(self.uid), **options)
         else:
-            applier = applier_cls(storage)
+            applier = applier_cls(storage, **options)
 
         return Result.ok_result(applier)
 

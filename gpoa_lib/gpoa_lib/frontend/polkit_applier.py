@@ -45,7 +45,7 @@ class polkit_applier(applier_frontend):
         __registry_locks_branch : ['47-alt_group_policy_permissions', {}]
     }
 
-    def __init__(self, storage, *, execution_context=None):
+    def __init__(self, storage, *, execution_context=None, output_namespace='policy'):
         self.__polkit_map = deepcopy(self.__polkit_map)
         self.storage = storage
         deny_all_win = None
@@ -102,9 +102,9 @@ class polkit_applier(applier_frontend):
         else:
             log('D71')
         self.policies = []
-        self.policies.append(polkit(template_file, template_vars))
-        self.policies.append(polkit(template_file_all, template_vars_all))
-        self.policies.append(polkit(template_file_all_lock, template_vars_all_lock))
+        self.policies.append(polkit(template_file, template_vars, output_namespace=output_namespace))
+        self.policies.append(polkit(template_file_all, template_vars_all, output_namespace=output_namespace))
+        self.policies.append(polkit(template_file_all_lock, template_vars_all_lock, output_namespace=output_namespace))
         self.__module_enabled = check_enabled(
               self.storage
             , self.__module_name
@@ -141,7 +141,7 @@ class polkit_applier_user(DualContextApplier):
             __registry_branch : ['48-alt_group_policy_permissions_user', {'User': ''}]
     }
 
-    def __init__(self, storage, username):
+    def __init__(self, storage, username, *, output_namespace='policy'):
         self.__polkit_map = deepcopy(self.__polkit_map)
         self.storage = storage
         self.username = username
@@ -196,8 +196,8 @@ class polkit_applier_user(DualContextApplier):
         else:
             log('D72')
         self.policies = []
-        self.policies.append(polkit(template_file, template_vars, self.username))
-        self.policies.append(polkit(template_file_all, template_vars_all, self.username))
+        self.policies.append(polkit(template_file, template_vars, self.username, output_namespace=output_namespace))
+        self.policies.append(polkit(template_file_all, template_vars_all, self.username, output_namespace=output_namespace))
         self.__module_enabled = check_enabled(
               self.storage
             , self.__module_name

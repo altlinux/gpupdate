@@ -73,7 +73,8 @@ class BuiltinPlugin(PluginBase):
             args = [StorageAdapter.from_dict(data)]
             for extra in entry.extra:
                 args.append(username if extra == 'username' else cache)
-            self.applier = factory(*args, execution_context=execution_context)
+            options = {'output_namespace': 'api'} if entry.name == 'polkit' else {}
+            self.applier = factory(*args, execution_context=execution_context, **options)
 
     def run(self, **kwargs):
         if hasattr(self.applier, 'force'):
