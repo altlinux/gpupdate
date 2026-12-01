@@ -27,6 +27,19 @@ API_FILES = ('49-z-gpupdate-api-49-gpoa_disk_permissions.rules',
 
 
 class PolkitOutputTests(unittest.TestCase):
+    def test_inaccessible_empty_outputs_are_failed_cleanup_not_success(self):
+        lstat = Path.lstat
+        def inaccessible(path):
+            if path.suffix == '.rules':
+                raise PermissionError('private cleanup failure')
+            return lstat(path)
+        for runner_type in (ApplierRunner, ApplierPluginRunner):
+            with self.subTest(runner=runner_type.__name__), TemporaryDirectory() as temporary, \
+                    patch.object(polkit, '_polkit__policy_dir', temporary), \
+                    patch.object(Path, 'lstat', inaccessible):
+                result = runner_type(data={LOCKS: {'org.example.action': 0}}).run('polkit')
+                self.assertFalse(result, 'unreadable reserved names were reported as cleaned')
+
     def test_failed_rule_render_or_publication_is_not_sdk_success(self):
         templates = Path(__file__).resolve().parents[3] / 'gpoa/templates'
         for runner_type in (ApplierRunner, ApplierPluginRunner):
@@ -105,6 +118,34 @@ class PolkitOutputTests(unittest.TestCase):
                     self.assertTrue(result, result.error)
                     self.assertEqual(target.read_text(), 'existing GPO')
                     self.assertIn('org.example.api', (rules / API_FILES[1]).read_text())
+
+    @unittest.skipUnless(shutil.which('bwrap') and shutil.which('dconf'), 'bubblewrap and dconf are required')
+    def test_partial_machine_dependency_blocks_active_but_not_disabled_user_rules(self):
+        from gpoa_lib.test import test_storage_writer_native as native
+        native.StorageWriterNativeTests.run_program(self, '''
+from gpoa_lib.frontend.polkit_applier import polkit_applier_user
+from gpoa_lib.storage.dconf_registry import Dconf_registry
+from gpoa_lib.storage.managed_scope import with_assignment_manifest
+from gpoa_lib.storage.registry_profile import RegistryProfileView
+from pathlib import Path
+StorageWriter('policy').write(with_assignment_manifest({}, source='local', complete=False)).compile()
+rules = Path('/etc/polkit-1/rules.d'); rules.mkdir(parents=True)
+target = rules / '48-alt_group_policy_permissions_user.fixture-user.rules'
+target.write_text('working User rule')
+for enabled in (0, 1):
+    data = {'Software/BaseALT/Policies/GPUpdate': {'PolkitApplierUser': enabled},
+            'Software/BaseALT/Policies/Polkit': {'org.example.action': 'No'}}
+    managed = with_assignment_manifest(data)
+    StorageWriter('policy', uid=1001).clear().write(managed).compile()
+    class Profile(RegistryProfileView):
+        @staticmethod
+        def _read(uid, **options):
+            return data if uid is not None else {}
+    view = Profile(Dconf_registry, uid=1001, contextual=True, managed=managed)
+    result = polkit_applier_user(view, 'fixture-user').admin_context_apply()
+    assert result.status == ('failed' if enabled else 'skipped'), result.to_dict()
+    assert target.read_text() == 'working User rule'
+''', private_state=True, binds=('--tmpfs', '/etc/polkit-1'))
 
     @unittest.skipUnless(shutil.which('bwrap') and shutil.which('dconf'), 'bubblewrap and dconf are required')
     def test_user_cleanup_keeps_api_and_other_user_files_without_private_state(self):
