@@ -313,6 +313,8 @@ class frontend_manager:
                 continue
             try:
                 with TimedExecution(applier_name) as t:
+                    if applier_name == 'package':
+                        self._validate_package_snapshot()
                     result = applier_object.apply()
                 if isinstance(result, ApplierResult):
                     result.metadata['elapsed'] = t.elapsed
@@ -338,6 +340,8 @@ class frontend_manager:
                     continue
                 try:
                     with TimedExecution(applier_name) as t:
+                        if applier_name == 'package':
+                            self._validate_package_snapshot()
                         result = applier_object.admin_context_apply()
                     if isinstance(result, ApplierResult):
                         result.metadata['elapsed'] = t.elapsed
@@ -352,7 +356,9 @@ class frontend_manager:
                 log('D331', {'username': self.username})
                 with TimedExecution('fork_user_context') as ft:
                     user_appliers = {name: applier for name, applier in self.user_appliers.items()
-                                     if name != 'package' or self._packages_ready}
+                                      if name != 'package' or self._packages_ready}
+                    if 'package' in user_appliers and self._packages_ready:
+                        self._validate_package_snapshot()
                     payload = with_privileges(self.username, lambda: apply_user_context(user_appliers))
                 if type(payload) is not dict or set(payload) != {'markers', 'results'}:
                     raise ValueError('Invalid user-context result')
@@ -382,6 +388,8 @@ class frontend_manager:
                     continue
                 try:
                     with TimedExecution(applier_name) as t:
+                        if applier_name == 'package':
+                            self._validate_package_snapshot()
                         result = applier_object.user_context_apply()
                     if isinstance(result, ApplierResult):
                         result.metadata['elapsed'] = t.elapsed
@@ -390,6 +398,11 @@ class frontend_manager:
                     logdata = {'applier_name': applier_name, 'message': str(exc)}
                     log('E11', logdata)
         self._log_summary()
+
+    def _validate_package_snapshot(self):
+        view = getattr(self, '_registry_view', None)
+        if view is not None:
+            view.validate_snapshot()
 
     def apply_parameters(self):
         '''

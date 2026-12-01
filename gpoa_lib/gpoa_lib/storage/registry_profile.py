@@ -523,6 +523,16 @@ class RegistryProfileView:
         self._alias_choices = {}
         self._alias_assignments = {}
         self._timeout = timeout
+        self._policy_snapshot = self._machine_snapshot = None
+        if managed is not None and getattr(storage, 'get_dictionary_from_dconf_file_db', None) is not None:
+            from .policy_snapshot import PolicySnapshot
+            from .managed_scope import MANIFEST
+            self._policy_snapshot = PolicySnapshot.read(uid)
+            if MANIFEST in managed and managed != self._policy_snapshot.data:
+                raise ValueError('Accepted policy changed before profile capture; retry policy')
+            managed = self._policy_snapshot.data
+            if contextual and uid is not None:
+                self._machine_snapshot = PolicySnapshot.read()
         self._registry = (self._read(uid, timeout=timeout, _variants=self._variants, _layers=self._layers)
                            if contextual else self._read(uid, timeout=timeout))
         self._managed = copy.deepcopy(managed)
@@ -534,14 +544,23 @@ class RegistryProfileView:
             aliases_uid = uid if check_windows_mapping_enabled(StorageAdapter(data=self._registry)) else None
             self._scope = resource_aliases(assignment_paths(managed), aliases_uid)
             self._registry = select_registry(self._registry, self._scope)
-            reader = getattr(storage, 'get_dictionary_from_dconf_file_db', None)
-            self._managed_data = (reader(uid, strict=True) if reader is not None else
-                                  copy.deepcopy(managed))
+            self._managed_data = copy.deepcopy(managed)
         self._current_registry = copy.deepcopy(self._registry)
         self._registry_flat = flatten_dictionary(self._registry)
         self._contextual = contextual
         self._machine_registry = (self._read(None, timeout=timeout)
                                   if contextual and uid is not None else None)
+        self.validate_snapshot()
+
+    def validate_snapshot(self):
+        for snapshot in (self._policy_snapshot, self._machine_snapshot):
+            if snapshot is not None:
+                snapshot.validate()
+
+    def validate_machine_snapshot(self):
+        snapshot = self._machine_snapshot if self.uid is not None else self._policy_snapshot
+        if snapshot is not None:
+            snapshot.validate()
 
     @staticmethod
     def _read(uid, *, timeout, _variants=None, _layers=None):
@@ -644,12 +663,15 @@ class RegistryProfileView:
                 if uid is not None:
                     raise ValueError('Registry view cannot read another user target')
                 path = Path('/etc/dconf/db/policy')
-                managed = (self._storage.get_dictionary_from_dconf_file_db(strict=True)
+                managed = (self._machine_snapshot.data if self._machine_snapshot is not None else
+                           self._storage.get_dictionary_from_dconf_file_db(strict=True)
                            if path.exists() or path.is_symlink() else {})
                 registry = self._machine_registry
                 if self._scope is not None:
                     from .managed_scope import assignment_paths, resource_aliases, select_registry
-                    paths = assignment_paths(managed, required=path.exists() or path.is_symlink())
+                    paths = assignment_paths(managed, required=(self._machine_snapshot.content is not None
+                                             if self._machine_snapshot is not None else
+                                             path.exists() or path.is_symlink()))
                     registry = select_registry(registry, resource_aliases(paths))
                 return self._plugin_snapshot(managed, registry)
             # Cross-target GPP/ownership dependencies retain their legacy source.

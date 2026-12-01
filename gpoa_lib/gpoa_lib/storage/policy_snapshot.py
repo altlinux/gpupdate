@@ -1,0 +1,37 @@
+# Copyright (C) 2026 BaseALT Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""One trusted policy publication, including its authority and history."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class PolicySnapshot:
+    path: Path
+    content: object
+    data: dict
+
+    @classmethod
+    def read(cls, uid=None):
+        from .original_state import _table_values
+        from .registry_profile import _read_file
+        from .registry_aliases import _table
+
+        path = Path('/etc/dconf/db/policy' + ('' if uid is None else str(uid)))
+        content = _read_file(path, 64 * 1024 * 1024) if path.exists() or path.is_symlink() else None
+        values = {} if content is None else _table_values(_table(content))
+        data = {}
+        for name, value in values.items():
+            section, _, key = name.rpartition('/')
+            data.setdefault(section, {})[key] = value.unpack()
+        return cls(path, content, data)
+
+    def validate(self):
+        from .registry_profile import _read_file
+
+        current = (_read_file(self.path, 64 * 1024 * 1024)
+                   if self.path.exists() or self.path.is_symlink() else None)
+        if current != self.content:
+            raise ValueError('Accepted policy changed during application; retry policy')

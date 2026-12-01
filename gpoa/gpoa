@@ -395,6 +395,7 @@ class gpoa_controller:
                                        if name in flags and check_enabled(self._registry_view, flags[name], False)}
             return
         from gpoa_lib.storage.managed_scope import assignment_context
+        self._registry_view.validate_snapshot()
         source, complete = assignment_context(self._registry_view._managed_data)
         capture = OriginalCapture(self._registry_view, store, uid=self.policy_uid,
                                    source=source, complete=complete,
