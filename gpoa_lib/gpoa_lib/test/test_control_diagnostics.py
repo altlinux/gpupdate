@@ -19,6 +19,7 @@
 """Exercise control diagnostics through the public API and a disposable tool."""
 
 from pathlib import Path
+from types import SimpleNamespace
 import errno
 import os
 import re
@@ -72,6 +73,20 @@ elif sys.argv[1] == 'large-error':
 
 
 class ControlDiagnosticsTests(unittest.TestCase):
+    def test_managed_query_failure_excludes_backend_text_from_results_and_logs(self):
+        from gpoa_lib import StorageAdapter
+        from gpoa_lib.frontend.control_applier import control_applier
+        from gpoa_lib.frontend.appliers.control import ControlCommandError
+        storage = StorageAdapter(data={BRANCH: {'fixture': 'enabled'}})
+        storage.managed_lifecycle = SimpleNamespace(unavailable_controls=set(), restorations={})
+        error = ControlCommandError('private-backend-value', facility='fixture', action='list', returncode=9)
+        with patch('gpoa_lib.frontend.appliers.control.control._run_control', side_effect=error), \
+                self.assertLogs(level='ERROR') as logs:
+            result = control_applier(storage).apply()
+        self.assertGreater(result.failed_count, 0)
+        self.assertIn('exit code 9', result.items[0].detail)
+        self.assertNotIn('private-backend-value', str(result.to_dict()) + '\n'.join(logs.output))
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
