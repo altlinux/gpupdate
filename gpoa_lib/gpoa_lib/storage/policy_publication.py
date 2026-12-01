@@ -69,6 +69,9 @@ def publish_policy(ini, data, *, append=False):
     contents = {ini: prefix + ini_text.getvalue().encode(), locks: lock_text.getvalue().encode()}
     files, expected = _prepare_policy(directory, original, contents)
     publish_files(files, expected=expected, preserve_times=False)
+    from .policy_snapshot import PolicySnapshot
+    database = directory.with_name(directory.name.removesuffix('.d'))
+    return PolicySnapshot.from_content(database, files[database])
 
 
 def prepare_policy_fragment(fragment, content, previous):

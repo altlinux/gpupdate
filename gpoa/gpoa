@@ -184,7 +184,13 @@ class gpoa_controller:
         if self.noupdate:
             from gpt.cached import load_cached_policy
             try:
-                self._managed_snapshot = load_cached_policy(self.username, self.policy_uid, self.is_machine)
+                options = {}
+                if getattr(self, 'registry_view_mode', 'legacy') in ('profile', 'policy'):
+                    from gpoa_lib.storage.policy_snapshot import PolicySnapshot
+                    self._policy_snapshot = PolicySnapshot.read(self.policy_uid)
+                    options['snapshot'] = self._policy_snapshot
+                self._managed_snapshot = load_cached_policy(
+                    self.username, self.policy_uid, self.is_machine, **options)
                 if getattr(self, 'registry_view_mode', 'legacy') in ('profile', 'policy'):
                     from gpoa_lib.storage.managed_scope import assignment_paths
                     assignment_paths(self._managed_snapshot, required=True)
@@ -246,7 +252,8 @@ class gpoa_controller:
 
                         self.mark_pending_originals()
                         with TimedExecution('save_dconf') as t:
-                            save_dconf(self.username, self.is_machine, save_nodomain, **save_options)
+                            self._policy_snapshot = save_dconf(
+                                self.username, self.is_machine, save_nodomain, **save_options)
                         phase_timings['save_dconf'] = round(t.elapsed, 3)
                         self.prepare_registry_view()
                         self.prepare_originals()
@@ -292,12 +299,14 @@ class gpoa_controller:
             from gpoa_lib.storage.registry_profile import RegistryProfileView
             self._registry_view = RegistryProfileView(
                 Dconf_registry, self.policy_uid, contextual=True,
-                managed=getattr(self, '_managed_snapshot', Dconf_registry.global_registry_dict))
+                managed=getattr(self, '_managed_snapshot', Dconf_registry.global_registry_dict),
+                policy_snapshot=getattr(self, '_policy_snapshot', None))
         elif getattr(self, 'registry_view_mode', 'legacy') == 'policy':
             from gpoa_lib.storage.registry_profile import RegistryPolicyView
             self._registry_view = RegistryPolicyView(
                 Dconf_registry, self.policy_uid, contextual=True,
-                managed=getattr(self, '_managed_snapshot', Dconf_registry.global_registry_dict))
+                managed=getattr(self, '_managed_snapshot', Dconf_registry.global_registry_dict),
+                policy_snapshot=getattr(self, '_policy_snapshot', None))
 
     def prepare_original_history(self):
         self._original_store = None

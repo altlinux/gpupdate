@@ -32,8 +32,9 @@ def _restore_filters(entries):
     return filters
 
 
-def load_cached_policy(username, uid, is_machine):
-    data = Dconf_registry.get_dictionary_from_dconf_file_db(uid, strict=True)
+def load_cached_policy(username, uid, is_machine, *, snapshot=None):
+    data = (deepcopy(snapshot.data) if snapshot is not None else
+            Dconf_registry.get_dictionary_from_dconf_file_db(uid, strict=True))
     check_cached_branch(data)
     accepted = deepcopy(data)
     data = without_branch_metadata(data)

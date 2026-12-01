@@ -96,8 +96,8 @@ def save_dconf(username, is_machine, nodomain=None, uid=None, *, strict=False,
     target_file = get_dconf_config_file(uid)
     add_preferences_to_global_registry_dict(username, is_machine)
     Dconf_registry.update_dict_to_previous()
-    _publish_dconf(target_file, uid, nodomain, strict, update_profile, complete_machine,
-                   assignment_source, assignment_complete)
+    return _publish_dconf(target_file, uid, nodomain, strict, update_profile, complete_machine,
+                          assignment_source, assignment_complete)
 
 
 def save_dconf_without_previous(username, is_machine, nodomain=None, uid=None, *,
@@ -106,8 +106,8 @@ def save_dconf_without_previous(username, is_machine, nodomain=None, uid=None, *
     uid = _save_uid(username, is_machine, uid)
     target_file = get_dconf_config_file(uid)
     add_preferences_to_global_registry_dict(username, is_machine)
-    _publish_dconf(target_file, uid, nodomain, strict, update_profile, complete_machine,
-                   assignment_source, assignment_complete)
+    return _publish_dconf(target_file, uid, nodomain, strict, update_profile, complete_machine,
+                          assignment_source, assignment_complete)
 
 
 def _publish_dconf(target_file, uid, nodomain, strict, update_profile, complete_machine,
@@ -136,7 +136,7 @@ def _publish_dconf(target_file, uid, nodomain, strict, update_profile, complete_
         from gpoa_lib.storage.managed_scope import MANIFEST
         data = data | {MANIFEST: {'Version': 0}}
     options = {'complete_machine': True} if complete_machine else {}
-    create_dconf_ini_file(target_file, data, uid, nodomain, strict=strict, **options)
+    return create_dconf_ini_file(target_file, data, uid, nodomain, strict=strict, **options)
 
 
 def _save_uid(username, is_machine, uid):

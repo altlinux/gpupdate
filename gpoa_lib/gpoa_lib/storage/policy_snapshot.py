@@ -15,18 +15,23 @@ class PolicySnapshot:
 
     @classmethod
     def read(cls, uid=None):
-        from .original_state import _table_values
         from .registry_profile import _read_file
-        from .registry_aliases import _table
 
         path = Path('/etc/dconf/db/policy' + ('' if uid is None else str(uid)))
         content = _read_file(path, 64 * 1024 * 1024) if path.exists() or path.is_symlink() else None
+        return cls.from_content(path, content)
+
+    @classmethod
+    def from_content(cls, path, content):
+        from .original_state import _table_values
+        from .registry_aliases import _table
+
         values = {} if content is None else _table_values(_table(content))
         data = {}
         for name, value in values.items():
             section, _, key = name.rpartition('/')
             data.setdefault(section, {})[key] = value.unpack()
-        return cls(path, content, data)
+        return cls(Path(path), content, data)
 
     def validate(self):
         from .registry_profile import _read_file

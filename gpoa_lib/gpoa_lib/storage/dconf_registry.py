@@ -1279,9 +1279,9 @@ def create_dconf_ini_file(filename, data, uid=None, nodomain=None, *, strict=Fal
                                        strict and uid is None and not nodomain)
     if strict:
         from .policy_publication import publish_policy
-        publish_policy(Path(filename), data, append=bool(nodomain))
+        snapshot = publish_policy(Path(filename), data, append=bool(nodomain))
         log('D209', {'path': filename})
-        return
+        return snapshot
     with open(filename, 'a' if nodomain else 'w') as file:
         write_ini_sections(file, data)
     logdata = {'path': filename}

@@ -514,7 +514,8 @@ def read_policy_layers(uid=None, *, timeout=30, _variants=None, _layers=None):
 class RegistryProfileView:
     """Read registry values from a fixed profile view; delegate GPP/state unchanged."""
 
-    def __init__(self, storage, uid=None, *, timeout=30, contextual=False, managed=None):
+    def __init__(self, storage, uid=None, *, timeout=30, contextual=False, managed=None,
+                 policy_snapshot=None):
         self._storage = storage
         self.uid = uid
         self._variants = {}
@@ -527,14 +528,20 @@ class RegistryProfileView:
         if managed is not None and getattr(storage, 'get_dictionary_from_dconf_file_db', None) is not None:
             from .policy_snapshot import PolicySnapshot
             from .managed_scope import MANIFEST
-            self._policy_snapshot = PolicySnapshot.read(uid)
-            if (MANIFEST in managed and
+            self._policy_snapshot = policy_snapshot or PolicySnapshot.read(uid)
+            expected_path = Path('/etc/dconf/db/policy' + ('' if uid is None else str(uid)))
+            if self._policy_snapshot.path != expected_path:
+                raise ValueError('Policy snapshot target does not match registry view')
+            self._policy_snapshot.validate()
+            if (policy_snapshot is None and MANIFEST in managed and
                     without_windows_ca_snapshot(managed) !=
                     without_windows_ca_snapshot(self._policy_snapshot.data)):
                 raise ValueError('Accepted policy changed before profile capture; retry policy')
             managed = self._policy_snapshot.data
             if contextual and uid is not None:
                 self._machine_snapshot = PolicySnapshot.read()
+                from .branch_filter import check_cached_branch
+                check_cached_branch(self._machine_snapshot.data, target='Machine')
         self._registry = (self._read(uid, timeout=timeout, _variants=self._variants, _layers=self._layers)
                            if contextual else self._read(uid, timeout=timeout))
         self._managed = copy.deepcopy(managed)
@@ -550,7 +557,7 @@ class RegistryProfileView:
         self._current_registry = copy.deepcopy(self._registry)
         self._registry_flat = flatten_dictionary(self._registry)
         self._contextual = contextual
-        self._machine_registry = (self._read(None, timeout=timeout)
+        self._machine_registry = (self._read(None, timeout=timeout, _layers=[])
                                   if contextual and uid is not None else None)
         self.validate_snapshot()
 
@@ -563,6 +570,19 @@ class RegistryProfileView:
         snapshot = self._machine_snapshot if self.uid is not None else self._policy_snapshot
         if snapshot is not None:
             snapshot.validate()
+
+    def machine_policy_context(self):
+        """Authority of the fixed Machine dependency, never the User projection."""
+        from .managed_scope import assignment_context
+        if self.uid is None:
+            data = self._managed_data
+        elif self._machine_snapshot is not None:
+            if self._machine_snapshot.content is None:
+                return 'local', True
+            data = self._machine_snapshot.data
+        else:
+            raise ValueError('Machine policy authority is unavailable')
+        return assignment_context(data)
 
     @staticmethod
     def _read(uid, *, timeout, _variants=None, _layers=None):
