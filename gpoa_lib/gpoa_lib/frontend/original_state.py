@@ -163,6 +163,12 @@ def read_gsetting(schema, key, uid=None):
     env, identity = _identity(uid)
     if uid is None:
         env['DCONF_PROFILE'] = 'system'
+    else:
+        # The privileged User writer starts with a clean environment. Observe
+        # the same default backend/schema/profile, not the administrator's.
+        names = ('HOME', 'USER', 'USERNAME', 'LOGNAME', 'LANG', 'LC_CTYPE',
+                 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR')
+        env = {name: env[name] for name in names if name in env}
     done = subprocess.run([sys.executable, '-I', '-B', '-c', _GSETTINGS_READER,
                            json.dumps([schema, key, uid is not None])],
                           env=env, stdin=subprocess.DEVNULL, capture_output=True,
