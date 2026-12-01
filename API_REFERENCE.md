@@ -702,7 +702,8 @@ The three Machine filenames are:
 - `49-z-gpupdate-api-49-alt_group_policy_permissions.rules`
 - `49-z-gpupdate-api-47-alt_group_policy_permissions.rules`
 
-The existing templates are unchanged. Output selection is fixed by the SDK
+SDK and CLI share the templates; User names are encoded as JavaScript strings.
+Output selection is fixed by the SDK
 entrypoint, not by `activation`, a registry flag or the selected `data`, `db_name`,
 `db_path` or `registry_profile` source. Existing supported execution contexts and
 activation gates are unchanged. Calls share the API output set; there is no
@@ -718,6 +719,10 @@ to normal Polkit ordering. Other administrators' rules retain native ordering.
 distinguished from old GPO outputs. Reapply them with the updated SDK before the
 first complete GPO cleanup. No automatic rename/adoption is attempted. Retired
 Polkit journal entries are unused; do not delete the shared resource-state database.
+
+Rendering or staged publication errors produce failed items and a non-successful
+`run()` result. A failed write does not truncate the working rule. This is
+per-file publication, not an atomic transaction across the three API files.
 
 ### Methods
 
