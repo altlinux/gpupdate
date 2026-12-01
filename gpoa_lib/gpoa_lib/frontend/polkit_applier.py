@@ -247,6 +247,8 @@ class polkit_applier_user(DualContextApplier):
         '''
         try:
             machine_dict = self._machine_policy()
+            if not check_windows_mapping_enabled(StorageAdapter(data=machine_dict)):
+                return False
             entries = Dconf_registry.filter_entries(
                 self.__deny_all_win.replace('\\', '/') + '/', machine_dict)
             return bool(entries)
