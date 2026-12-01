@@ -17,8 +17,10 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch, mock_open, MagicMock
+from unittest.mock import patch, MagicMock
 from types import SimpleNamespace
 
 from gpoa_lib.frontend.appliers.polkit import polkit
@@ -50,42 +52,41 @@ class PolkitIsEmptyTestCase(unittest.TestCase):
 
 class PolkitGenerateTestCase(unittest.TestCase):
 
-    @patch('builtins.open', mock_open())
-    @patch('gpoa_lib.frontend.appliers.polkit.jinja2.Environment')
-    def test_generate_creates_file(self, mock_env_cls):
+    def test_generate_creates_file(self):
         mock_template = MagicMock()
         mock_template.render.return_value = 'rendered content'
         mock_env = MagicMock()
         mock_env.get_template.return_value = mock_template
-        mock_env_cls.return_value = mock_env
-
-        p = polkit('myrule', {'User': 'u', 'action': 'allow'})
-        p.__class__._polkit__template_environment = mock_env
-        p.generate()
+        with TemporaryDirectory() as directory, \
+                patch.object(polkit, '_polkit__template_environment', mock_env), \
+                patch.object(polkit, '_polkit__policy_dir', directory):
+            p = polkit('myrule', {'User': 'u', 'action': 'allow'})
+            p.generate()
+            self.assertEqual(Path(p.outfile).read_text(), 'rendered content')
 
         mock_env.get_template.assert_called_once()
         mock_template.render.assert_called_once()
 
-    @patch('os.path.isfile', return_value=True)
-    @patch('os.remove')
-    def test_generate_removes_file_when_empty(self, mock_remove, mock_isfile):
-        p = polkit('myrule', {'User': 'u', 'key1': ''})
-        p.generate()
-        mock_remove.assert_called_once_with(p.outfile)
+    def test_generate_removes_file_when_empty(self):
+        with TemporaryDirectory() as directory, patch.object(polkit, '_polkit__policy_dir', directory):
+            p = polkit('myrule', {'User': 'u', 'key1': ''})
+            target = Path(p.outfile)
+            target.write_text('old rule')
+            p.generate()
+            self.assertFalse(target.exists())
 
 
 class PolkitErrorTestCase(unittest.TestCase):
 
-    @patch('builtins.open', mock_open())
-    @patch('gpoa_lib.frontend.appliers.polkit.jinja2.Environment')
-    def test_generate_handles_template_exception(self, mock_env_cls):
+    def test_generate_handles_template_exception(self):
         mock_env = MagicMock()
         mock_env.get_template.side_effect = Exception('template error')
-        mock_env_cls.return_value = mock_env
-
-        p = polkit('myrule', {'User': 'u', 'action': 'allow'})
-        p.__class__._polkit__template_environment = mock_env
-        p.generate()
+        with TemporaryDirectory() as directory, \
+                patch.object(polkit, '_polkit__template_environment', mock_env), \
+                patch.object(polkit, '_polkit__policy_dir', directory):
+            p = polkit('myrule', {'User': 'u', 'action': 'allow'})
+            with self.assertRaisesRegex(RuntimeError, 'Polkit rule publication failed'):
+                p.generate()
 
         mock_env.get_template.assert_called_once()
 
@@ -189,6 +190,12 @@ class PolkitUserMachinePrecedenceTestCase(unittest.TestCase):
         vars_map = appl.policies[1].args
         self.assertNotIn('org.test.machine-action', vars_map['Yes'])
         self.assertIn('org.test.user-action', vars_map['No'])
+
+    def test_disabled_machine_handler_does_not_suppress_enabled_user_actions(self):
+        machine = {'Software/BaseALT/Policies/GPUpdate': {'PolkitApplier': 0},
+                   'Software/BaseALT/Policies/Polkit': {'org.test.action': 'Yes'}}
+        applier = self._applier([_entry('org.test.action', 'No')], machine)
+        self.assertIn('org.test.action', applier.policies[1].args['No'])
 
     def test_all_actions_machine_defined_yields_empty_file(self):
         entries = [
