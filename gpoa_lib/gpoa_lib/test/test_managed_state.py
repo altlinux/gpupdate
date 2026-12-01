@@ -199,6 +199,36 @@ class ManagedProfileTests(unittest.TestCase):
 
 
 class ManagedUserSettingsTests(unittest.TestCase):
+    def test_only_own_nonregistry_locks_can_advance_a_policy_publication_receipt(self):
+        native.StorageWriterNativeTests.run_program(self, '''
+from pathlib import Path
+from gpoa_lib.storage.policy_snapshot import PolicySnapshot
+from gpoa_lib.storage.managed_scope import with_assignment_manifest
+data = with_assignment_manifest({'Software/Example': {'URL': 'accepted'}})
+StorageWriter('policy').write(data).compile()
+snapshot = PolicySnapshot.read()
+locks = Path('/etc/dconf/db/policy.d/locks'); locks.mkdir(exist_ok=True)
+(locks / 'fixture').write_text('/fixture/text\\n')
+StorageWriter('policy').compile()
+receipt = snapshot.with_gsettings_locks(Path('/etc/dconf/db/policy').read_bytes())
+receipt.validate()
+(locks / 'fixture').write_text('/Software/Example/URL\\n')
+StorageWriter('policy').compile()
+try:
+    receipt.with_gsettings_locks(Path('/etc/dconf/db/policy').read_bytes())
+except ValueError:
+    pass
+else:
+    raise AssertionError('Registry lock replacement was accepted as a GSettings receipt')
+StorageWriter('policy').write_keys({'Software/Example/URL': 'replaced'}).compile()
+try:
+    receipt.with_gsettings_locks(Path('/etc/dconf/db/policy').read_bytes())
+except ValueError:
+    pass
+else:
+    raise AssertionError('Changed registry values were accepted as a GSettings receipt')
+''', private_state=True)
+
     def test_scoped_capture_rejects_replaced_policy_and_freezes_machine_dependencies(self):
         native.StorageWriterNativeTests.run_program(self, '''
 from gpoa_lib.storage.dconf_registry import Dconf_registry
