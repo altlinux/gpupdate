@@ -29,6 +29,53 @@ import gpoa_lib
 
 @unittest.skipUnless(shutil.which('bwrap'), 'bubblewrap is required')
 class PackagedCertificatesNativeTests(unittest.TestCase):
+    def test_scoped_machine_pass_keeps_empty_windows_transport_and_native_ca(self):
+        from gpoa_lib.test.test_storage_writer_native import StorageWriterNativeTests
+        StorageWriterNativeTests.run_program(self, '''
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from gpoa_lib import Dconf_registry
+from gpoa_lib.storage.dconf_registry import create_dconf_ini_file
+from gpoa_lib.storage.managed_scope import with_assignment_manifest
+from gpoa_lib.storage.registry_profile import RegistryProfileView
+from gpoa_lib.frontend_plugins.certificates.trust import AnchorStore, BRANCH
+from gpoa_lib.frontend_plugins import certificates_applier as module
+from gpoa_lib.plugin.plugin_manager import plugin_manager
+from gpoa_lib.test.test_certificates import certificate
+for method in ('stat', 'lstat'):
+    original = getattr(Path, method)
+    def trusted_parent(path, *args, original=original, **kwargs):
+        info = original(path, *args, **kwargs)
+        if path in map(Path, ('/', '/etc', '/etc/dconf', '/var')) and info.st_uid == 65534:
+            return SimpleNamespace(st_mode=info.st_mode, st_uid=0)
+        return info
+    patch.object(Path, method, trusted_parent).start()
+Path('/etc/dconf/profile/system').write_text('system-db:policy\\n')
+root = Path('/var/lib/ca-fixture'); root.mkdir()
+(root / 'anchors').mkdir()
+bundle = root / 'bundle'; bundle.write_bytes(b'')
+anchors = AnchorStore(root / 'anchors', root / 'lock', bundle,
+    lambda: bundle.write_bytes(b''.join(p.read_bytes() for p in (root / 'anchors').glob('*.crt'))))
+flags = {'Plugins': 1, 'PluginsList': ['CertificatesApplier'],
+         'RequiredPluginsBeforePackages': ['certificates_applier']}
+data = {'Software/BaseALT/Policies/GPUpdate': flags, BRANCH: dict([certificate('Native CA')])}
+for complete, rows in ((True, data), (False, {'Software/BaseALT/Policies/GPUpdate': flags}), (True, {'Software/BaseALT/Policies/GPUpdate': flags})):
+    accepted = with_assignment_manifest(rows, source='domain' if complete else 'local', complete=complete)
+    create_dconf_ini_file(Path('/etc/dconf/db/policy.d/gpupdate.ini'), accepted,
+                         strict=True, complete_machine=complete)
+    view = RegistryProfileView(Dconf_registry, contextual=True, managed=accepted)
+    with patch.object(module, 'AnchorStore', return_value=anchors):
+        manager = plugin_manager(True, None, registry_view=view, phase='before_packages', plugin_dirs=[])
+        manager.run()
+    assert not any(r.status == 'failed' for r in manager.results), [r.to_dict() for r in manager.results]
+    if rows is data:
+        assert manager.packages_ready
+    else:
+        assert not manager.packages_ready, 'empty or partial CA input satisfied a required plugin'
+    assert bool(list((root / 'anchors').glob('*.crt'))) == (rows is data or not complete)
+''', private_state=True, as_root=True)
+
     def test_user_preflight_observes_machine_trust_without_an_external_plugin(self):
         sdk = Path(gpoa_lib.__file__).resolve().parent.parent
         program = r'''
