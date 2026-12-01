@@ -8,6 +8,38 @@ from gpoa_lib.storage.gpp_state import merge_applied_markers
 
 
 class MergedShortcutLifecycleTest(TestCase):
+    def test_contextual_merge_uses_the_frozen_machine_preferences(self):
+        machine = shortcut(dest='link', path='/bin/true', arguments='', name='Accepted', action='R')
+        machine.uid, machine.policy_guid = 'accepted-item', 'accepted-policy'
+        accepted = {'Software/BaseALT/Policies/Preferences/Machine': {'Shortcuts': [dict(machine)]}}
+        for live in ({}, {'Software/BaseALT/Policies/Preferences/Machine': {'Shortcuts': 'corrupt'}}):
+            with self.subTest(live=live), patch.object(Dconf_registry, 'shortcuts', []), \
+                    patch('frontend.shortcut_applier._filter_objects', side_effect=lambda objects, user: objects):
+                storage = Mock()
+                storage._contextual = True
+                storage.machine_policy_context.return_value = ('domain', True)
+                storage.get_policy_data.return_value = accepted
+                storage.get_dictionary_from_dconf_file_db.return_value = live
+                storage.get_key_value.return_value = 1
+                shortcut_applier_user(storage, 'alice')
+                self.assertEqual([obj.uid for obj in Dconf_registry.shortcuts], ['accepted-item'])
+                storage.get_dictionary_from_dconf_file_db.assert_not_called()
+
+    def test_contextual_merge_errors_and_partial_authority_do_not_become_withdrawal(self):
+        cases = ((True, {'Software/BaseALT/Policies/Preferences/Machine': {'Shortcuts': 'corrupt'}}),
+                 (False, {}))
+        for complete, data in cases:
+            with self.subTest(complete=complete), patch.object(Dconf_registry, 'shortcuts', []):
+                storage = Mock()
+                storage._contextual = True
+                storage.machine_policy_context.return_value = ('domain' if complete else 'local', complete)
+                storage.get_policy_data.return_value = data
+                storage.get_dictionary_from_dconf_file_db.return_value = {}
+                storage.get_key_value.return_value = 1
+                with self.assertRaises(ValueError):
+                    shortcut_applier_user(storage, 'alice')
+                self.assertEqual(Dconf_registry.shortcuts, [])
+
     def test_user_owned_marker_survives_refresh_without_machine_stamp(self):
         machine = shortcut(dest='/tmp/link', path='/bin/true', arguments='', name='test', action='R')
         machine.uid, machine.policy_guid, machine.apply_once = 'one', 'machine-gpo', True
