@@ -4,6 +4,7 @@
 """SDK and GPO application own disjoint, fixed Polkit output names."""
 
 from pathlib import Path
+import shutil
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -62,6 +63,7 @@ class PolkitOutputTests(unittest.TestCase):
                     self.assertEqual({path.name for path in rules.iterdir()}, set(MACHINE_FILES))
                     self.assertEqual({name: (rules / name).read_bytes() for name in MACHINE_FILES}, before)
 
+    @unittest.skipUnless(shutil.which('dconf'), 'dconf is required for binary source tests')
     def test_database_and_profile_sources_do_not_select_policy_output_names(self):
         templates = Path(__file__).resolve().parents[3] / 'gpoa/templates'
         data = {SETTINGS: {'PolkitApplier': 1}, POLKIT: {'org.example.api': 'Yes'}}
@@ -83,3 +85,40 @@ class PolkitOutputTests(unittest.TestCase):
                     self.assertTrue(result, result.error)
                     self.assertEqual(target.read_text(), 'existing GPO')
                     self.assertIn('org.example.api', (rules / API_FILES[1]).read_text())
+
+    @unittest.skipUnless(shutil.which('bwrap') and shutil.which('dconf'), 'bubblewrap and dconf are required')
+    def test_user_cleanup_keeps_api_and_other_user_files_without_private_state(self):
+        from gpoa_lib.test import test_storage_writer_native as native
+        templates = Path(__file__).resolve().parents[3] / 'gpoa/templates'
+        native.StorageWriterNativeTests.run_program(self, '''
+from gpoa_lib.frontend.polkit_applier import polkit_applier_user
+from gpoa_lib.storage.dconf_registry import Dconf_registry
+from gpoa_lib.storage.managed_scope import with_assignment_manifest
+from gpoa_lib.storage.registry_profile import RegistryProfileView
+from pathlib import Path
+StorageWriter('policy').write({}).compile()
+rules = Path('/etc/polkit-1/rules.d'); rules.mkdir(parents=True)
+names = ('48-gpoa_disk_permissions_user.fixture-user.rules',
+         '48-alt_group_policy_permissions_user.fixture-user.rules')
+other = rules / '48-alt_group_policy_permissions_user.another-user.rules'
+other.write_text('other user')
+api = rules / '49-z-gpupdate-api-48-alt_group_policy_permissions_user.fixture-user.rules'
+api.write_text('API user output')
+for name in names:
+    (rules / name).write_text('legacy user rule without a journal')
+data = {'Software/BaseALT/Policies/GPUpdate': {'PolkitApplierUser': 1}}
+class Profile(RegistryProfileView):
+    @staticmethod
+    def _read(uid, **options):
+        return data
+managed = with_assignment_manifest(data)
+view = Profile(StorageAdapter(data=managed), uid=1001, managed=managed)
+assert view.handler_required('polkit')
+result = polkit_applier_user(view, 'fixture-user').admin_context_apply()
+assert not result.failed_count, result.to_dict()
+assert all(not (rules / name).exists() for name in names)
+assert other.read_text() == 'other user'
+assert api.read_text() == 'API user output'
+assert not Path('/var/lib/gpupdate/resource-state').exists()
+''', private_state=True, binds=('--tmpfs', '/etc/polkit-1', '--ro-bind',
+                                str(templates), '/usr/share/gpupdate/templates'))
