@@ -46,12 +46,13 @@ class CertificatesApplier(FrontendPlugin):
     domain = 'certificates_applier'
 
     def __init__(self, data, username, file_cache, registry_path, *, execution_context,
-                 anchors, state_store):
+                 anchors, state_store, allow_removals=True):
         super().__init__(data, username, file_cache, registry_path, execution_context=execution_context)
         self.anchors = anchors or AnchorStore()
         self.state = state_store or ResourceStateStore()
         self.requires_root = anchors is None
         self.is_machine = True
+        self.allow_removals = allow_removals
         self._init_plugin_log(message_dict={
             'i': {
                 1: 'Certificate policy application started',
@@ -79,7 +80,8 @@ class CertificatesApplier(FrontendPlugin):
                 raise TrustError('System CA changes require the privileged Machine context')
             desired, skipped, windows = read_policy(self.dict_dconf_db, self._registry_path or BRANCH)
             validating = False
-            changed = reconcile(desired, self.anchors, self.state, allow_removals=not skipped,
+            changed = reconcile(desired, self.anchors, self.state,
+                                allow_removals=self.allow_removals and not skipped,
                                 windows=windows)
             if skipped:
                 result = ApplierResult(self.plugin_name, 'partial',
@@ -96,7 +98,7 @@ class CertificatesApplier(FrontendPlugin):
                 self.log('I4')
                 return ApplierResult.skipped(self.plugin_name, 'No CA policy or managed anchors')
             result = ApplierResult.applied(self.plugin_name)
-            result.metadata.update(changed=changed, configuration_ready=True)
+            result.metadata.update(changed=changed, configuration_ready=self.allow_removals)
             self.log('I2' if changed else 'I3', {'desired_count': len(desired)})
         except Exception as exc:
             # Exception text can contain paths, subprocess output or policy data.
@@ -152,9 +154,10 @@ class CertificatesStatus(FrontendPlugin):
 
 
 def create_machine_applier(data, username=None, fs_file_cache=None, registry_path=None, *,
-                           execution_context=None, anchors=None, state_store=None):
+                           execution_context=None, anchors=None, state_store=None, allow_removals=True):
     return CertificatesApplier(data, username, fs_file_cache, registry_path,
-                               execution_context=execution_context, anchors=anchors, state_store=state_store)
+                               execution_context=execution_context, anchors=anchors, state_store=state_store,
+                               allow_removals=allow_removals)
 
 
 def create_status_checker(data, *, username=None, registry_path=None, execution_context=None,

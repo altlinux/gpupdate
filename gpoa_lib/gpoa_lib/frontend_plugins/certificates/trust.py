@@ -467,7 +467,8 @@ def require_windows_snapshot(record, windows):
 def reconcile(desired, anchors, state, *, allow_removals=True, windows=None):
     with anchors.locked():
         record = saved_record(state.records(NAMESPACE))
-        require_windows_snapshot(record, windows)
+        if allow_removals:
+            require_windows_snapshot(record, windows)
         if not desired and record is None:
             return None
         had_windows = bool(record and record.get('windows_managed'))

@@ -297,6 +297,10 @@ class plugin_manager:
             obj = self._instantiate_plugin(module, module_name, Path(module.__file__))
             if obj is None:
                 raise ValueError('Packaged Certificates factory returned no instance')
+            managed = None if self._registry_view is None else vars(self._registry_view).get('_managed_data')
+            if managed is not None:
+                from ..storage.managed_scope import assignment_context
+                _, obj.allow_removals = assignment_context(managed)
             plugins.append(obj)
         except Exception as exc:
             self.results.append(ApplierResult.failed(
