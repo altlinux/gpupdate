@@ -45,6 +45,13 @@ pass. Enable `certificates_applier` in `RequiredPluginsBeforePackages` if
 Packages must wait for every row to pass. An incomplete policy snapshot or a
 failure updating system trust is an error, not a skipped row.
 
+A modern partial local-only pass (`--nodomain` with a domain backend), including
+its cached replay, cannot withdraw previously managed native or Windows anchors.
+The existing journal cannot attribute every native anchor to local/domain input,
+so removals wait for a complete pass. A completed empty configuration is a
+successful withdrawal, not readiness for a required CA prerequisite. Optional
+Certificates withdrawal alone does not block Packages.
+
 Apply and verify trust before linking an APT Source GPO. There is no dependency
 order between early plugins in the current GPUpdate SDK. The status factory
 observes local state only; it does not contact the repository. Packages must
