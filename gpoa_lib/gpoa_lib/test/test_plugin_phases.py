@@ -151,6 +151,21 @@ class PluginPhaseTests(unittest.TestCase):
             self.assertFalse(manager.packages_ready)
             self.assertEqual([r.status for r in manager.results], ['failed'])
 
+    def test_completed_optional_withdrawal_never_satisfies_a_required_plugin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for required, error, absent, ready in (([], None, True, True),
+                    (['early'], None, True, False), ([], 'failed operation', True, False),
+                    ([], None, 1, False), ([], None, False, False)):
+                with self.subTest(required=required, error=error, absent=absent):
+                    (root / 'early.py').write_text(EARLY.replace(
+                        'return ApplierResult.applied(self.plugin_name)',
+                        f"return ApplierResult(self.plugin_name, 'applied', error={error!r}, "
+                        f"metadata={{'configuration_absent': {absent!r}, 'configuration_ready': False}})"))
+                    manager = self.manager(root, {'Plugins': 1, 'RequiredPluginsBeforePackages': required})
+                    manager.run()
+                    self.assertIs(manager.packages_ready, ready)
+
     def test_skipped_early_results_cannot_hide_errors(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
