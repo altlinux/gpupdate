@@ -164,6 +164,18 @@ class CertificatesTest(unittest.TestCase):
     def apply_snapshot(self, data):
         return create_machine_applier(data, anchors=self.store, state_store=self.state).apply()
 
+    def test_partial_local_snapshot_cannot_withdraw_previously_managed_native_ca(self):
+        first, second = certificate('Domain CA'), certificate('Local CA')
+        self.assert_applied([first])
+        result = create_machine_applier({BRANCH: dict([second])}, anchors=self.store,
+            state_store=self.state, allow_removals=False).apply()
+        self.assertEqual(result.status, 'applied', result.to_dict())
+        self.assertFalse(result.metadata['configuration_ready'])
+        self.assertEqual(set(self.anchors.glob('*.crt')),
+                         {self.store.path(key) for key, _ in (first, second)})
+        self.assert_applied([second])
+        self.assertFalse(self.store.path(first[0]).exists())
+
     def status_snapshot(self, data):
         return create_status_checker(data, anchors=self.store, state_store=self.state).status()
 
