@@ -17,3 +17,12 @@ class LoopbackOrderTests(unittest.TestCase):
         a, b = SimpleNamespace(path='A'), SimpleNamespace(path='B')
         self.assertEqual(effective_user_gpts([a], [b], 1), [a, b])
         self.assertEqual(effective_user_gpts([a], [b], 2), [b])
+
+    def test_same_gpo_with_conflicting_versions_is_not_merged(self):
+        def policy(path, version):
+            return SimpleNamespace(path=path, gpo_info=SimpleNamespace(
+                name='shared-guid', cache_source='example.test', version=version))
+        with self.assertRaisesRegex(ValueError, 'Conflicting GPO versions'):
+            effective_user_gpts([policy('v2', 2)], [policy('v1', 1)], 1)
+        user, computer = policy('copy-a', 2), policy('copy-b', 2)
+        self.assertEqual(effective_user_gpts([user], [computer], 1), [computer])

@@ -59,6 +59,28 @@ class StrictRetrievalTests(unittest.TestCase):
             back.retrieve_and_store()
         policy.merge_machine.assert_called_once_with()
 
+    def test_user_failover_reacquires_computer_chain_before_loopback_merge(self):
+        back, _ = self.backend(machine=False)
+        back.sambacreds = SimpleNamespace(selected_dc='dc-a')
+        back.get_policy_mode = lambda: 1
+        old, fresh = Mock(path='/dc-a/v1'), Mock(path='/dc-b/v2')
+        user = Mock(path='/dc-b/user')
+        calls = []
+        def acquire(username=None):
+            calls.append(username)
+            if username is not None:
+                back.sambacreds.selected_dc = 'dc-b'
+                return [user]
+            return [old if back.sambacreds.selected_dc == 'dc-a' else fresh]
+        back._get_gpts = acquire
+        with patch('backend.samba_backend.Dconf_registry.get_dictionary_from_dconf_file_db'), \
+                patch('backend.samba_backend.get_uid_by_username', return_value=1001):
+            back.retrieve_and_store()
+        old.merge_user.assert_not_called()
+        fresh.merge_user.assert_called_once_with(strict=True)
+        user.merge_user.assert_called_once_with(strict=True)
+        self.assertEqual(calls, [None, 'fixture-user', None, 'fixture-user'])
+
     def test_unavailable_nonlocal_gpo_is_not_silently_dropped(self):
         back, _ = self.backend()
         del back._get_gpts
