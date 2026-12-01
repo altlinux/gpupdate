@@ -144,6 +144,11 @@ class polkit_applier_user(DualContextApplier):
         self.__polkit_map = deepcopy(self.__polkit_map)
         self.storage = storage
         self.username = username
+        self.policies = []
+        self._preparation_error = False
+        self.__module_enabled = check_enabled(self.storage, self.__module_name, self.__module_experimental)
+        if not self.__module_enabled:
+            return
         deny_all_win = None
         if check_windows_mapping_enabled(self.storage):
             deny_all_win = next(iter(storage.filter_hkcu_entries(self.__deny_all_win)), None)
@@ -152,7 +157,12 @@ class polkit_applier_user(DualContextApplier):
         # Machine policy takes precedence: actions already defined by
         # machine-scoped policy must not be overridden per user, so
         # they are excluded from the user-scoped rules file.
-        machine_polkit_actions = self._get_machine_polkit_actions()
+        try:
+            machine_polkit_actions = self._get_machine_polkit_actions() if self.polkit_keys else set()
+            machine_deny_all = self._machine_defines_deny_all() if deny_all_win and deny_all_win.data else False
+        except Exception:
+            self._preparation_error = True
+            return
         # Deny_All hook: initialize defaults
         template_file = self.__polkit_map[self.__deny_all_win][0]
         template_vars = self.__polkit_map[self.__deny_all_win][1]
@@ -185,7 +195,7 @@ class polkit_applier_user(DualContextApplier):
         for key, item in dict_lists_rules.items():
             self.__polkit_map[self.__registry_branch][1][key] = item
 
-        if deny_all_win and not self._machine_defines_deny_all():
+        if deny_all_win and not machine_deny_all:
             logdata = {}
             logdata['user'] = self.username
             logdata['Deny_All_win'] = deny_all_win.data
@@ -197,11 +207,14 @@ class polkit_applier_user(DualContextApplier):
         self.policies = []
         self.policies.append(polkit(template_file, template_vars, self.username, output_namespace=output_namespace))
         self.policies.append(polkit(template_file_all, template_vars_all, self.username, output_namespace=output_namespace))
-        self.__module_enabled = check_enabled(
-              self.storage
-            , self.__module_name
-            , self.__module_experimental
-        )
+
+    def _machine_policy(self):
+        if getattr(self.storage, '_contextual', False) is True:
+            _, complete = self.storage.machine_policy_context()
+            if not complete:
+                raise ValueError('User Polkit requires a complete Machine snapshot')
+            return self.storage.get_policy_data()
+        return Dconf_registry.get_dictionary_from_dconf_file_db()
 
     def _get_machine_polkit_actions(self):
         '''
@@ -211,9 +224,7 @@ class polkit_applier_user(DualContextApplier):
         '''
         actions = set()
         try:
-            machine_dict = (self.storage.get_policy_data()
-                            if getattr(self.storage, '_contextual', False) is True else
-                            Dconf_registry.get_dictionary_from_dconf_file_db())
+            machine_dict = self._machine_policy()
             entries = Dconf_registry.filter_entries(
                 self.__registry_branch.replace('\\', '/') + '/', machine_dict)
             for key in entries:
@@ -232,9 +243,7 @@ class polkit_applier_user(DualContextApplier):
         Check whether machine-scoped policy defines the Deny_All flag.
         '''
         try:
-            machine_dict = (self.storage.get_policy_data()
-                            if getattr(self.storage, '_contextual', False) is True else
-                            Dconf_registry.get_dictionary_from_dconf_file_db())
+            machine_dict = self._machine_policy()
             entries = Dconf_registry.filter_entries(
                 self.__deny_all_win.replace('\\', '/') + '/', machine_dict)
             return bool(entries)
@@ -249,6 +258,8 @@ class polkit_applier_user(DualContextApplier):
         pass
 
     def admin_context_apply(self):
+        if self._preparation_error:
+            return ApplierResult.failed('polkit_user', 'User Polkit requires a valid complete Machine snapshot')
         if self.__module_enabled:
             log('D74')
             items = []

@@ -17,9 +17,12 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import os
+from pathlib import Path
+import stat
 import jinja2
 
 from ...util.logging import log
+from ...util.atomic_files import publish_files
 
 class polkit:
     __template_path = '/usr/share/gpupdate/templates'
@@ -53,18 +56,20 @@ class polkit:
             if os.path.isfile(self.outfile):
                 os.remove(self.outfile)
             return
-        logdata = {}
         try:
             template = self.__template_environment.get_template(self.infilename)
-            text = template.render(**self.args)
-
-            with open(self.outfile, 'w') as f:
-                f.write(text)
-
-            logdata['file'] = self.outfile
-            logdata['arguments'] = self.args
-            log('D77', logdata)
+            content = template.render(**self.args).encode('utf-8')
+            path = Path(self.outfile)
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                original = None
+            else:
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise ValueError('Polkit output is not a regular dedicated file')
+                original = path.read_bytes()
+            publish_files({path: content}, expected={path: original}, preserve_times=False)
+            log('D77', {'file': self.outfile})
         except Exception as exc:
-            logdata['file'] = self.outfile
-            logdata['arguments'] = self.args
-            log('E44', logdata)
+            log('E44', {'file': self.outfile, 'error_type': type(exc).__name__})
+            raise RuntimeError('Polkit rule publication failed') from exc
