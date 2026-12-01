@@ -96,12 +96,12 @@ def find_removed_elements(
     for elem in current_elements:
         uid = elem.get(key_field) or elem.get('uid')
         if uid:
-            current_uids.add(uid)
+            current_uids.add(_preference_identity(elem, key_field))
 
     removed = []
     for prev_elem in previous_elements:
         uid = prev_elem.get(key_field) or prev_elem.get('uid')
-        if uid and uid not in current_uids:
+        if uid and _preference_identity(prev_elem, key_field) not in current_uids:
             if prev_elem.get('remove_policy'):
                 removed.append(prev_elem)
 
@@ -109,7 +109,7 @@ def find_removed_elements(
 
 
 def find_gpo_removed_elements(
-    current_gpos: Set[str],
+    current_gpos: Set,
     previous_elements: List[Dict]
 ) -> List[Dict]:
     '''
@@ -119,23 +119,33 @@ def find_gpo_removed_elements(
     :param previous_elements: Elements from previous gpupdate run
     :return: List of elements from unlinked GPOs
     '''
+    current_gpos = {tuple(str(part).casefold() for part in item) if isinstance(item, tuple)
+                    else str(item).casefold() for item in current_gpos}
     removed = []
     for elem in previous_elements:
         elem_gpo = elem.get('policy_guid')
-        if elem_gpo and elem_gpo not in current_gpos:
+        if elem_gpo and _gpo_identity(elem) not in current_gpos:
             if elem.get('remove_policy'):
                 removed.append(elem)
 
     return removed
 
 
+def _gpo_identity(element):
+    guid = str(element.get('policy_guid') or '').casefold()
+    origin = str(element.get('policy_origin') or '').casefold()
+    return (origin, guid) if origin else guid
+
+
+def _preference_identity(element, key_field='uid'):
+    return (element.get(key_field) or element.get('uid'), _gpo_identity(element),
+            bool(element.get('merged_machine')))
+
+
 def _same_preference(previous, current):
     # Never borrow known state from another GPO. Legacy identity-less records
     # remain compatible only with another identity-less record.
-    return (bool(current.get('uid')) and previous.get('uid') == current.get('uid')
-            and str(previous.get('policy_guid') or '').casefold()
-            == str(current.get('policy_guid') or '').casefold()
-            and bool(previous.get('merged_machine')) == bool(current.get('merged_machine')))
+    return bool(current.get('uid')) and _preference_identity(previous) == _preference_identity(current)
 
 
 def is_element_applied(element: Dict, element_type: str, username: str = None) -> bool:
@@ -197,11 +207,11 @@ def mark_element_applied(
         element_obj.applied = timestamp
 
 
-def get_current_gpo_guids() -> Set[str]:
+def get_current_gpo_guids() -> Set:
     '''
-    Get the set of currently linked GPO GUIDs from registry.
+    Get linked GPO identities; trusted origins qualify otherwise equal GUIDs.
 
-    :return: Set of GPO GUID strings
+    :return: GUID strings, or (origin, GUID) pairs for qualified policies
     '''
     guids = set()
 
@@ -216,7 +226,7 @@ def get_current_gpo_guids() -> Set[str]:
                 if isinstance(gpo_info, dict):
                     name = gpo_info.get('name')
                     if name and name != 'Unknown' and name != 'Local Policy':
-                        guids.add(name)
+                        guids.add(_gpo_identity(dict(policy_guid=name, policy_origin=gpo_info.get('policy_origin'))))
 
     return guids
 
@@ -260,9 +270,12 @@ class GppStateManager:
         previous = self.get_previous(element_type)
         removed = find_removed_elements(current, previous)
 
-        removed.extend(
-            find_gpo_removed_elements(self.current_gpos, previous)
-        )
+        seen = {_preference_identity(element) for element in removed}
+        for element in find_gpo_removed_elements(self.current_gpos, previous):
+            identity = _preference_identity(element)
+            if identity not in seen:
+                removed.append(element)
+                seen.add(identity)
 
         self._removed_elements[element_type] = removed
         return removed
@@ -307,6 +320,7 @@ class GppStateManager:
             'type': element_type, 'uid': element.get('uid'),
             'policy_guid': element.get('policy_guid'), 'applied': element['applied'],
             'merged_machine': bool(element.get('merged_machine')),
+            **({'policy_origin': element['policy_origin']} if element.get('policy_origin') else {}),
         })
 
     def cleanup_removed(self, element_type: str, current: List[Dict],
@@ -360,9 +374,8 @@ def merge_applied_markers(markers):
         if attribute is None:
             continue
         for obj in getattr(Dconf_registry, attribute):
-            if (getattr(obj, 'uid', None) == marker['uid']
-                    and getattr(obj, 'policy_guid', None) == marker.get('policy_guid')
-                    and bool(getattr(obj, 'merged_machine', False)) == bool(marker.get('merged_machine'))
+            if (_same_preference(marker, {
+                    field: getattr(obj, field, None) for field in ('uid', 'policy_guid', 'policy_origin', 'merged_machine')})
                     and getattr(obj, 'apply_once', False)):
                 obj.applied = marker['applied']
 

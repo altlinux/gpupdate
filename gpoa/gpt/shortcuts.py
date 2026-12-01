@@ -167,7 +167,7 @@ class shortcut(DynamicAttributes):
         fields = ('dest', 'path', 'arguments', 'name', 'action', 'changed',
                   'icon', 'comment', 'disabled', 'uid', 'guid', 'clsid',
                   'remove_policy', 'bypass_errors', 'apply_once',
-                  'policy_name', 'policy_guid')
+                  'policy_name', 'policy_guid', 'policy_origin')
         for key in fields:
             if key in values:
                 setattr(sc, key, values[key])

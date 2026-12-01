@@ -31,6 +31,7 @@ from .applier_frontend import applier_frontend, check_enabled
 from storage.gpp_state import GppStateManager, get_element_type_name, cleanup_shortcut
 from gpoa_lib.applier_result import ApplierResult, ItemStatus, RESULT_SUCCESS
 from gpoa_lib.storage.dconf_registry import Dconf_registry, _filter_objects
+from gpoa_lib.storage.gpp_state import _gpo_identity, _same_preference
 
 
 def storage_get_shortcuts(storage, username=None, shortcuts_machine=None):
@@ -199,10 +200,8 @@ class shortcut_applier_user(applier_frontend):
         if self.__module_enabled and self.check_enabled_shortcuts_merge():
             merged = self.get_machine_shortcuts() or []
             for sc in merged:
-                self.state_manager.current_gpos.add(getattr(sc, 'policy_guid', None))
-                identity = (getattr(sc, 'uid', None), getattr(sc, 'policy_guid', None))
-                if not any(getattr(old, 'merged_machine', False)
-                           and (getattr(old, 'uid', None), getattr(old, 'policy_guid', None)) == identity
+                self.state_manager.current_gpos.add(_gpo_identity(dict(sc)))
+                if not any(_same_preference(dict(old), dict(sc))
                            for old in Dconf_registry.shortcuts):
                     Dconf_registry.shortcuts.append(sc)
 

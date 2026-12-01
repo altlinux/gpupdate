@@ -887,11 +887,13 @@ def add_to_dict(string, username, gpo_info):
         machine= '{}/Machine/{}'.format(Dconf_registry._GpoPriority, counter)
         dictionary = Dconf_registry.global_registry_dict.setdefault(machine, dict())
     else:
-        if name in Dconf_registry._gpo_name:
+        origin = getattr(gpo_info, 'policy_origin', None)
+        identity = (origin, name) if origin else name
+        if identity in Dconf_registry._gpo_name:
             return
         user = '{}/User/{}'.format(Dconf_registry._GpoPriority, counter)
         dictionary = Dconf_registry.global_registry_dict.setdefault(user, dict())
-        Dconf_registry._gpo_name.add(name)
+        Dconf_registry._gpo_name.add(identity)
 
     dictionary['display_name'] = display_name
     dictionary['name'] = name
@@ -899,6 +901,8 @@ def add_to_dict(string, username, gpo_info):
     dictionary['correct_path'] = string
     if gpo_info and getattr(gpo_info, 'cache_source', None):
         dictionary['cache_source'] = gpo_info.cache_source
+    if gpo_info and getattr(gpo_info, 'policy_origin', None):
+        dictionary['policy_origin'] = gpo_info.policy_origin
 
 def get_mod_previous_value(key_source, key_valuename):
     missing = object()

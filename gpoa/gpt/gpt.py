@@ -124,6 +124,7 @@ class gpt:
         self.storage = registry_factory()
         self.storage._gpt_read_flag = True
         self.gpo_info = gpo_info
+        self.policy_origin = getattr(gpo_info, 'policy_origin', None)
         self.name = ''
         self.guid = self.path.rpartition('/')[2]
         if 'default' == self.guid:
@@ -233,6 +234,10 @@ class gpt:
                 preference_parser = get_parser(preference_type)
                 preference_merger = get_merger(preference_type)
                 preference_objects = preference_parser(preference_path)
+                origin = getattr(self, 'policy_origin', None)
+                if origin and isinstance(preference_objects, (list, tuple)):
+                    for item in preference_objects:
+                        item.policy_origin = origin
                 preference_merger(self.storage, preference_objects, self.name, self.guid)
             except NotImplementedError as exc:
                 log('W60', {'gpt': self.name, 'scope': scope,

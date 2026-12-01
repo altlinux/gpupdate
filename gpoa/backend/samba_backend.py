@@ -235,15 +235,21 @@ class samba_backend(applier_backend):
             else:
                 gpt_abspath = None
             if gpt_abspath:
+                info = GpoInfoDconf(gpo)
+                remote = getattr(gpo, 'file_sys_path', None)
+                sysvol = check_safe_path(remote).casefold() if type(remote) is str and remote.startswith('\\\\') else None
+                if sysvol is not None:
+                    origin = sysvol.split('/', 1)[0].rstrip('.')
+                    if origin != str(info.cache_source or '').casefold().rstrip('.'):
+                        info.policy_origin = origin
                 if self._is_machine:
-                    obj = gpt(gpt_abspath, None, GpoInfoDconf(gpo))
+                    obj = gpt(gpt_abspath, None, info)
                 else:
-                    obj = gpt(gpt_abspath, self.username, GpoInfoDconf(gpo))
+                    obj = gpt(gpt_abspath, self.username, info)
                 # The verified SYSVOL path contains the GPO's domain, unlike
                 # cache_source, which retains its historical Machine-domain use.
-                remote = getattr(gpo, 'file_sys_path', None)
-                if type(remote) is str and remote.startswith('\\\\'):
-                    obj.sysvol_identity = check_safe_path(remote).casefold()
+                if sysvol is not None:
+                    obj.sysvol_identity = sysvol
                 obj.set_name(gpo.display_name)
                 gpts.append(obj)
             else:
