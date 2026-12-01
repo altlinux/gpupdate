@@ -149,7 +149,17 @@ class samba_backend(applier_backend):
         else:
             user_gpts = []
             try:
+                credentials = getattr(self, 'sambacreds', None)
+                machine_dc = getattr(credentials, 'selected_dc', None)
                 user_gpts = self._get_gpts(self.username)
+                retries = 0
+                while self.strict_policy_retrieval and machine_dc != getattr(credentials, 'selected_dc', None):
+                    retries += 1
+                    if retries > 32:
+                        raise ValueError('Cannot obtain consistent loopback policy chains')
+                    machine_gpts = self._get_gpts()
+                    machine_dc = getattr(credentials, 'selected_dc', None)
+                    user_gpts = self._get_gpts(self.username)
             except Exception as exc:
                 log('F3')
                 raise exc
@@ -247,10 +257,18 @@ def effective_user_gpts(user_gpts, machine_gpts, mode):
     # Keep the later occurrence, not the earlier one. Registry precedence is
     # unchanged from processing both, without running identical GPP items twice.
     seen, result = set(), []
+    versions = {}
     for policy in reversed(chain):
-        if policy.path not in seen:
+        info = getattr(policy, 'gpo_info', None)
+        name, source = getattr(info, 'name', None), getattr(info, 'cache_source', None)
+        identity = (source, name) if type(name) is str and type(source) is str else policy.path
+        version = getattr(info, 'version', None)
+        if identity in versions and versions[identity] != version:
+            raise ValueError('Conflicting GPO versions in loopback policy chains')
+        versions[identity] = version
+        if identity not in seen:
             result.append(policy)
-            seen.add(policy.path)
+            seen.add(identity)
     return list(reversed(result))
 
 
