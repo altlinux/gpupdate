@@ -202,8 +202,15 @@ class frontend_manager:
         if name in self.blocked_appliers:
             return _BlockedApplier(name, self.blocked_appliers[name])
         required = getattr(self.storage, 'handler_required', None)
-        if required is not None and required(name) is False:
-            return _UnmanagedApplier(name)
+        try:
+            if required is not None and required(name) is False:
+                return _UnmanagedApplier(name)
+        except Exception as exc:
+            if name != 'polkit':
+                raise
+            detail = 'Polkit ownership preparation failed: ' + type(exc).__name__
+            self.blocked_appliers[name] = detail
+            return _BlockedApplier(name, detail)
         return factory(*arguments)
 
     def _init_machine_appliers(self):
@@ -326,6 +333,8 @@ class frontend_manager:
                     self._collect_result(applier_name, ApplierResult.failed('package', 'Packages failed'))
                 elif applier_name == 'gsettings':
                     self._collect_result(applier_name, ApplierResult.failed('gsettings', 'Machine GSettings failed'))
+                elif getattr(self, '_registry_view', None) is not None:
+                    self._collect_result(applier_name, ApplierResult.failed(applier_name, 'Policy handler failed'))
         self._log_summary()
 
     def user_apply(self):
@@ -351,6 +360,8 @@ class frontend_manager:
                     log('E19', logdata)
                     if applier_name == 'package':
                         self._collect_result(applier_name, ApplierResult.failed('package_user', 'Packages failed'))
+                    elif getattr(self, '_registry_view', None) is not None:
+                        self._collect_result(applier_name, ApplierResult.failed(applier_name, 'Policy handler failed'))
 
             try:
                 log('D331', {'username': self.username})
@@ -397,6 +408,8 @@ class frontend_manager:
                 except Exception as exc:
                     logdata = {'applier_name': applier_name, 'message': str(exc)}
                     log('E11', logdata)
+                    if getattr(self, '_registry_view', None) is not None:
+                        self._collect_result(applier_name, ApplierResult.failed(applier_name, 'Policy handler failed'))
         self._log_summary()
 
     def _validate_package_snapshot(self):
@@ -445,6 +458,13 @@ class frontend_manager:
             raise ApplicationPreflightError('Packages failed')
         if any(result.name == 'user_context' and result.status == 'failed' for result in self.results):
             raise ApplicationPreflightError('User context did not return complete results')
+        if getattr(self, '_registry_view', None) is not None:
+            failed = sorted({result.name for result in self.results
+                             if result.name in ('control', 'firefox', 'thunderbird', 'chromium',
+                                                'yandex_browser', 'polkit', 'polkit_user', 'gsettings_user')
+                             and (result.status == 'failed' or result.failed_count)})
+            if failed:
+                raise ApplicationPreflightError('Managed policy application failed: ' + ', '.join(failed))
         if self.is_machine:
             failed_settings = [result for result in self.results if result.name == 'gsettings' and
                                (result.status == 'failed' or result.failed_count)]
