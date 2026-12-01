@@ -27,6 +27,26 @@ API_FILES = ('49-z-gpupdate-api-49-gpoa_disk_permissions.rules',
 
 
 class PolkitOutputTests(unittest.TestCase):
+    def test_failed_rule_render_or_publication_is_not_sdk_success(self):
+        templates = Path(__file__).resolve().parents[3] / 'gpoa/templates'
+        for runner_type in (ApplierRunner, ApplierPluginRunner):
+            for failure in ('template', 'replace'):
+                with self.subTest(runner=runner_type.__name__, failure=failure), TemporaryDirectory() as temporary:
+                    rules = Path(temporary)
+                    target = rules / API_FILES[1]
+                    target.write_text('working API rule')
+                    loader = jinja2.DictLoader({}) if failure == 'template' else jinja2.FileSystemLoader(templates)
+                    with patch.object(polkit, '_polkit__policy_dir', str(rules)), \
+                            patch.object(polkit, '_polkit__template_environment', jinja2.Environment(loader=loader)):
+                        if failure == 'replace':
+                            with patch('os.replace', side_effect=OSError('private fixture error')):
+                                result = runner_type(data={POLKIT: {'org.example.action': 'No'}}).run('polkit')
+                        else:
+                            result = runner_type(data={POLKIT: {'org.example.action': 'No'}}).run('polkit')
+                    self.assertFalse(result)
+                    self.assertGreater(result.data.failed_count, 0)
+                    self.assertEqual(target.read_text(), 'working API rule')
+
     def test_sdk_named_and_batch_calls_write_and_clear_only_api_files(self):
         templates = Path(__file__).resolve().parents[3] / 'gpoa/templates'
         data = {SETTINGS: {'PolkitApplier': 1}, DENY: {'Deny_All': 1},
@@ -60,7 +80,7 @@ class PolkitOutputTests(unittest.TestCase):
                     self.assertIn('polkit.Result.YES', (rules / API_FILES[1]).read_text())
                     result = apply(mode, empty)
                     self.assertTrue(result, result.error)
-                    self.assertEqual({path.name for path in rules.iterdir()}, set(MACHINE_FILES))
+                    self.assertEqual({path.name for path in rules.glob('*.rules')}, set(MACHINE_FILES))
                     self.assertEqual({name: (rules / name).read_bytes() for name in MACHINE_FILES}, before)
 
     @unittest.skipUnless(shutil.which('dconf'), 'dconf is required for binary source tests')
@@ -96,7 +116,7 @@ from gpoa_lib.storage.dconf_registry import Dconf_registry
 from gpoa_lib.storage.managed_scope import with_assignment_manifest
 from gpoa_lib.storage.registry_profile import RegistryProfileView
 from pathlib import Path
-StorageWriter('policy').write({}).compile()
+StorageWriter('policy').write({'Software/OldPolicy': {'Value': 'legacy'}}).compile()
 rules = Path('/etc/polkit-1/rules.d'); rules.mkdir(parents=True)
 names = ('48-gpoa_disk_permissions_user.fixture-user.rules',
          '48-alt_group_policy_permissions_user.fixture-user.rules')
@@ -112,7 +132,8 @@ class Profile(RegistryProfileView):
     def _read(uid, **options):
         return data
 managed = with_assignment_manifest(data)
-view = Profile(StorageAdapter(data=managed), uid=1001, managed=managed)
+StorageWriter('policy', uid=1001).write(managed).compile()
+view = Profile(Dconf_registry, uid=1001, contextual=True, managed=managed)
 assert view.handler_required('polkit')
 result = polkit_applier_user(view, 'fixture-user').admin_context_apply()
 assert not result.failed_count, result.to_dict()
