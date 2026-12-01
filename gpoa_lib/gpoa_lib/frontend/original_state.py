@@ -288,6 +288,7 @@ class OriginalCapture(_AliasPreparation):
         self._completed = set()
         self._completed_resources = set()
         self.current = set()
+        self.unavailable_controls = set()
 
     @staticmethod
     def _resource(path, uid=None):
@@ -443,6 +444,32 @@ class OriginalCapture(_AliasPreparation):
             raise OriginalStateError('This resource cannot restore a missing value')
         self.restorations[resource] = record
 
+    def _capture_controls(self, requests):
+        from .appliers.control import ControlUnavailableError
+
+        # Keep the available observations in one atomic state publication even
+        # when several uninstalled facilities have to be removed from the batch.
+        # A retry must not reread an already observed original or save absence.
+        observed = {}
+        def observe(request):
+            if request.resource not in observed:
+                observed[request.resource] = request.reader()
+            return observed[request.resource]
+        requests = [OriginalRequest(request.path, request.resource,
+                                    lambda request=request: observe(request), request.aliases)
+                    for request in requests]
+        while requests:
+            try:
+                return requests, self.store.capture(requests, source=self.source)
+            except ControlUnavailableError as exc:
+                resource = 'control:' + exc.facility.casefold()
+                available = [request for request in requests if request.resource != resource]
+                if len(available) == len(requests):
+                    raise
+                self.unavailable_controls.add(resource)
+                requests = available
+        return [], []
+
     @classmethod
     def assignment_resources(cls, paths, uid=None, *, windows_mapping=True):
         """Classify accepted targets without constructing handlers or reading OS state."""
@@ -492,8 +519,11 @@ class OriginalCapture(_AliasPreparation):
                 continue
             try:
                 requests = self._requests(handler)
-                if requests:
-                    captured = self.store.capture(requests, source=self.source)
+                if handler == 'control' or requests:
+                    if handler == 'control':
+                        requests, captured = self._capture_controls(requests)
+                    else:
+                        captured = self.store.capture(requests, source=self.source)
                     self.records.update((record['resource'], record) for record in captured)
                     for request in requests:
                         self._completed_resources.add(request.resource)

@@ -19,10 +19,10 @@
 from ..util.logging import log
 
 from .applier_frontend import applier_frontend, check_enabled
-from .appliers.control import control, control_subst, decode_control_state
+from .appliers.control import control, control_subst, decode_control_state, ControlUnavailableError
 from ..applier_result import (
     ApplierResult, ItemStatus, STATUS_APPLIED, STATUS_PARTIAL, STATUS_FAILED,
-    RESULT_SUCCESS, RESULT_FAILED,
+    RESULT_SUCCESS, RESULT_FAILED, RESULT_SKIPPED,
 )
 
 
@@ -45,24 +45,28 @@ class control_applier(applier_frontend):
 
     def run(self):
         items = []
+        lifecycle = vars(self.storage).get('managed_lifecycle')
         for setting in self.control_settings:
             valuename = setting.hive_key.rpartition('/')[2]
+            resource = 'control:' + control_subst(valuename).casefold()
+            if lifecycle is not None and resource in lifecycle.unavailable_controls:
+                items.append(self._unavailable_control(valuename, resource, lifecycle))
+                continue
             literal, value = decode_control_state(setting.data)
             try:
-                self.controls.append(control(valuename, value if literal else int(value)))
+                try:
+                    requested = value if literal else int(value)
+                except ValueError:
+                    requested = value
+                self.controls.append(control(valuename, requested))
                 logdata = {'control': valuename, 'value': setting.data}
                 log('I3', logdata)
-            except ValueError as exc:
-                try:
-                    ctl = control(valuename, value)
-                except Exception as exc:
-                    logdata = {'Exception': exc}
-                    log('I3', logdata)
+            except ControlUnavailableError as exc:
+                if lifecycle is None:
                     items.append(ItemStatus(key=valuename, action='set', result=RESULT_FAILED, detail=str(exc)))
-                    continue
-                self.controls.append(ctl)
-                logdata = {'control': valuename, 'with string value': setting.data}
-                log('I3', logdata)
+                else:
+                    lifecycle.unavailable_controls.add(resource)
+                    items.append(self._unavailable_control(valuename, resource, lifecycle))
             except Exception as exc:
                 logdata = {'control': valuename, 'exc': exc}
                 log('E39', logdata)
@@ -72,7 +76,6 @@ class control_applier(applier_frontend):
             name = cont.get_control_name()
             if success:
                 items.append(ItemStatus(key=name, action='set', result=RESULT_SUCCESS))
-                lifecycle = vars(self.storage).get('managed_lifecycle')
                 resource = 'control:' + control_subst(name).casefold()
                 record = None if lifecycle is None else lifecycle.restorations.get(resource)
                 if record is not None:
@@ -88,11 +91,23 @@ class control_applier(applier_frontend):
                                         detail=cont.error or 'Unable to set control ' + name))
         return items
 
+    @staticmethod
+    def _unavailable_control(name, resource, lifecycle):
+        if resource in lifecycle.restorations:
+            return ItemStatus(resource, 'restore', RESULT_FAILED,
+                              'Control {} is not installed; saved original retained for retry'.format(name))
+        return ItemStatus(name, 'skip', RESULT_SKIPPED,
+                          'Control {} is not installed; application remains pending'.format(name))
+
     def apply(self):
         if self.__module_enabled:
             log('I17')
             log('D67')
             items = self.run()
+            if items and all(item.result == RESULT_SKIPPED for item in items):
+                result = ApplierResult.skipped('control', 'No installed Control facilities to apply')
+                result.items = items
+                return result
             failed = sum(1 for i in items if i.result == RESULT_FAILED)
             status = STATUS_FAILED if failed and failed == len(items) else (
                 STATUS_PARTIAL if failed else STATUS_APPLIED)
