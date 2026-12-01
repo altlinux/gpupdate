@@ -46,6 +46,24 @@ def polkit_required(storage, current):
     return current or any(record['digest'] is not None or 'pending' in record for record in records.values())
 
 
+def has_local_polkit(uid):
+    namespace = 'polkit-machine' if uid is None else 'polkit-user-' + str(uid)
+    return any(record['source'] == 'local' and (record['digest'] is not None or 'pending' in record)
+               for record in _records(ResourceStateStore(), namespace).values())
+
+
+def recover_polkit_ownership(managed, uid):
+    from types import SimpleNamespace
+    from ..handler_catalog import builtin_handlers
+    from ..storage.managed_scope import assignment_paths
+    from ..storage.policy_source import within_branch
+
+    paths = assignment_paths(managed, required=True)
+    current = any(within_branch(path, branch) for path in paths
+                  for branch in builtin_handlers()['polkit'].branches)
+    polkit_required(SimpleNamespace(uid=uid, _managed_data=managed), current)
+
+
 def publish_polkit(storage, policy):
     if vars(storage).get('_scope') is None:
         policy.generate()
