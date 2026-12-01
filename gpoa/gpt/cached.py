@@ -38,7 +38,6 @@ def load_cached_policy(username, uid, is_machine, *, snapshot=None):
     check_cached_branch(data)
     accepted = deepcopy(data)
     data = without_branch_metadata(data)
-    data = {k: v for k, v in data.items() if not k.startswith('Previous/')}
     prefix = 'Software/BaseALT/Policies/Preferences/' + ('Machine' if is_machine else username)
     classes = {'Files': fileentry, 'Folders': folderentry, 'Inifiles': inifile,
                'Environmentvariables': envvar, 'Drives': drivemap, 'Printers': printer,
@@ -73,7 +72,7 @@ def load_cached_policy(username, uid, is_machine, *, snapshot=None):
     Dconf_registry.global_registry_dict = data
     Dconf_registry._gpt_read_flag = True
     Dconf_registry._dconf_db = deepcopy(data)
-    Dconf_registry.global_registry_dict['Previous/' + prefix] = deepcopy(data.get(prefix, {}))
+    Dconf_registry.global_registry_dict.setdefault('Previous/' + prefix, deepcopy(data.get(prefix, {})))
     for name, objects in restored.items():
         setattr(Dconf_registry, name, objects)
     return accepted
