@@ -33,7 +33,7 @@ def publish_managed_browser(storage, handler, documents):
         payload = {} if original is None else _browser_payload(original, handler)
         removed = {key[len(branch + suffix) + 1:] for key in removals
                    if key.rpartition('/')[0].casefold() == (branch + suffix).casefold()}
-        if tasks != {key.casefold() for key in (*assignments, *removed)}:
+        if tasks != set((*assignments, *removed)):
             raise ValueError('Browser tasks were not completely prepared')
         for key in removed:
             payload.pop(key, None)

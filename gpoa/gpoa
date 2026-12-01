@@ -345,7 +345,9 @@ class gpoa_controller:
                 # handler switches, effective values or OS readers.
                 resources = OriginalCapture.assignment_resources(paths, self.policy_uid)
                 promoted = self._original_store.promote_domain(
-                    {resource: capture_id for resource, capture_id in local.items() if resource in resources})
+                    {resource: capture_id for resource, capture_id in local.items()
+                     if resource in resources or OriginalCapture._resource(
+                         self._original_records[resource]['path'], self.policy_uid)[1] in resources})
                 self._original_records.update(promoted)
         except BranchFilterError:
             raise

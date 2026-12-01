@@ -387,6 +387,24 @@ class OriginalStateStore:
                 self._write(records)
             return [copy.deepcopy(records[request.resource]) for request in requests]
 
+    def rekey(self, replacements):
+        """Change logical identities without replacing any captured original."""
+        if not replacements:
+            return self.records()
+        if not self.writable():
+            raise OriginalStateError('An administrator must upgrade private resource identities')
+        if len({new for new, _ in replacements.values()}) != len(replacements):
+            raise OriginalStateError('Conflicting resource identity upgrade')
+        with self._locked():
+            records = self.records()
+            for old, (new, capture_id) in replacements.items():
+                if old not in records or records[old]['capture_id'] != capture_id or new in records:
+                    raise OriginalStateError('Conflicting or stale resource identity upgrade')
+            for old, (new, _) in replacements.items():
+                records[new] = dict(records.pop(old), resource=new)
+            self._write(records)
+            return records
+
     def promote_domain(self, captures):
         """Protect accepted domain ownership without observing or recapturing OS state."""
         captures = dict(captures)

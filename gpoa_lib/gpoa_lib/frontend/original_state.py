@@ -311,7 +311,7 @@ class OriginalCapture(_AliasPreparation):
                     current = branch + suffix
                     if _under(path, current):
                         key = path[len(current) + 1:].split('/')[0]
-                        return handler, ('browser:' + handler + suffix + ':' + key).casefold()
+                        return handler, ('browser:' + handler + suffix + ':').casefold() + key
         return None, None
 
     @staticmethod
@@ -406,7 +406,7 @@ class OriginalCapture(_AliasPreparation):
                         ('gpoa-json-v1', json.dumps(payload[key], ensure_ascii=False, allow_nan=False))))
             for key in keys:
                 requests.append(OriginalRequest(current + '/' + key,
-                    ('browser:' + handler + suffix + ':' + key).casefold(), lambda key=key, observe=observe: observe(key)))
+                    ('browser:' + handler + suffix + ':').casefold() + key, lambda key=key, observe=observe: observe(key)))
         return requests
 
     def _restore(self, record):
@@ -487,6 +487,18 @@ class OriginalCapture(_AliasPreparation):
 
     def capture(self):
         from ..storage.managed_scope import assignment_paths, plan_resources
+        replacements = {}
+        for resource, record in self.records.items():
+            if resource.startswith('browser:'):
+                _, canonical = self._resource(record['path'])
+                if canonical is not None and canonical != resource:
+                    replacements[resource] = canonical, record['capture_id']
+        if replacements:
+            try:
+                self.records = self.store.rekey(replacements)
+            except Exception as exc:
+                for resource in replacements:
+                    self.failures[self._handler(resource)] = 'Browser identity upgrade failed: ' + original_state_error(exc)
         managed = getattr(self.storage, '_managed', None)
         paths = assignment_paths(managed) if managed is not None else tuple(_flat(self.storage, effective=False))
         self.current.update(self.assignment_resources(paths, self.uid,
