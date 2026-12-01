@@ -29,6 +29,41 @@ from gpoa_lib.applier_result import ApplierResult, ItemStatus
 
 
 class OriginalPreflightTests(TestCase):
+    def test_shortcut_dependency_preparation_failure_does_not_cancel_user_handlers(self):
+        cases = ((None, {}), (False, {}),
+                 (True, {'Software/BaseALT/Policies/Preferences/Machine': {'Shortcuts': 'corrupt'}}))
+        for complete, machine in cases:
+            with self.subTest(complete=complete):
+                storage = Mock()
+                storage._contextual = True
+                storage.handler_required.side_effect = lambda name: name in ('shortcuts', 'gsettings')
+                storage.machine_policy_context.return_value = ('domain' if complete else 'local', complete)
+                if complete is None:
+                    storage.machine_policy_context.side_effect = ValueError('private missing-publication detail')
+                storage.get_policy_data.return_value = machine
+                storage.get_key_value.return_value = 1
+                independent = Mock()
+                independent.admin_context_apply.return_value = None
+                independent.user_context_apply.return_value = ApplierResult.applied('gsettings_user')
+                independent.state_manager.applied_markers = []
+                with patch('frontend.frontend_manager.determine_username', return_value='fixture'), \
+                        patch('frontend.frontend_manager.fs_file_cache'), \
+                        patch('gpoa_lib.storage.dconf_registry.Dconf_registry.get_storage', return_value={}), \
+                        patch('frontend.frontend_manager.gsettings_applier_user', return_value=independent) as factory, \
+                        patch('frontend.frontend_manager.plugin_manager',
+                              return_value=Mock(packages_ready=True, results=[])), \
+                        patch('frontend.frontend_manager.is_root', return_value=True), \
+                        patch('frontend.frontend_manager.with_privileges', side_effect=lambda user, callback: callback()):
+                    manager = frontend_manager('fixture', False, registry_view=storage)
+                    factory.assert_called_once()
+                    with self.assertRaisesRegex(ApplicationPreflightError, 'shortcuts') as failure:
+                        manager.apply_parameters()
+                    self.assertNotIn('private', str(failure.exception))
+                    independent.user_context_apply.assert_called_once_with()
+                    self.assertIn('gsettings_user', [result.name for result in manager.results])
+                    self.assertTrue(any(result.name == 'shortcuts' and result.status == 'failed'
+                                        for result in manager.results))
+
     def test_scoped_exception_logs_do_not_publish_arbitrary_backend_text(self):
         failed, independent = Mock(), Mock()
         failed.apply.side_effect = OSError('private-backend-value')
