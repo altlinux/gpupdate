@@ -102,6 +102,103 @@ assert OriginalStateStore().records() == {}
 assert marker.exists(), 'Independent plugin did not run'
 ''')
 
+    def test_missing_control_remains_pending_until_installation_without_blocking_available_work(self):
+        self.run_program(r'''
+from gpoa_lib.storage.original_state import read_database, CAPTURE_PENDING, CAPTURE_PENDING_KEY
+missing = (control_branch + '/missing').casefold()
+Path('/tmp/control-state-missing').write_text('disabled\n')
+write_policy('enabled', [(control_branch, 'missing', 1, 'enabled')])
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+store = OriginalStateStore()
+first = store.records()['control:example']
+assert set(store.records()) == {'control:example'}
+assert Path('/tmp/control-state').read_text().strip() == 'enabled'
+assert Path('/tmp/control-state-missing').read_text().strip() == 'disabled'
+pending = read_database('/etc/dconf/db/policy')[CAPTURE_PENDING + '/' + CAPTURE_PENDING_KEY].unpack()
+assert pending == [missing], pending
+assert json.loads(marker.read_text())[control_branch]['missing'] == 'enabled'
+done = run_cli('--noupdate', '--registry-view=legacy')
+assert done.returncode != 0, done.stdout + done.stderr
+facility = Path('/etc/control.d/facilities/missing')
+facility.write_text('#!/bin/sh\nexit 0\n'); facility.chmod(0o755)
+done = run_cli('--noupdate')
+assert done.returncode == 0, done.stdout + done.stderr
+assert store.records()['control:example'] == first
+assert store.value(store.records()['control:missing']).unpack() == 'disabled'
+assert Path('/tmp/control-state-missing').read_text().strip() == 'enabled'
+write_policy(None)
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+assert Path('/tmp/control-state').read_text().strip() == 'disabled'
+assert Path('/tmp/control-state-missing').read_text().strip() == 'disabled'
+assert store.records() == {}
+''')
+
+    def test_all_missing_controls_skip_without_creating_absent_originals_or_hiding_pending_capture(self):
+        self.run_program(r'''
+from gpoa_lib.storage.original_state import read_database, CAPTURE_PENDING, CAPTURE_PENDING_KEY
+write_policy(None, [(control_branch, 'missing', 1, 'enabled')])
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+assert OriginalStateStore().records() == {}
+assert marker.exists()
+pending = read_database('/etc/dconf/db/policy')[CAPTURE_PENDING + '/' + CAPTURE_PENDING_KEY].unpack()
+assert pending == [(control_branch + '/missing').casefold()], pending
+done = run_cli('--noupdate', '--registry-view=legacy')
+assert done.returncode != 0, done.stdout + done.stderr
+assert 'capture is pending' in done.stderr, done.stderr
+''')
+
+    def test_uninstalled_control_restore_retains_its_original_and_does_not_block_current_controls(self):
+        self.run_program(r'''
+facility = Path('/etc/control.d/facilities/missing')
+facility.write_text('#!/bin/sh\nexit 0\n'); facility.chmod(0o755)
+Path('/tmp/control-state-missing').write_text('disabled\n')
+write_policy(None, [(control_branch, 'missing', 1, 'enabled')])
+done = run_cli('--nodomain')
+assert done.returncode == 0, done.stdout + done.stderr
+store = OriginalStateStore()
+original = store.records()['control:missing']
+facility.unlink()
+write_policy('enabled')
+done = run_cli('--nodomain')
+assert done.returncode != 0, done.stdout + done.stderr
+assert Path('/tmp/control-state').read_text().strip() == 'enabled'
+assert Path('/tmp/control-state-missing').read_text().strip() == 'enabled'
+assert store.records()['control:missing'] == original
+facility.write_text('#!/bin/sh\nexit 0\n'); facility.chmod(0o755)
+done = run_cli('--noupdate')
+assert done.returncode == 0, done.stdout + done.stderr
+assert Path('/tmp/control-state').read_text().strip() == 'enabled'
+assert Path('/tmp/control-state-missing').read_text().strip() == 'disabled'
+assert set(store.records()) == {'control:example'}
+''')
+
+    def test_control_capture_failure_names_the_facility_and_operation_without_private_stderr(self):
+        self.run_program(r'''
+write_policy('enabled')
+Path('/tmp/fail-control-read').touch()
+done = run_cli('--nodomain')
+assert done.returncode != 0, done.stdout + done.stderr
+assert 'example' in done.stderr and 'status' in done.stderr and 'exit code 1' in done.stderr, done.stderr
+assert 'private fixture detail' not in done.stderr, done.stderr
+assert Path('/tmp/control-state').read_text().strip() == 'disabled'
+assert OriginalStateStore().records() == {}
+''')
+
+    def test_nonexecutable_control_is_a_capture_error_not_an_uninstalled_facility_skip(self):
+        self.run_program(r'''
+Path('/etc/control.d/facilities/example').chmod(0o644)
+write_policy('enabled')
+done = run_cli('--nodomain')
+assert done.returncode != 0, done.stdout + done.stderr
+assert 'example list' in done.stderr and 'exit code 1' in done.stderr, done.stderr
+assert Path('/tmp/control-state').read_text().strip() == 'disabled'
+assert OriginalStateStore().records() == {}
+assert marker.exists()
+''')
+
     def test_handler_without_gpo_work_does_not_clean_unrelated_outputs(self):
         self.run_program('''
 cached = Path('/var/cache/gpupdate_scripts_cache/machine/unrelated')
