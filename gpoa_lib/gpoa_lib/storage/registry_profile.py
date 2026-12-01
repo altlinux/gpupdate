@@ -621,9 +621,9 @@ class RegistryProfileView:
                         'SOFTWARE/Microsoft/Windows/CurrentVersion/Policies/LAPS')
         if name == 'cifs':
             branches = tuple('Software/BaseALT/Policies/GPUpdate/' + field for field in
-                             ('DriveMapsHome', 'DriveMapsHomeUser', 'TimeoutAutofs',
-                              'TimeoutAutofsUser', 'CifsaclDisable', 'DriveMapsHomeDisableNet',
-                              'DriveMapsHomeDisableNetUser'))
+                              ('DriveMapsHome', 'DriveMapsHomeUser', 'TimeoutAutofs',
+                               'TimeoutAutofsUser', 'CifsaclDisable', 'DriveMapsHomeDisableNet',
+                               'DriveMapsHomeDisableNetUser', 'DriveMapsName', 'DriveMapsNameUser'))
         current = any(within_branch(path, branch.casefold()) for path in self._scope for branch in branches)
         if name == 'polkit':
             from ..frontend.polkit_state import polkit_required
