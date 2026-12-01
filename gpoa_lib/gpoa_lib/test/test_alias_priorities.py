@@ -64,13 +64,11 @@ class AliasPriorityTests(unittest.TestCase):
             selected = profile(['policy', 'default1001', 'default', 'policy'])
             capture = OriginalCapture(selected, user_store, uid=1001)
             assert capture.user_alias_conflict(selected) is None, 'valid policy was blocked'
-            from gpoa_lib.frontend.gsettings_applier import gsettings_applier_user
-            applier = gsettings_applier_user(selected, Mock(), 'fixture-user')
-            applier.gsettings = Mock()
-            applier.run()
-            assignments = [call.args[2] for call in applier.gsettings.append.call_args_list
-                           if call.args[:2] == ('org.mate.screensaver', 'idle-activation-enabled')]
-            assert len(assignments) == 1 and bool(assignments[0]), assignments
+            assert selected.get_hkcu_entry(windows + '/ScreenSaveActive').data == 1
+            assert selected.get_hkcu_entry(canonical) is None
+            assert selected.get_policy_data()[windows]['ScreenSaveActive'] == 1
+            record = user_store.records()['gsettings:org.mate.screensaver:idle-activation-enabled']
+            assert user_store.value(record).equal(GLib.Variant('b', False))
         ''')
 
     def test_control_aliases_in_different_layers_select_one_resource_assignment(self):

@@ -20,7 +20,7 @@ class UserGSettingsContextTests(unittest.TestCase):
         program = r'''
 import json, os, pwd, subprocess, sys
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 sys.path.insert(0, sys.argv[1])
 from gi.repository import Gio, GLib
 from gpoa_lib import Dconf_registry, StorageWriter
@@ -33,13 +33,20 @@ home = Path('/tmp/user-home'); home.mkdir(exist_ok=True)
 account = pwd.getpwuid(os.getuid())
 fields = list(account); fields[5] = str(home)
 target = pwd.struct_passwd(fields)
-schema = '<schemalist><schema id="org.example.Context" path="/{}/"><key name="flag" type="b"><default>false</default></key></schema></schemalist>'
+schema = ('<schemalist><schema id="org.example.Context" path="/{0}/">'
+    '<key name="flag" type="b"><default>false</default></key></schema>'
+    '<schema id="org.mate.screensaver" path="/{0}-screensaver/">'
+    '<key name="idle-activation-enabled" type="b"><default>false</default></key></schema></schemalist>')
 system = Path('/usr/share/glib-2.0/schemas')
 (system / 'fixture.gschema.xml').write_text(schema.format('user'))
+(system / 'wallpaper.gschema.xml').write_text(
+    '<schemalist><schema id="org.mate.background" path="/background/">'
+    '<key name="picture-filename" type="s"><default>""</default></key></schema></schemalist>')
 admin = Path('/tmp/admin-schemas'); admin.mkdir()
 (admin / 'fixture.gschema.xml').write_text(schema.format('admin'))
 for directory in (system, admin):
     subprocess.run(['/usr/bin/glib-compile-schemas', '--strict', str(directory)], check=True)
+subprocess.run(['/usr/bin/gsettings', 'set', 'org.mate.screensaver', 'idle-activation-enabled', 'false'], check=True)
 os.environ.update(GSETTINGS_SCHEMA_DIR=str(admin), GSETTINGS_BACKEND='memory', DCONF_PROFILE='system')
 definition = Gio.SettingsSchemaSource.get_default().lookup('org.example.Context', False)
 assert definition.get_path() == '/admin/'
@@ -47,22 +54,35 @@ admin_setting = Gio.Settings.new_full(definition, None, None)
 assert admin_setting.get_user_value('flag') is None
 uid = os.getuid()
 assert uid > 0
-flags = {'GSettingsApplierUser': 1, 'WindowsPoliciesMapping': 0}
+flags = {'GSettingsApplierUser': 1, 'WindowsPoliciesMapping': 1}
 settings = 'Software/BaseALT/Policies/GPUpdate'
+windows = 'Software/Policies/Microsoft/Windows/Control Panel/Desktop'
 StorageWriter('policy').write(with_assignment_manifest({})).compile()
 store = OriginalStateStore(uid)
 def view(assigned):
-    data = with_assignment_manifest({settings: flags, **({GSETTINGS: assigned} if assigned else {})})
+    data = with_assignment_manifest({settings: flags, **({GSETTINGS: assigned,
+        windows: {'ScreenSaveActive': 1}} if assigned else {})})
     StorageWriter('policy', uid=uid).clear().write(data).compile()
     return RegistryPolicyView(Dconf_registry, uid=uid, contextual=True, managed=data)
 with patch('pwd.getpwuid', return_value=target):
+    wallpaper = '//files.example.test/pictures/wallpaper.png'
+    cache = Mock()
+    prepared = view({'org.mate.background.picture-filename': wallpaper})
+    gsettings_applier_user(prepared, cache, account.pw_name).admin_context_apply()
+    cache.store.assert_called_once_with(wallpaper)
     selected = view({'org.example.Context.flag': 1})
     capture = OriginalCapture(selected, store, uid=uid)
     assert capture.capture() == {}, capture.failures
+    with patch.dict(os.environ, DBUS_SESSION_BUS_ADDRESS='unix:path=/tmp/no-session-bus'):
+        failed = gsettings_applier_user(selected, None, account.pw_name).user_context_apply()
+    assert failed.status == 'failed' or failed.failed_count, 'an unavailable native writer was reported as applied'
+    assert read_gsetting('org.example.Context', 'flag', uid) is None
+    assert store.records(), 'failed publication lost the saved originals'
     result = gsettings_applier_user(selected, None, account.pw_name).user_context_apply()
     assert not result.failed_count, result.to_dict()
     actual = read_gsetting('org.example.Context', 'flag', uid)
     assert actual is not None and actual.equal(GLib.Variant('b', True)), actual
+    assert read_gsetting('org.mate.screensaver', 'idle-activation-enabled', uid).equal(GLib.Variant('b', True))
     assert admin_setting.get_user_value('flag') is None, 'inherited administrator backend was changed'
     selected = view({})
     capture = OriginalCapture(selected, store, uid=uid)
@@ -73,6 +93,7 @@ with patch('pwd.getpwuid', return_value=target):
     assert not result.failed_count, result.to_dict()
     capture.finish([result])
     assert read_gsetting('org.example.Context', 'flag', uid) is None
+    assert read_gsetting('org.mate.screensaver', 'idle-activation-enabled', uid).equal(GLib.Variant('b', False))
     assert store.records() == {}
 '''
         with TemporaryDirectory() as schemas:
