@@ -88,6 +88,8 @@ class ControlDiagnosticsTests(unittest.TestCase):
 
     def start_tool(self, args, **kwargs):
         self.assertEqual(args[0], '/usr/sbin/control')
+        if len(args) == 2:
+            args = [*args, 'status']
         if args[1] == 'unavailable':
             raise FileNotFoundError(errno.ENOENT, 'No such file or directory', args[0])
         if args[1] == 'exec-denied' and args[2] != 'list':
@@ -163,6 +165,71 @@ class ControlDiagnosticsTests(unittest.TestCase):
         self.assertEqual(item.key, 'missing')
         self.assertIn('No such facility: missing', item.detail)
         self.assertIn('exit code 1', item.detail)
+
+    def test_original_query_failure_reports_facility_operation_and_code_without_backend_text(self):
+        from gpoa_lib.frontend.original_state import read_control, ControlObservationError
+
+        facilities = self.directory / 'facilities'
+        facilities.mkdir()
+        for name in ('query-failure', 'denied', 'exec-denied'):
+            (facilities / name).touch()
+        with patch('gpoa_lib.frontend.appliers.control.CONTROL_FACILITIES_DIR', facilities):
+            for name, operation, reason in (
+                    ('query-failure', 'list', 'exit code 9'),
+                    ('denied', 'status', 'exit code 13'),
+                    ('exec-denied', 'status', 'PermissionError')):
+                with self.subTest(facility=name), self.assertRaises(ControlObservationError) as failure:
+                    read_control(name)
+                detail = failure.exception.diagnostic
+                self.assertIn(name, detail)
+                self.assertIn(operation, detail)
+                self.assertIn(reason, detail)
+                self.assertNotIn('Permission denied', detail)
+                self.assertNotIn('fixture', detail)
+
+    def test_only_absent_registration_is_a_deferred_query_not_a_nonexecutable_facility(self):
+        from gpoa_lib.frontend.original_state import read_control, ControlObservationError
+        from gpoa_lib.frontend.appliers.control import ControlUnavailableError
+
+        facilities = self.directory / 'facilities'
+        facilities.mkdir()
+        with patch('gpoa_lib.frontend.appliers.control.CONTROL_FACILITIES_DIR', facilities):
+            with self.assertRaises(ControlUnavailableError) as failure:
+                read_control('missing')
+            self.assertEqual(failure.exception.facility, 'missing')
+            self.assertEqual(failure.exception.action, 'list')
+            (facilities / 'missing').touch(mode=0o600)
+            with self.assertRaises(ControlObservationError) as failure:
+                read_control('missing')
+            self.assertIn('missing list', failure.exception.diagnostic)
+            self.assertIn('exit code 1', failure.exception.diagnostic)
+
+    def test_unreadable_registration_does_not_authorize_a_missing_facility_skip(self):
+        from gpoa_lib.frontend.original_state import read_control, ControlObservationError
+
+        with patch('gpoa_lib.frontend.appliers.control.Path.stat',
+                   side_effect=PermissionError('private registration failure')):
+            with self.assertRaises(ControlObservationError) as failure:
+                read_control('missing')
+        self.assertIn('missing list', failure.exception.diagnostic)
+        self.assertNotIn('private registration failure', failure.exception.diagnostic)
+
+    def test_original_timeout_and_invalid_state_diagnostics_exclude_values_and_stderr(self):
+        from gpoa_lib.frontend.original_state import read_control, ControlObservationError
+        from gpoa_lib.frontend.appliers.control import ControlCommandError
+
+        command = 'gpoa_lib.frontend.appliers.control.control._run_control'
+        error = ControlCommandError('private timeout diagnostic', facility='example', action='list',
+                                    returncode=-9, timeout=3)
+        with patch(command, side_effect=error), self.assertRaises(ControlObservationError) as failure:
+            read_control('example')
+        self.assertIn('example list: timed out after 3 seconds', failure.exception.diagnostic)
+        self.assertNotIn('private', failure.exception.diagnostic)
+        with patch(command, side_effect=[(b'enabled disabled\n', ''), (b'private-current-state\n', '')]):
+            with self.assertRaises(ControlObservationError) as failure:
+                read_control('example')
+        self.assertIn('example status', failure.exception.diagnostic)
+        self.assertNotIn('private-current-state', failure.exception.diagnostic)
 
     def test_success_and_partial_application_keep_every_item(self):
         success = self.run_control({'fixture': '1'})
