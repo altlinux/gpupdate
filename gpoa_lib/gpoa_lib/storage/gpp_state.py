@@ -38,7 +38,7 @@ from ..util.util import get_homedir
 from ..util.windows_vars import expand_windows_var
 from ..util.gpoa_ini_parsing import GpoaConfigObj
 from ..util.safe_file import open_regular_file
-from ..util.preference_paths import folder_target, hidden_target
+from ..util.preference_paths import folder_target, hidden_target, shortcut_target
 
 
 # Actions that should be skipped during cleanup
@@ -443,13 +443,14 @@ def cleanup_file(element: Dict, username: str = None) -> None:
             target_path.unlink()
 
 
-def cleanup_shortcut(element: Dict, username: str = None) -> None:
+def cleanup_shortcut(element: Dict, username: str = None, *, protected=()) -> None:
     dest = element.get('dest') or element.get('path')
     if not dest:
         return
 
-    dest = expand_windows_var(dest, username)
-    dest = Path(dest.replace('\\', '/') + '.desktop')
+    dest = shortcut_target(dest, username)
+    if dest in protected:
+        return
 
     if dest.exists():
         dest.unlink()

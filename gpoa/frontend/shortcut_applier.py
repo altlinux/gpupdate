@@ -32,6 +32,7 @@ from storage.gpp_state import GppStateManager, get_element_type_name, cleanup_sh
 from gpoa_lib.applier_result import ApplierResult, ItemStatus, RESULT_SUCCESS
 from gpoa_lib.storage.dconf_registry import Dconf_registry, _filter_objects
 from gpoa_lib.storage.gpp_state import _gpo_identity, _same_preference
+from gpoa_lib.util.preference_paths import shortcut_target
 
 
 def storage_get_shortcuts(storage, username=None, shortcuts_machine=None):
@@ -50,6 +51,14 @@ def storage_get_shortcuts(storage, username=None, shortcuts_machine=None):
 
     return shortcuts
 
+
+def cleanup_removed_shortcuts(state_manager, shortcuts, username=None):
+    current = [dict(sc) for sc in shortcuts if not getattr(sc, 'disabled', False)]
+    protected = {shortcut_target(sc['dest'], username) for sc in current if sc.get('dest')}
+    state_manager.cleanup_removed('Shortcuts', current,
+        lambda element, user: cleanup_shortcut(element, user, protected=protected))
+
+
 def apply_shortcut(shortcut, username=None, state_manager=None):
     '''
     Apply the single shortcut file to the disk.
@@ -61,7 +70,7 @@ def apply_shortcut(shortcut, username=None, state_manager=None):
         dest_abspath = '%HOME%/' + dest_abspath
     logdata = {'shortcut': dest_abspath, 'for': username}
     log('D105', logdata)
-    dest_abspath = expand_windows_var(dest_abspath, username).replace('\\', '/') + '.desktop'
+    dest_abspath = str(shortcut_target(shortcut.dest, username))
 
     # Check that we're working for user, not on global system level
     if username:
@@ -140,9 +149,7 @@ class shortcut_applier(applier_frontend):
     def run(self):
         # Cleanup removed elements with removePolicy
         shortcuts = storage_get_shortcuts(self.storage)
-        if shortcuts:
-            current_elements = [dict(sc) for sc in shortcuts if not getattr(sc, 'disabled', False)]
-            self.state_manager.cleanup_removed('Shortcuts', current_elements, cleanup_shortcut)
+        cleanup_removed_shortcuts(self.state_manager, shortcuts)
 
         # Apply current elements
         if shortcuts:
@@ -269,8 +276,7 @@ class shortcut_applier_user(applier_frontend):
             log('D100', logdata)
         # Also clean up when the last effective shortcut disappeared.
         if not in_usercontext:
-            current_elements = [dict(s) for s in shortcuts if not getattr(s, 'disabled', False)]
-            self.state_manager.cleanup_removed('Shortcuts', current_elements, cleanup_shortcut)
+            cleanup_removed_shortcuts(self.state_manager, shortcuts, self.username)
 
     def user_context_apply(self):
         if self.__module_enabled:

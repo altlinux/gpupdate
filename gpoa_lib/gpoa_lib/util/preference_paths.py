@@ -1,5 +1,6 @@
 """Pure effective-target calculations shared by application and cleanup."""
 from pathlib import Path
+import os
 from .windows_vars import expand_windows_var
 from .util import get_homedir
 
@@ -17,3 +18,10 @@ def folder_target(path, username=None, hidden=False):
         home = get_homedir(username)
         path = str(Path(home) / path.replace(home, '').lstrip('/'))
     return hidden_target(path, hidden, keep_dot=True)
+
+
+def shortcut_target(destination, username=None):
+    if not destination.startswith(('/', '%')):
+        destination = '%HOME%/' + destination
+    path = expand_windows_var(destination, username).replace('\\', '/') + '.desktop'
+    return Path(os.path.normpath(path))
