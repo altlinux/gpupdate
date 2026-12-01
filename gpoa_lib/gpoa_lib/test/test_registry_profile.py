@@ -765,3 +765,30 @@ class RegistryProfileTests(unittest.TestCase):
             assert instance._get_machine_polkit_actions() == set()
             assert not instance._machine_defines_deny_all()
         ''')
+
+    @unittest.skipIf(os.geteuid() == 0, 'unprivileged target account is required for this native fixture')
+    def test_missing_machine_publication_is_not_complete_dependency_authority(self):
+        self.run_program('''
+            import os
+            from gpoa_lib.storage.managed_scope import with_assignment_manifest
+            from gpoa_lib.storage.registry_profile import RegistryPolicyView
+
+            uid = os.getuid()
+            flags = 'Software/BaseALT/Policies/GPUpdate'
+            preferences = 'Software/BaseALT/Policies/Preferences/Machine'
+            data = with_assignment_manifest({flags: {'ShortcutsMerge': 1}})
+            StorageWriter('policy', uid=uid).clear().write(data).compile()
+            Path('/etc/dconf/db/policy').unlink()
+            missing = RegistryPolicyView(Dconf_registry, uid, contextual=True, managed=data)
+            try:
+                missing.machine_policy_context()
+            except ValueError:
+                pass
+            else:
+                raise AssertionError('missing Machine publication authorized dependency withdrawal')
+            empty = with_assignment_manifest({}, source='local', complete=True)
+            StorageWriter('policy').clear().write(empty).compile()
+            accepted = RegistryPolicyView(Dconf_registry, uid, contextual=True, managed=data)
+            assert accepted.machine_policy_context() == ('local', True)
+            assert accepted.get_policy_data().get(preferences, {}).get('Shortcuts', []) == []
+        ''')
