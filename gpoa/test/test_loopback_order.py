@@ -8,6 +8,45 @@ from backend.samba_backend import effective_user_gpts, samba_backend
 
 
 class LoopbackOrderTests(unittest.TestCase):
+    def test_failed_over_discovery_never_publishes_rejected_membership_or_versions(self):
+        from gpoa_lib.storage.dconf_registry import Dconf_registry
+        from gpt.gpo_dconf_mapping import GpoInfoDconf
+        for rejected_name in ('rejected-only', 'same-guid'):
+            with self.subTest(rejected_name=rejected_name), TemporaryDirectory() as temporary, \
+                    patch.object(Dconf_registry, 'global_registry_dict', {}), \
+                    patch.object(Dconf_registry, '_gpo_name', set()), \
+                    patch.object(Dconf_registry, '_gpt_read_flag', True), \
+                    patch.object(Dconf_registry, 'get_info', return_value='machine.test'), \
+                    patch.object(Dconf_registry, 'get_dictionary_from_dconf_file_db', return_value={}), \
+                    patch.object(GpoInfoDconf, '_counter', 0), \
+                    patch('backend.samba_backend.get_uid_by_username', return_value=1234), \
+                    patch('backend.samba_backend.get_machine_name', return_value='host'):
+                back = samba_backend.__new__(samba_backend)
+                back._is_machine, back.username, back.sid = False, 'alice', 'fixture-sid'
+                back.storage, back.strict_policy_retrieval = Dconf_registry, True
+                back.get_policy_mode = lambda: 1
+                rows = []
+                for dc, name, version in (('dc-a', rejected_name, 1), ('dc-b', 'same-guid', 2)):
+                    root = Path(temporary) / dc / name
+                    (root / 'User').mkdir(parents=True)
+                    rows.append(SimpleNamespace(name=name, display_name=name, version=version,
+                        file_sys_path=('//' + dc + '/sysvol/machine.test/Policies/' + name).replace('/', chr(92)),
+                        verified_path=str(root)))
+                calls = []
+                def acquire(*args, **kwargs):
+                    calls.append(args[0])
+                    if len(calls) > 1:
+                        back.sambacreds.selected_dc = 'dc-b'
+                    return [rows[0] if len(calls) == 1 else rows[1]]
+                back.sambacreds = SimpleNamespace(selected_dc='dc-a', update_gpos=acquire,
+                    strict_gpt_path=lambda row: row.verified_path)
+                back.retrieve_and_store()
+                self.assertEqual(calls, ['host', 'alice', 'host', 'alice'])
+                published = [fields for key, fields in Dconf_registry.get_storage().items()
+                             if key.startswith(Dconf_registry._GpoPriority + '/')]
+                self.assertEqual([(row['name'], row['version'], row['correct_path']) for row in published],
+                                 [('same-guid', '2', rows[1].verified_path)])
+
     def test_domain_origin_survives_preference_parsing_history_and_user_markers(self):
         from gpoa_lib.storage.dconf_registry import Dconf_registry
         from gpoa_lib.storage.gpp_state import GppStateManager, merge_applied_markers
