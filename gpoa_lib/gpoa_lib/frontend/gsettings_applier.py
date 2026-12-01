@@ -203,7 +203,9 @@ class GSettingsMapping:
 
         try:
             self.schema_source = Gio.SettingsSchemaSource.get_default()
-            self.schema = self.schema_source.lookup(self.gsettings_schema, True)
+            self.schema = self.schema_source.lookup(self.gsettings_schema, True) if self.schema_source else None
+            if self.schema is None or not self.schema.has_key(self.gsettings_key):
+                raise ValueError('GSettings schema/key is unavailable')
             self.gsettings_schema_key = self.schema.get_key(self.gsettings_key)
             self.gsettings_type = self.gsettings_schema_key.get_value_type()
         except Exception as exc:
@@ -346,13 +348,21 @@ class gsettings_applier_user(DualContextApplier):
 
     def admin_context_apply(self):
         # Cache files on remote locations
+        if not self.__module_enabled:
+            return
         try:
             entry = self.__wallpaper_entry
             filter_result = self.storage.get_hkcu_entry(entry)
             if (filter_result and filter_result.data and
-                    not getattr(filter_result, 'original_value', False) and
-                    check_existing_gsettings('org.mate.background', 'picture-filename')):
-                self.file_cache.store(filter_result.data)
+                    not getattr(filter_result, 'original_value', False)):
+                target = ('org.mate.background', 'picture-filename')
+                if getattr(self.storage, '_contextual', False) is True:
+                    from .user_gsettings import supported_keys
+                    available = target in supported_keys(self.storage.uid, [target])
+                else:
+                    available = check_existing_gsettings(*target)
+                if available:
+                    self.file_cache.store(filter_result.data)
         except NotUNCPathError:
             ...
         except Exception as exc:
