@@ -154,7 +154,7 @@ def _parse_native(data, branch):
         raise TrustError('CA contribution origins differ from the manifest')
     # During migration both views are written by the same SDK. A partial view
     # or a lock that hides part of either projection must not remove trust.
-    flat, flat_skipped = _parse_flat(data, branch, checked, projection=True)
+    _parse_flat(data, branch, checked, projection=True)
     from ...util.util import clean_data
     explained = rejected_rows | {(key, clean_data(value)) for key, value in rejected_rows}
     flat_rows = [(key.casefold(), value) for path, fields in data.items()
@@ -162,10 +162,11 @@ def _parse_native(data, branch):
                  for key, value in fields.items()]
     # The legacy projection can sanitize a malformed value (e.g. remove an
     # embedded line break). Such a row must never supply an anchor on its own.
-    explained_keys = {key for key, value in flat_rows if type(value) is str and (key, value) in explained}
-    if (any(flat.get(key) != value and key not in explained_keys for key, value in desired.items()) or
-            any((key not in desired or key not in flat) and
-                (type(value) is not str or (key, value) not in explained) for key, value in flat_rows)):
+    flat_names = {key for key, _ in flat_rows}
+    if (desired.keys() - flat_names or
+            any(type(value) is not str or
+                not (key in desired and checked.get((key, value)) == desired[key] or
+                     (key, value) in explained) for key, value in flat_rows)):
         raise TrustError('CA contribution records differ from the effective CA list')
     return desired, skipped
 
