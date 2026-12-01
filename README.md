@@ -46,6 +46,10 @@ CLI entry points, backends and GPT parsers remain under `gpoa/`.
   Removed assignments are explicitly restored and acknowledged, independently
   of `Previous`. This is not universal rollback or an OS/state transaction.
   Explicit SDK sources and GPP/Preferences keep their own semantics.
+- **Deferred Control and rule cleanup**: uninstalled facilities stay pending
+  without fictitious originals; installed peers proceed after capture. Query
+  errors remain failures. Polkit journals generated rules for retryable cleanup
+  after withdrawal, without deleting unknown legacy files or manual edits.
 - **GSettings safety**: missing schemas/keys are skipped without empty
   publication. Machine schema/lock compilations are prepared before publication;
   real failures preserve live files and fail the pass after independent handlers.
@@ -298,9 +302,10 @@ control gpupdate-ssh disabled
 The setting can be managed by machine policy through
 `HKLM\Software\BaseALT\Policies\Control`, using the value name
 `gpupdate-ssh`. Values `0`/`disabled` disable SSH updates and `1`/`enabled`
-enable them. If the value is not configured, gpupdate leaves the local control
-state unchanged. Previously applied policy and the policy environment remain
-available in SSH sessions.
+enable them. A never-managed value leaves local control state unchanged.
+In `profile` and `policy`, withdrawing a previously managed assignment restores
+its captured original; explicit `legacy` does not enable this lifecycle.
+Previously applied policy and the policy environment remain available in SSH sessions.
 
 ### Windows Variable Expansion
 
