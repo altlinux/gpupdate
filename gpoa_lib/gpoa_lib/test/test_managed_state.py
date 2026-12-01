@@ -45,6 +45,20 @@ class ManagedStateTests(unittest.TestCase):
 
 
 class ManagedProfileTests(unittest.TestCase):
+    def test_cifs_names_select_the_handler_without_creating_work_for_empty_inputs(self):
+        branch = 'Software/BaseALT/Policies/GPUpdate'
+        for field in ('DriveMapsName', 'DriveMapsNameUser', None):
+            data = {branch: {'CIFSApplier': 1}}
+            if field:
+                data[branch][field] = 'assigned-name'
+            class Profile(RegistryProfileView):
+                @staticmethod
+                def _read(uid, **options):
+                    return data
+            accepted = with_assignment_manifest(data)
+            view = Profile(StorageAdapter(data=accepted), managed=accepted)
+            self.assertEqual(view.handler_required('cifs'), field is not None)
+
     def test_disabled_alias_assignments_promote_the_recorded_logical_resource(self):
         uid = os.geteuid() or 65534
         canonical = GSETTINGS + '/org.mate.background.picture-filename'
