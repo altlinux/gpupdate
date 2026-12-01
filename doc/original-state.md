@@ -188,17 +188,28 @@ untrusted writable paths and user-owned substitutions are rejected.
 
 No new automatic restore is added for Systemd, NTP, Polkit, CIFS, KDE, LAPS,
 firewall, packages, scripts, GPP actions, arbitrary plugins or direct non-Software
-dconf assignments. Empty unrelated handlers are not constructed just to clean
-their outputs. Existing Source and Certificates journals remain independent.
+dconf assignments. Except for the fixed-name Polkit cleanup below, empty unrelated
+handlers are not constructed just to clean their outputs. Existing Source and
+Certificates journals remain independent.
 This is not universal reversible policy application.
 
-Polkit's generated-rule cleanup is not an original-settings restore. Modern CLI
-passes journal owned output hashes per Machine/UID in private resource state.
-Authoritative withdrawal removes only unchanged owned rules and can retry after
-`Previous` disappears or acknowledgement is interrupted. Partial local passes
-retain domain-owned rule files, including when a local fragment cannot reconstruct
-their full contents. Unknown legacy files and administrator edits are not silently
-deleted. Source, Certificates and Polkit retain separate ownership journals.
+Polkit's generated-rule cleanup is not an original-settings restore. A complete
+CLI pass constructs the enabled Machine/User handler even for empty Polkit input,
+so its existing cleanup removes the exact reserved GPO template filenames without
+requiring `Previous` or a journal. This includes files from older gpupdate versions
+and manual edits made under those reserved names. Other rule files and other
+users' outputs are not enumerated for deletion. Modern partial local-only passes,
+including cached replay, skip Polkit entirely: a local fragment cannot safely
+replace or withdraw a shared domain rule file. A configured `local` backend's
+complete refresh still applies and cleans its rules, including with `--nodomain`.
+
+SDK runners use separate `49-z-gpupdate-api-<template>.rules` names, after the
+ordinary GPO filenames in Polkit's filename order. Policy cleanup never targets
+these API names and API cleanup never targets the GPO names. SDK input source and
+activation do not select the output namespace. Old API files written under GPO
+names cannot be identified automatically: reapply through the updated SDK before
+the first complete GPO cleanup. Retired Polkit journal entries are ignored, not
+deleted; the shared private state may still be needed by Source or Certificates.
 
 ## Source release gate
 
