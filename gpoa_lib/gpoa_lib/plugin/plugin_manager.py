@@ -77,6 +77,10 @@ class plugin_manager:
                         (not result.error or result.error == result.metadata.get('skip_reason')) and
                         result.metadata.get('packages_ready', True) is True)
             return (ready(result) or
+                    (result.status == 'applied' and not result.error and not result.failed_count and
+                     not result.skipped_count and result.metadata.get('configuration_absent') is True and
+                     result.metadata.get('configuration_ready') is False and
+                     'packages_ready' not in result.metadata) or
                     (result.status == 'partial' and not result.error and not result.failed_count and
                      result.skipped_count > 0 and 'packages_ready' not in result.metadata and
                      result.metadata.get('optional_policy_skips') is True))

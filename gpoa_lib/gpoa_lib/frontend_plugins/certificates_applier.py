@@ -98,7 +98,8 @@ class CertificatesApplier(FrontendPlugin):
                 self.log('I4')
                 return ApplierResult.skipped(self.plugin_name, 'No CA policy or managed anchors')
             result = ApplierResult.applied(self.plugin_name)
-            result.metadata.update(changed=changed, configuration_ready=self.allow_removals)
+            result.metadata.update(changed=changed, configuration_ready=bool(desired) and self.allow_removals,
+                                   configuration_absent=not desired and self.allow_removals)
             self.log('I2' if changed else 'I3', {'desired_count': len(desired)})
         except Exception as exc:
             # Exception text can contain paths, subprocess output or policy data.
