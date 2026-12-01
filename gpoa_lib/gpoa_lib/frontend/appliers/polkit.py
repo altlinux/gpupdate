@@ -66,3 +66,7 @@ class polkit:
             logdata['arguments'] = self.args
             log('E44', logdata)
 
+    def render(self):
+        if self._is_empty():
+            return None
+        return self.__template_environment.get_template(self.infilename).render(**self.args).encode('utf-8')

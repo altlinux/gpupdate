@@ -624,7 +624,11 @@ class RegistryProfileView:
                              ('DriveMapsHome', 'DriveMapsHomeUser', 'TimeoutAutofs',
                               'TimeoutAutofsUser', 'CifsaclDisable', 'DriveMapsHomeDisableNet',
                               'DriveMapsHomeDisableNetUser'))
-        if any(within_branch(path, branch.casefold()) for path in self._scope for branch in branches):
+        current = any(within_branch(path, branch.casefold()) for path in self._scope for branch in branches)
+        if name == 'polkit':
+            from ..frontend.polkit_state import polkit_required
+            return polkit_required(self, current)
+        if current:
             return True
         preference = {'scripts': 'Scripts', 'files': 'Files', 'folders': 'Folders',
                       'ini': 'Inifiles', 'envvar': 'Environmentvariables', 'cifs': 'Drives',

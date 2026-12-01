@@ -28,6 +28,7 @@ from .applier_frontend import (
     check_windows_mapping_enabled
 )
 from .appliers.polkit import polkit
+from .polkit_state import publish_polkit
 from ..applier_result import ApplierResult, ItemStatus, STATUS_APPLIED, STATUS_PARTIAL, RESULT_SUCCESS, RESULT_FAILED
 
 
@@ -118,7 +119,7 @@ class polkit_applier(applier_frontend):
             items = []
             for policy in self.policies:
                 try:
-                    policy.generate()
+                    publish_polkit(self.storage, policy)
                     items.append(ItemStatus(key=policy.template_name, action='create', result=RESULT_SUCCESS))
                 except Exception as exc:
                     items.append(ItemStatus(key=policy.template_name, action='create', result=RESULT_FAILED, detail=str(exc)))
@@ -254,7 +255,7 @@ class polkit_applier_user(DualContextApplier):
             items = []
             for policy in self.policies:
                 try:
-                    policy.generate()
+                    publish_polkit(self.storage, policy)
                     items.append(ItemStatus(key=policy.template_name, action='create', result=RESULT_SUCCESS))
                 except Exception as exc:
                     items.append(ItemStatus(key=policy.template_name, action='create', result=RESULT_FAILED, detail=str(exc)))
