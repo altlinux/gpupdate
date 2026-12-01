@@ -156,8 +156,14 @@ class gsettings_applier(applier_frontend):
         files, expected = self.gsettings.prepare()
         options = ({'preserve_legacy_override': True}
                    if getattr(self.gsettings, 'preserve_unrelated_settings', False) else {})
-        publish_gsettings(Path(self.gsettings.override_file_path), Path(self.override_old_file),
-                          self.gsettings.lock_path, files, expected, **options)
+        storage = vars(self).get('storage')
+        snapshot = None if storage is None else vars(storage).get('_policy_snapshot')
+        if snapshot is not None:
+            options['policy_snapshot'] = snapshot
+        updated = publish_gsettings(Path(self.gsettings.override_file_path), Path(self.override_old_file),
+                                    self.gsettings.lock_path, files, expected, **options)
+        if snapshot is not None:
+            storage._policy_snapshot = updated
         lifecycle = vars(self).get('storage')
         lifecycle = None if lifecycle is None else vars(lifecycle).get('managed_lifecycle')
         if lifecycle is not None:

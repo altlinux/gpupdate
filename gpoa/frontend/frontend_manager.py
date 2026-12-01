@@ -320,7 +320,7 @@ class frontend_manager:
                 continue
             try:
                 with TimedExecution(applier_name) as t:
-                    if applier_name == 'package':
+                    if applier_name == 'package' and not isinstance(applier_object, _UnmanagedApplier):
                         self._validate_package_snapshot()
                     result = applier_object.apply()
                 if isinstance(result, ApplierResult):
@@ -349,7 +349,7 @@ class frontend_manager:
                     continue
                 try:
                     with TimedExecution(applier_name) as t:
-                        if applier_name == 'package':
+                        if applier_name == 'package' and not isinstance(applier_object, _UnmanagedApplier):
                             self._validate_package_snapshot()
                         result = applier_object.admin_context_apply()
                     if isinstance(result, ApplierResult):
@@ -368,7 +368,8 @@ class frontend_manager:
                 with TimedExecution('fork_user_context') as ft:
                     user_appliers = {name: applier for name, applier in self.user_appliers.items()
                                       if name != 'package' or self._packages_ready}
-                    if 'package' in user_appliers and self._packages_ready:
+                    if ('package' in user_appliers and self._packages_ready and
+                            not isinstance(user_appliers['package'], _UnmanagedApplier)):
                         self._validate_package_snapshot()
                     payload = with_privileges(self.username, lambda: apply_user_context(user_appliers))
                 if type(payload) is not dict or set(payload) != {'markers', 'results'}:
@@ -399,7 +400,7 @@ class frontend_manager:
                     continue
                 try:
                     with TimedExecution(applier_name) as t:
-                        if applier_name == 'package':
+                        if applier_name == 'package' and not isinstance(applier_object, _UnmanagedApplier):
                             self._validate_package_snapshot()
                         result = applier_object.user_context_apply()
                     if isinstance(result, ApplierResult):

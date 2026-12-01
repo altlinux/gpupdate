@@ -67,7 +67,8 @@ def _validate_locks(content):
             raise ValueError('Invalid Machine GSettings lock path')
 
 
-def publish_gsettings(override, old_override, locks, files, expected, *, preserve_legacy_override=False):
+def publish_gsettings(override, old_override, locks, files, expected, *, preserve_legacy_override=False,
+                      policy_snapshot=None):
     expected = dict(expected)
     changes = {path: data for path, data in files.items() if expected[path] != data}
     database_files = {}
@@ -100,7 +101,15 @@ def publish_gsettings(override, old_override, locks, files, expected, *, preserv
     # The dconf publisher uses the same lock, even though the schema directory
     # itself is on a different subtree. Both compilers ran before any write.
     try:
+        updated = policy_snapshot
+        if policy_snapshot is not None:
+            policy_snapshot.validate()
+            if policy_snapshot.path in database_files:
+                if expected[policy_snapshot.path] != policy_snapshot.content:
+                    raise ValueError('Accepted policy changed before GSettings compilation')
+                updated = policy_snapshot.with_gsettings_locks(database_files[policy_snapshot.path])
         publish_files(changes | database_files, expected=expected, preserve_times=False,
                       lock_directory=locks.parents[2])
+        return updated
     except Exception as exc:
         raise GSettingsPublicationError(exc, 'Machine GSettings publication failed') from exc

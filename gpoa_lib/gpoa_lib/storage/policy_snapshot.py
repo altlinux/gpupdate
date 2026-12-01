@@ -35,3 +35,21 @@ class PolicySnapshot:
                    if self.path.exists() or self.path.is_symlink() else None)
         if current != self.content:
             raise ValueError('Accepted policy changed during application; retry policy')
+
+    def with_gsettings_locks(self, content):
+        """Accept only the non-registry locks produced by our own publisher."""
+        from .original_state import _table_values
+        from .registry_aliases import _table
+
+        def registry_input(binary):
+            table = None if binary is None else _table(binary)
+            values = {} if table is None else _table_values(table)
+            locks = None if table is None else table.get_table('.locks')
+            registry_locks = (() if locks is None else tuple(sorted(
+                path for path in locks.get_names()
+                if path.strip('/').casefold() == 'software' or
+                path.strip('/').casefold().startswith('software/'))))
+            return {key: value.print_(True) for key, value in values.items()}, registry_locks
+        if registry_input(content) != registry_input(self.content):
+            raise ValueError('GSettings publication would replace accepted policy inputs')
+        return PolicySnapshot(self.path, content, self.data)
