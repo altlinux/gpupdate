@@ -204,10 +204,19 @@ class ControlDiagnosticsTests(unittest.TestCase):
             self.assertIn('missing list', failure.exception.diagnostic)
             self.assertIn('exit code 1', failure.exception.diagnostic)
 
+    def test_dangling_registration_is_a_query_error_not_a_pending_facility(self):
+        from gpoa_lib.frontend.original_state import read_control, ControlObservationError
+        facilities = self.directory / 'facilities'
+        facilities.mkdir()
+        (facilities / 'missing').symlink_to(facilities / 'withdrawn-target')
+        with patch('gpoa_lib.frontend.appliers.control.CONTROL_FACILITIES_DIR', facilities):
+            with self.assertRaises(ControlObservationError):
+                read_control('missing')
+
     def test_unreadable_registration_does_not_authorize_a_missing_facility_skip(self):
         from gpoa_lib.frontend.original_state import read_control, ControlObservationError
 
-        with patch('gpoa_lib.frontend.appliers.control.Path.stat',
+        with patch('gpoa_lib.frontend.appliers.control.Path.lstat',
                    side_effect=PermissionError('private registration failure')):
             with self.assertRaises(ControlObservationError) as failure:
                 read_control('missing')
