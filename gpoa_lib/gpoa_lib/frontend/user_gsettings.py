@@ -37,6 +37,9 @@ def _call(uid, action, payload):
         content = output.read(limit + 1)
         if done.returncode or len(content) > limit:
             raise RuntimeError('User GSettings worker did not complete')
+        errors.seek(0)
+        if errors.read(1):
+            raise RuntimeError('User GSettings worker reported diagnostics')
     return json.loads(content)
 
 
@@ -49,22 +52,33 @@ def apply_in_user_process(applier):
     from gpoa_lib.frontend.gsettings_mapping import WINDOWS_GSETTINGS
 
     storage = applier.storage
+    lifecycle = vars(storage).get('managed_lifecycle')
+    eligible = None if lifecycle is None else lifecycle.prepared_gsettings()
+    skipped = []
+    def prepared(schema, key):
+        if eligible is None or (schema, key) in eligible:
+            return True
+        skipped.append(ItemStatus('gsettings:' + schema.casefold() + ':' + key.casefold(),
+                                  'set', 'skipped', 'Original GSettings state is not prepared'))
+        return False
     rows = []
     for entry in applier.gsettings_keys:
+        schema, _, key = entry.hive_key.rpartition('/')[2].rpartition('.')
+        if not prepared(schema, key):
+            continue
         native = getattr(entry, 'native_variant', None)
         rows.append({'hive_key': entry.hive_key, 'data': entry.data if native is None else None,
                      'literal': None if native is None else native.print_(True),
                      'original_value': getattr(entry, 'original_value', False)})
     data = {}
-    for path in WINDOWS_GSETTINGS:
+    for path, target in WINDOWS_GSETTINGS.items():
         value = storage.get_key_value(path)
-        if value is not None:
+        if value is not None and prepared(*target):
             section, _, key = path.rpartition('/')
             data.setdefault(section, {})[key] = value
     branch = 'Software/BaseALT/Policies/GPUpdate'
     data[branch] = {key: storage.get_key_value(branch + '/' + key)
                    for key in ('GSettingsApplierUser', 'WindowsPoliciesMapping')}
-    lifecycle = vars(storage).get('managed_lifecycle')
     response = _call(os.getuid(), 'apply', {
         'rows': rows, 'data': data, 'username': applier.username,
         'cache': applier.file_cache is not None,
@@ -76,7 +90,7 @@ def apply_in_user_process(applier):
     if observed != expected:
         return ApplierResult.failed('gsettings_user', 'User GSettings write was not confirmed')
     return ApplierResult(result['name'], result['status'],
-        items=[ItemStatus(**item) for item in result['items']],
+        items=[ItemStatus(**item) for item in result['items']] + skipped,
         error=result['error'], metadata=result['metadata'])
 
 
@@ -118,6 +132,10 @@ def _apply(request):
 
 
 if __name__ == '__main__':
+    import logging
+    # SDK items travel through the typed reply. Reserve stderr for native Gio
+    # diagnostics, rather than warnings about unrelated, unavailable aliases.
+    logging.getLogger().addHandler(logging.NullHandler())
     sys.path.insert(0, sys.argv[2])
     request = json.loads(sys.stdin.buffer.read(16 * 1024 * 1024 + 1))
     if sys.argv[1] in ('inspect', 'observe'):

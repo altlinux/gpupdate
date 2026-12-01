@@ -571,6 +571,14 @@ class OriginalCapture(_AliasPreparation):
     def user_resets(self, storage=None):
         return tuple(self.resets)
 
+    def prepared_gsettings(self):
+        """Freeze User writes to keys whose original was prepared this pass."""
+        prepared = self._completed_resources | self.restorations.keys()
+        return frozenset((record['path'].rpartition('/')[2].rpartition('.')[0],
+                          record['path'].rpartition('/')[2].rpartition('.')[2])
+                         for resource, record in self.records.items()
+                         if resource.startswith('gsettings:') and resource in prepared)
+
     def completed_pending(self, paths):
         from ..storage.managed_scope import registry_identity
         return {path for path in paths if registry_identity(path) in self._completed or
