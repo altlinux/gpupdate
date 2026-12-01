@@ -198,11 +198,27 @@ and cached partial snapshots skip Polkit entirely, preventing replacement of
 shared domain rules. A configured local backend's complete refresh still runs it.
 This is not original-state restoration for Polkit.
 .PP
+User Polkit writes and cleanup require the administrative phase; an unprivileged
+cached User invocation does not perform them. Empty cleanup needs no Machine
+manifest. Active User rules require complete valid Machine inputs for precedence;
+disabled User Polkit does not read those dependencies. Rendering and staged-write
+failures report failure without truncating working rules. Separate rule files
+are not a multi-file transaction.
+.PP
 SDK runners use separate 49-z-gpupdate-api-<template>.rules files; their cleanup
 does not touch GPO names and vice versa. API files sort after the ordinary GPO
 files. Reapply old API configurations through the updated SDK before a complete
 GPO cleanup: old shared names do not identify their creator. Retired Polkit
 journal entries are ignored without deleting shared private state.
+.PP
+User GSettings schema inspection, capture, application and confirmation run in
+fresh processes with the target account's default backend/profile, avoiding
+administrator environment overrides and inherited Gio caches. Application uses
+the User phase's session bus; read-only inspection does not start one. A separate
+fresh process reads back current writes and restorations; a zero writer exit
+alone is not confirmation. Native diagnostics invalidate confirmation. A schema
+installed after capture waits until a later pass prepares its original before
+the corresponding direct or Windows-alias assignment may be written.
 .PP
 Uninstalled GSettings schemas or missing keys are skipped, without processing
 their locks or publishing empty outputs. A restore requiring a missing original
