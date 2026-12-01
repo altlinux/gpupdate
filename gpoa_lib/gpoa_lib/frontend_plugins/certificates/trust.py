@@ -155,9 +155,13 @@ def _parse_native(data, branch):
     # During migration both views are written by the same SDK. A partial view
     # or a lock that hides part of either projection must not remove trust.
     flat, flat_skipped = _parse_flat(data, branch, checked, projection=True)
+    flat_names = {key.casefold() for path, fields in data.items()
+                  if _normalized(path) == _normalized(branch) and isinstance(fields, dict)
+                  for key in fields}
     # The legacy projection can sanitize a malformed value (e.g. remove an
     # embedded line break). Such a row must never supply an anchor on its own.
-    if (any(flat.get(key) != value for key, value in desired.items()) or
+    if (any(flat.get(key) != value and (key not in rejected_keys or key not in flat_names)
+            for key, value in desired.items()) or
             (flat.keys() - desired.keys()) - rejected_keys or (flat_skipped and not skipped)):
         raise TrustError('CA contribution records differ from the effective CA list')
     return desired, skipped
