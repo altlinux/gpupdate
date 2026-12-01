@@ -75,7 +75,8 @@ def pending_original_paths(data, known, *, is_machine):
         branches.extend((CONTROL, GSETTINGS + 'Locks', *(entry[1] for entry in BROWSERS.values())))
     else:
         aliases = {path.casefold() for path in WINDOWS_GSETTINGS}
-    historical = {path.casefold() for path in known}
+    from ..storage.managed_scope import registry_identity
+    historical = {registry_identity(path) for path in known}
     pending = set()
     for branch, values in data.items():
         if not isinstance(values, dict) or not branch.casefold().startswith('software/'):
@@ -83,9 +84,9 @@ def pending_original_paths(data, known, *, is_machine):
         for key in values:
             path = branch + '/' + key
             folded = path.casefold()
-            if (folded not in historical and
+            if (registry_identity(path) not in historical and
                     (folded in aliases or any(_under(path, candidate) for candidate in branches))):
-                pending.add(folded)
+                pending.add(registry_identity(path))
     return sorted(pending)
 
 
@@ -476,7 +477,7 @@ class OriginalCapture(_AliasPreparation):
         return frozenset(resources)
 
     def capture(self):
-        from ..storage.managed_scope import assignment_paths, plan_resources
+        from ..storage.managed_scope import assignment_paths, plan_resources, registry_identity
         replacements = {}
         for resource, record in self.records.items():
             if resource.startswith('browser:'):
@@ -529,7 +530,7 @@ class OriginalCapture(_AliasPreparation):
                     self.records.update((record['resource'], record) for record in captured)
                     for request in requests:
                         self._completed_resources.add(request.resource)
-                        self._completed.update(path.casefold() for path in (request.path, *request.aliases))
+                        self._completed.update(registry_identity(path) for path in (request.path, *request.aliases))
                 if removed and not self.store.writable():
                     raise OriginalStateError('An administrator must restore private original state')
                 for record in removed:
@@ -560,7 +561,8 @@ class OriginalCapture(_AliasPreparation):
         return tuple(self.resets)
 
     def completed_pending(self, paths):
-        return {path for path in paths if path.casefold() in self._completed or
+        from ..storage.managed_scope import registry_identity
+        return {path for path in paths if registry_identity(path) in self._completed or
                 self._resource(path, self.uid)[1] in self._completed_resources}
 
     def confirmed_items(self, handler):

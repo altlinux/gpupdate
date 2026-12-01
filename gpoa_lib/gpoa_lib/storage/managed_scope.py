@@ -6,6 +6,7 @@
 
 import copy
 from dataclasses import dataclass
+from functools import lru_cache
 
 from .policy_source import normalize_path, within_branch
 from .branch_filter import MANAGED_ASSIGNMENTS
@@ -14,6 +15,23 @@ from .branch_filter import MANAGED_ASSIGNMENTS
 MANIFEST = MANAGED_ASSIGNMENTS
 CONFIG = 'Software/BaseALT/Policies/GPUpdate'
 EXCLUDED = ('Software/BaseALT/Policies/Preferences', 'Software/BaseALT/Policies/GpoPriority')
+
+
+@lru_cache(maxsize=1)
+def _browser_branches():
+    from ..handler_catalog import builtin_handlers
+    handlers = builtin_handlers()
+    return tuple(handlers[name].branches[0] for name in
+                 ('firefox', 'thunderbird', 'chromium', 'yandex_browser'))
+
+
+def registry_identity(path):
+    """Registry branches fold case; emitted browser JSON names do not."""
+    path = normalize_path(path)
+    for branch in _browser_branches():
+        if within_branch(path, branch) and len(path) > len(branch):
+            return branch.casefold() + path[len(branch):]
+    return path.casefold()
 
 
 @dataclass(frozen=True)
@@ -89,7 +107,7 @@ def resource_aliases(paths, uid=None):
             canonical = 'Software/BaseALT/Policies/gsettings/' + schema + '.' + key
             if {alias.casefold(), canonical.casefold()} & wanted:
                 result.update((alias, canonical))
-    return frozenset(path.casefold() for path in result)
+    return frozenset(registry_identity(path) for path in result)
 
 
 def select_registry(data, paths, *, configuration=True):
@@ -97,7 +115,7 @@ def select_registry(data, paths, *, configuration=True):
     selected = {}
     for section, values in data.items():
         entries = {key: copy.deepcopy(value) for key, value in values.items()
-                    if (section + '/' + key).casefold() in paths or
+                    if registry_identity(section + '/' + key) in paths or
                     reserved_windows_ca_key(section) or
                     configuration and section.casefold() == CONFIG.casefold()}
         if entries:

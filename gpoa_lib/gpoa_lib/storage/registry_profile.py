@@ -607,18 +607,21 @@ class RegistryProfileView:
         return selected
 
     def assignment_active(self, path):
-        path = path.replace('\\', '/').strip('/').casefold()
-        if self._scope is not None and path not in self._scope and not path.startswith(
+        from .managed_scope import registry_identity
+        path = path.replace('\\', '/').strip('/')
+        folded = path.casefold()
+        if self._scope is not None and registry_identity(path) not in self._scope and not folded.startswith(
                 'software/basealt/policies/gpupdate/'):
             return False
-        return self._alias_choices.get(path, path) == path
+        return self._alias_choices.get(folded, folded) == folded
 
     def add_restoration(self, path, value):
         """Private CLI input, never included in the plugins' current-GPO snapshot."""
         path = path.replace('\\', '/').strip('/')
         section, _, key = path.rpartition('/')
         if self._scope is not None:
-            self._scope = self._scope | {path.casefold()}
+            from .managed_scope import registry_identity
+            self._scope = self._scope | {registry_identity(path)}
         self._registry.setdefault(section, {})[key] = value.unpack()
         self._registry_flat = flatten_dictionary(self._registry)
         self._variants[path] = value
