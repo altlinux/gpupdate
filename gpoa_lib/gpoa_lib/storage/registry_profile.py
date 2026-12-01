@@ -626,8 +626,11 @@ class RegistryProfileView:
                                'DriveMapsHomeDisableNetUser', 'DriveMapsName', 'DriveMapsNameUser'))
         current = any(within_branch(path, branch.casefold()) for path in self._scope for branch in branches)
         if name == 'polkit':
-            from ..frontend.polkit_state import polkit_required
-            return polkit_required(self, current)
+            from .managed_scope import assignment_context
+            # Empty input must reach the legacy fixed-name cleanup. A partial
+            # local view cannot safely replace a shared domain rule file.
+            _, complete = assignment_context(self._managed_data)
+            return complete
         if current:
             return True
         preference = {'scripts': 'Scripts', 'files': 'Files', 'folders': 'Folders',

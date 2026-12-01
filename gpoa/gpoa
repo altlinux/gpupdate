@@ -331,20 +331,16 @@ class gpoa_controller:
         """Complete a published domain transition before replacing it with partial input."""
         local = {resource: record['capture_id'] for resource, record in self._original_records.items()
                  if record['source'] != 'domain'}
+        if not local:
+            return
         from gpoa_lib.frontend.original_state import OriginalCapture
-        from gpoa_lib.frontend.polkit_state import has_local_polkit, recover_polkit_ownership
         from gpoa_lib.storage.managed_scope import assignment_paths, assignment_context
         try:
-            local_polkit = has_local_polkit(self.policy_uid)
-            if not local and not local_polkit:
-                return
             snapshot = Dconf_registry.get_dictionary_from_dconf_file_db(self.policy_uid, strict=True)
             check_cached_branch(snapshot)
             paths = assignment_paths(snapshot, required=True)
             source, complete = assignment_context(snapshot)
             if source == 'domain' and complete:
-                if local_polkit:
-                    recover_polkit_ownership(snapshot, self.policy_uid)
                 # Protect recorded aliases conservatively, without consulting
                 # handler switches, effective values or OS readers.
                 resources = OriginalCapture.assignment_resources(paths, self.policy_uid)

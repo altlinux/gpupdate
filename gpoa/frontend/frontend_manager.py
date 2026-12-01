@@ -202,15 +202,8 @@ class frontend_manager:
         if name in self.blocked_appliers:
             return _BlockedApplier(name, self.blocked_appliers[name])
         required = getattr(self.storage, 'handler_required', None)
-        try:
-            if required is not None and required(name) is False:
-                return _UnmanagedApplier(name)
-        except Exception as exc:
-            if name != 'polkit':
-                raise
-            detail = 'Polkit ownership preparation failed: ' + type(exc).__name__
-            self.blocked_appliers[name] = detail
-            return _BlockedApplier(name, detail)
+        if required is not None and required(name) is False:
+            return _UnmanagedApplier(name)
         return factory(*arguments)
 
     def _init_machine_appliers(self):
