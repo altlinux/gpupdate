@@ -48,8 +48,9 @@ CLI entry points, backends and GPT parsers remain under `gpoa/`.
   Explicit SDK sources and GPP/Preferences keep their own semantics.
 - **Deferred Control and rule cleanup**: uninstalled facilities stay pending
   without fictitious originals; installed peers proceed after capture. Query
-  errors remain failures. Polkit journals generated rules for retryable cleanup
-  after withdrawal, without deleting unknown legacy files or manual edits.
+  errors remain failures. Enabled Polkit handlers retain fixed-name GPO cleanup
+  on complete passes, including older outputs without a journal; partial modern
+  passes defer Polkit. SDK rules use separate `49-z-gpupdate-api-` filenames.
 - **GSettings safety**: missing schemas/keys are skipped without empty
   publication. Machine schema/lock compilations are prepared before publication;
   real failures preserve live files and fail the pass after independent handlers.
@@ -228,6 +229,13 @@ introduce unrelated work. After compilation/cached loading a detached snapshot
 supplies current inputs to built-in appliers and plugins through the final save.
 Private restore inputs are never passed to plugins as current assignments.
 Profile values are not copied into the backend's writable policy dictionary.
+
+Polkit's fixed-name GPO cleanup is an exception to empty-handler skipping: a
+complete pass runs the enabled handler even without current Polkit assignments.
+Modern partial local passes skip it to preserve shared domain rules. SDK calls
+use separate `49-z-gpupdate-api-` files. Reapply old API configurations through the
+updated SDK before the first full GPO cleanup, since old shared filenames do not
+identify their creator. See [Polkit output names](API_REFERENCE.md#polkit-output-names).
 
 This is **not a merged GPP/Preferences mode**. The
 `Software/BaseALT/Policies/Preferences` and
