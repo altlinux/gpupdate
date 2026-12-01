@@ -182,6 +182,20 @@ applying a domain assignment whose ownership record is still local.
 .PP
 Blocked handlers report a safe reason; zero failed items do not imply success.
 .PP
+An absent Control facility registration remains pending without a fictitious
+original and does not block installed facilities. A non-executable registration,
+dangling link, query error or timeout is an error, not absence. Installation after
+preparation requires first capture on a later pass. A missing facility needed
+for restoration retains its original for retry. Standalone SDK application
+continues to fail for missing facilities. Control/browser application failures
+fail the modern CLI after independent handlers.
+.PP
+Polkit cleanup journals generated rule hashes per Machine/UID. Authoritative
+withdrawal removes only unchanged owned rules, including after Previous has
+disappeared. Partial local passes retain domain rule files; unknown legacy files
+and administrator edits are not silently deleted. This is not original-state
+restoration for Polkit.
+.PP
 Uninstalled GSettings schemas or missing keys are skipped, without processing
 their locks or publishing empty outputs. A restore requiring a missing original
 schema/key stays recorded for retry. Unrelated Machine override keys and locks
