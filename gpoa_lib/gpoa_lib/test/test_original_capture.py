@@ -221,6 +221,32 @@ class OriginalCaptureTests(unittest.TestCase):
             assert set(full.restorations) == {'control:example'}
         ''')
 
+    def test_browser_spelling_change_restores_both_exact_keys_and_upgrades_old_identity(self):
+        self.run_program('''
+            from gpoa_lib.frontend.firefox_applier import firefox_applier
+            import json
+            flags['FirefoxApplier'] = 1
+            branch = 'Software/Policies/Mozilla/Firefox'
+            target = Path('/tmp/policies.json')
+            target.write_text(json.dumps({'policies': {'ExamplePolicy': True, 'Neighbor': 'keep'}}))
+            definition = ('FirefoxApplier', branch, ((str(target), ''),))
+            with patch.dict(BROWSERS, firefox=definition), patch.object(
+                    firefox_applier, '_firefox_applier__firefox_policies', '/tmp'):
+                old = store.capture([OriginalRequest(branch + '/ExamplePolicy',
+                    'browser:firefox:examplepolicy', lambda: GLib.Variant('(ss)', ('gpoa-json-v1', 'true')))])[0]
+                for rows in ({'ExamplePolicy': 0}, {'examplepolicy': 1}, {}):
+                    selected = view({settings: flags, branch: rows})
+                    capture = OriginalCapture(selected, store)
+                    assert capture.capture() == {}, capture.failures
+                    if rows == {'ExamplePolicy': 0}:
+                        assert store.records()['browser:firefox:ExamplePolicy']['capture_id'] == old['capture_id']
+                    result = firefox_applier(selected, 'fixture').apply()
+                    assert not result.failed_count, result.to_dict()
+                    capture.finish([result])
+            assert json.loads(target.read_text()) == {'policies': {'ExamplePolicy': True, 'Neighbor': 'keep'}}
+            assert store.records() == {}
+        ''')
+
     def test_browser_captures_only_owned_objects_with_exact_json_types(self):
         self.run_program('''
             flag, branch, _ = BROWSERS['firefox']
@@ -230,10 +256,10 @@ class OriginalCaptureTests(unittest.TestCase):
             with patch.dict(BROWSERS, {'firefox': (flag, branch, ((str(target), ''),))}):
                 selected = view({settings: flags, branch: {'Change': 0, 'New': 1}})
                 assert OriginalCapture(selected, store).capture() == {}
-                assert set(store.records()) == {'browser:firefox:change', 'browser:firefox:new'}
-                saved = store.value(store.records()['browser:firefox:change']).unpack()
+                assert set(store.records()) == {'browser:firefox:Change', 'browser:firefox:New'}
+                saved = store.value(store.records()['browser:firefox:Change']).unpack()
                 assert saved[0] == 'gpoa-json-v1' and json.loads(saved[1]) == {'nested': [False, None]}
-                assert store.records()['browser:firefox:new']['status'] == 'absent'
+                assert store.records()['browser:firefox:New']['status'] == 'absent'
                 original = dict(store.records())
                 target.write_text('{malformed')
                 assert OriginalCapture(view({settings: flags, branch: {'Change': 1, 'New': 0}}), store).capture() == {}
@@ -253,7 +279,7 @@ class OriginalCaptureTests(unittest.TestCase):
                     assert store.records() == {}
                 target.write_text('{"policies":{"Change":true}}')
                 assert OriginalCapture(view({settings: flags, branch: {'Change': 1}}), store).capture() == {}
-                assert store.records()['browser:firefox:change']['status'] == 'saved'
+                assert store.records()['browser:firefox:Change']['status'] == 'saved'
         ''')
 
     def test_user_absence_is_not_the_machine_default(self):
