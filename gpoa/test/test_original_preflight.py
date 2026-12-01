@@ -24,10 +24,33 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from frontend.frontend_manager import ApplicationPreflightError, frontend_manager
-from gpoa_lib.applier_result import ApplierResult
+from gpoa_lib.applier_result import ApplierResult, ItemStatus
 
 
 class OriginalPreflightTests(TestCase):
+    def test_scoped_handler_failures_are_reported_after_independent_work(self):
+        for name in ('control', 'firefox', 'thunderbird', 'chromium', 'yandex_browser', 'polkit'):
+            for raises in (False, True):
+                with self.subTest(name=name, raises=raises):
+                    failed, independent = Mock(), Mock()
+                    failed.apply.return_value = ApplierResult(name, 'partial',
+                        [ItemStatus('fixture', 'set', 'failed', 'private-backend-value')])
+                    if raises:
+                        failed.apply.side_effect = OSError('private-backend-value')
+                    independent.apply.return_value = ApplierResult.applied('independent')
+                    manager = frontend_manager.__new__(frontend_manager)
+                    manager.is_machine, manager.username = True, 'fixture'
+                    manager._registry_view = Mock()
+                    manager.results, manager.blocked_appliers = [], {}
+                    manager.machine_appliers = {name: failed, 'independent': independent}
+                    with patch('frontend.frontend_manager.plugin_manager',
+                               return_value=Mock(packages_ready=True, results=[])), \
+                            patch('frontend.frontend_manager.is_root', return_value=True):
+                        with self.assertRaisesRegex(ApplicationPreflightError, name) as failure:
+                            manager.apply_parameters()
+                    self.assertNotIn('private-backend-value', str(failure.exception))
+                    independent.apply.assert_called_once_with()
+
     def test_optional_rejection_warns_without_blocking_packages(self):
         packages = Mock()
         packages.apply.return_value = ApplierResult.applied('package')
