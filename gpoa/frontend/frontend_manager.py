@@ -170,6 +170,7 @@ class frontend_manager:
         self.plugins_disabled = plugins_disabled
         self._registry_view = registry_view
         self.blocked_appliers = dict(blocked_appliers or {})
+        self.preparation_failures = {}
         self._packages_ready = True
         self.username = determine_username(username)
         self.storage = (registry_view if registry_view is not None else
@@ -201,10 +202,17 @@ class frontend_manager:
     def _construct(self, name, factory, *arguments):
         if name in self.blocked_appliers:
             return _BlockedApplier(name, self.blocked_appliers[name])
-        required = getattr(self.storage, 'handler_required', None)
-        if required is not None and required(name) is False:
-            return _UnmanagedApplier(name)
-        return factory(*arguments)
+        try:
+            required = getattr(self.storage, 'handler_required', None)
+            if required is not None and required(name) is False:
+                return _UnmanagedApplier(name)
+            return factory(*arguments)
+        except Exception as exc:
+            if self._registry_view is None:
+                raise
+            detail = 'Policy handler preparation failed: ' + type(exc).__name__
+            self.preparation_failures[name] = detail
+            return _BlockedApplier(name, detail)
 
     def _init_machine_appliers(self):
         self.machine_appliers['laps_applier'] = self._construct('laps_applier', laps_applier, self.storage)
@@ -442,10 +450,12 @@ class frontend_manager:
             raise ApplicationPreflightError('\n'.join(diagnostics))
         for diagnostic in diagnostics:
             print('Warning: ' + diagnostic, file=sys.stderr)
-        if self.blocked_appliers:
+        if self.blocked_appliers or getattr(self, 'preparation_failures', None):
             diagnostics = _early_policy_diagnostics(
                 result for result in self.results if result.metadata.get('blocked') is True)
-            message = 'Original-state capture failed; affected handlers were not applied'
+            message = ('Policy handler preparation failed; affected handlers were not applied'
+                       if getattr(self, 'preparation_failures', None) else
+                       'Original-state capture failed; affected handlers were not applied')
             if diagnostics:
                 message += '\n' + '\n'.join(diagnostics)
             raise ApplicationPreflightError(message)
