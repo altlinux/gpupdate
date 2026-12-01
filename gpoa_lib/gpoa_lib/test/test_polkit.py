@@ -219,3 +219,10 @@ class PolkitUserMachinePrecedenceTestCase(unittest.TestCase):
         deny_all = _entry('Deny_All', '1')
         appl = self._applier(entries, machine_dict, deny_all=deny_all)
         self.assertEqual(appl.policies[0].args['Deny_All'], 0)
+
+    def test_disabled_machine_windows_mapping_does_not_suppress_user_denial(self):
+        machine = {'Software/BaseALT/Policies/GPUpdate': {
+                       'PolkitApplier': 1, 'WindowsPoliciesMapping': 0},
+                   'Software/Policies/Microsoft/Windows/RemovableStorageDevices': {'Deny_All': 1}}
+        applier = self._applier([], machine, deny_all=_entry('Deny_All', 1))
+        self.assertEqual(applier.policies[0].args['Deny_All'], 1)
