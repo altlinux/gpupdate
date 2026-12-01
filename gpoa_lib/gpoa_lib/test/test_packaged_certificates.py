@@ -51,6 +51,16 @@ class PackagedCertificatesTests(unittest.TestCase):
             self.assertEqual(info['module'], 'gpoa_lib.frontend_plugins.certificates_applier')
             self.assertEqual(info['contexts'], ['machine'])
 
+    def test_named_profile_creation_keeps_windows_only_ca_inputs(self):
+        from gpoa_lib.storage.windows_ca_policy import WINDOWS_CA_TRANSPORT, WINDOWS_CA_VALUE
+        data = {WINDOWS_CA_TRANSPORT: {WINDOWS_CA_VALUE: ['1', '1', 'fixture-origin', 'thumb', 'blob']}}
+        with tempfile.TemporaryDirectory() as directory, \
+                patch('gpoa_lib.applier_plugin_runner.PLUGIN_DIR', Path(directory)), \
+                patch('gpoa_lib.storage.registry_profile.read_registry_profile', return_value=data):
+            created = ApplierPluginRunner(registry_profile=True).create('certificates')
+        self.assertTrue(created, created.error)
+        self.assertEqual(created.data.applier.dict_dconf_db, data)
+
     def test_old_external_entrypoint_is_not_imported_even_without_an_allowlist(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
