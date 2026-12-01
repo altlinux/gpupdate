@@ -9,13 +9,19 @@ import unittest
 
 
 CONTROL = '''#!/bin/sh
+if [ ! -x "/etc/control.d/facilities/$1" ]; then
+    echo "control: No such facility: $1" >&2
+    exit 1
+fi
+state=/tmp/control-state
+if [ -e "/tmp/control-state-$1" ]; then state="/tmp/control-state-$1"; fi
 case "$2" in
 list) echo 'disabled enabled';;
 enabled|disabled)
     if [ -e /tmp/fail-control-write ]; then exit 1; fi
     if [ -e /tmp/ignore-control-write ]; then exit 0; fi
-    echo "$2" > /tmp/control-state;;
-*) if [ -e /tmp/fail-control-read ]; then exit 1; fi; cat /tmp/control-state;;
+    echo "$2" > "$state";;
+*) if [ -e /tmp/fail-control-read ]; then echo 'private fixture detail' >&2; exit 1; fi; cat "$state";;
 esac
 '''
 

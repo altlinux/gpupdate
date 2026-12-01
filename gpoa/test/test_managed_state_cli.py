@@ -37,6 +37,12 @@ class ManagedStateCliTests(unittest.TestCase):
             control = Path(temporary) / 'control'
             control.write_text(CONTROL)
             control.chmod(0o755)
+            facilities = Path(temporary) / 'control.d/facilities'
+            facilities.mkdir(parents=True)
+            for name in ('example', 'dvd+rw-format'):
+                facility = facilities / name
+                facility.write_text('#!/bin/sh\nexit 0\n')
+                facility.chmod(0o755)
             native.StorageWriterNativeTests.run_program(self,
                 'from pathlib import Path\n' + BOOTSTRAP + FIXTURE + LOCAL_POLICY + '''
 from gpoa_lib.storage.original_state import OriginalStateStore
@@ -58,7 +64,8 @@ def write_policy(value, extra=()):
         ET.SubElement(entry, 'Value').text = str(field)
     root.set('num_entries', str(len(values)))
     ET.ElementTree(root).write(directory / 'Registry.pol.xml', encoding='utf-8')
-''' + program, binds=('--ro-bind', str(control), '/usr/sbin/control', *binds),
+''' + program, binds=('--ro-bind', str(control), '/usr/sbin/control',
+                      '--bind', str(facilities.parent), '/etc/control.d', *binds),
                 runtime_profiles=True, as_root=True, private_state=True)
 
     def test_single_assignment_is_restored_and_stale_previous_cannot_repeat_it(self):
