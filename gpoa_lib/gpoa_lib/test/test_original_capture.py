@@ -123,6 +123,88 @@ class OriginalCaptureTests(unittest.TestCase):
                 assert OriginalCapture(view({settings: flags, CONTROL: {'example': 1}}), store).capture() == {}
         ''')
 
+    def test_missing_controls_preserve_one_observation_and_one_atomic_capture_of_available_resources(self):
+        self.run_program('''
+            from collections import Counter
+            from gpoa_lib.frontend.appliers.control import ControlUnavailableError
+            from gpoa_lib.frontend.control_applier import control_applier
+            flags['ControlApplier'] = 1
+            values = {'example': 'enabled', 'missing-one': 'enabled', 'missing-two': 'enabled'}
+            selected = view({settings: flags, CONTROL: values})
+            store.capture([])
+            calls = []
+            def read(name):
+                calls.append(name)
+                if name.startswith('missing-'):
+                    raise ControlUnavailableError('private backend detail', facility=name,
+                        action='list', returncode=1)
+                return GLib.Variant('s', 'disabled')
+            with patch('gpoa_lib.frontend.original_state.read_control', side_effect=read):
+                with patch.object(store, '_write', wraps=store._write) as publish:
+                    capture = OriginalCapture(selected, store)
+                    assert capture.capture() == {}
+                    assert publish.call_count == 1, publish.call_count
+            assert Counter(calls) == Counter(values.keys()), calls
+            assert set(store.records()) == {'control:example'}
+            assert store.value(store.records()['control:example']).unpack() == 'disabled'
+            pending = [(CONTROL + '/' + name).casefold() for name in values]
+            assert capture.completed_pending(pending) == {(CONTROL + '/example').casefold()}
+            assert capture.unavailable_controls == {'control:missing-one', 'control:missing-two'}
+            assert selected.get_policy_data()[CONTROL] == values
+            def command(self, action=None, **options):
+                assert self.control_name == 'example', self.control_name
+                return (b'disabled enabled\\n', '') if action == 'list' else (b'', '')
+            with patch('gpoa_lib.frontend.appliers.control.control._run_control', command):
+                result = control_applier(selected).apply()
+            assert result.status == 'applied', result
+            assert result.applied_count == 1 and result.skipped_count == 2
+            assert all('private' not in item.detail for item in result.items)
+        ''')
+
+    def test_hard_control_error_after_missing_resources_keeps_the_capture_batch_unpublished(self):
+        self.run_program('''
+            from gpoa_lib.frontend.appliers.control import ControlUnavailableError
+            from gpoa_lib.frontend.original_state import ControlObservationError
+            flags['ControlApplier'] = 1
+            selected = view({settings: flags, CONTROL: {'example': 1, 'missing': 1, 'broken': 1}})
+            store.capture([])
+            before = store.path.read_bytes()
+            def read(name):
+                if name == 'missing':
+                    raise ControlUnavailableError('private missing detail', facility=name,
+                        action='list', returncode=1)
+                if name == 'broken':
+                    raise ControlObservationError(name, 'status', 'failed (exit code 1)')
+                return GLib.Variant('s', 'disabled')
+            with patch('gpoa_lib.frontend.original_state.read_control', side_effect=read):
+                with patch.object(store, '_write', wraps=store._write) as publish:
+                    capture = OriginalCapture(selected, store)
+                    failures = capture.capture()
+                    publish.assert_not_called()
+            assert set(failures) == {'control'}, failures
+            assert 'broken status' in failures['control'] and 'exit code 1' in failures['control'], failures
+            assert store.records() == {}
+            assert store.path.read_bytes() == before
+            assert capture.completed_pending([(CONTROL + '/example').casefold()]) == set()
+        ''')
+
+    def test_installation_after_preparation_cannot_apply_a_control_without_its_original(self):
+        self.run_program('''
+            from gpoa_lib.frontend.appliers.control import ControlUnavailableError
+            from gpoa_lib.frontend.control_applier import control_applier
+            flags['ControlApplier'] = 1
+            selected = view({settings: flags, CONTROL: {'missing': 1}})
+            missing = ControlUnavailableError('not installed', facility='missing', action='list', returncode=1)
+            with patch('gpoa_lib.frontend.original_state.read_control', side_effect=missing):
+                capture = OriginalCapture(selected, store)
+                assert capture.capture() == {}
+            with patch('gpoa_lib.frontend.control_applier.control', side_effect=AssertionError('uncaptured write')):
+                result = control_applier(selected).apply()
+            assert result.status == 'skipped' and result.skipped_count == 1, result
+            assert store.records() == {}
+            assert capture.completed_pending([(CONTROL + '/missing').casefold()]) == set()
+        ''')
+
     def test_partial_local_snapshot_does_not_restore_domain_resources_even_from_cache(self):
         self.run_program('''
             flags['ControlApplier'] = 1
