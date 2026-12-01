@@ -1,0 +1,92 @@
+# Copyright (C) 2026 BaseALT Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Capture, apply and restore User GSettings outside administrator Gio caches."""
+
+from pathlib import Path
+import os
+import shutil
+from tempfile import TemporaryDirectory
+import unittest
+
+from gpoa_lib.test import test_storage_writer_native as native
+
+
+@unittest.skipUnless(all(shutil.which(name) for name in ('bwrap', 'dconf', 'dbus-run-session')),
+                     'bubblewrap, dconf and a private session bus are required')
+class UserGSettingsContextTests(unittest.TestCase):
+    @unittest.skipIf(os.geteuid() == 0, 'use the cross-UID privileged fixtures when running as root')
+    def test_apply_and_restore_use_the_same_user_backend_and_schema_as_capture(self):
+        program = r'''
+import json, os, pwd, subprocess, sys
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+from gi.repository import Gio, GLib
+from gpoa_lib import Dconf_registry, StorageWriter
+from gpoa_lib.frontend.original_state import OriginalCapture, read_gsetting, GSETTINGS
+from gpoa_lib.frontend.gsettings_applier import gsettings_applier_user
+from gpoa_lib.storage.managed_scope import with_assignment_manifest
+from gpoa_lib.storage.original_state import OriginalStateStore
+from gpoa_lib.storage.registry_profile import RegistryPolicyView
+home = Path('/tmp/user-home'); home.mkdir(exist_ok=True)
+account = pwd.getpwuid(os.getuid())
+fields = list(account); fields[5] = str(home)
+target = pwd.struct_passwd(fields)
+schema = '<schemalist><schema id="org.example.Context" path="/{}/"><key name="flag" type="b"><default>false</default></key></schema></schemalist>'
+system = Path('/usr/share/glib-2.0/schemas')
+(system / 'fixture.gschema.xml').write_text(schema.format('user'))
+admin = Path('/tmp/admin-schemas'); admin.mkdir()
+(admin / 'fixture.gschema.xml').write_text(schema.format('admin'))
+for directory in (system, admin):
+    subprocess.run(['/usr/bin/glib-compile-schemas', '--strict', str(directory)], check=True)
+os.environ.update(GSETTINGS_SCHEMA_DIR=str(admin), GSETTINGS_BACKEND='memory', DCONF_PROFILE='system')
+definition = Gio.SettingsSchemaSource.get_default().lookup('org.example.Context', False)
+assert definition.get_path() == '/admin/'
+admin_setting = Gio.Settings.new_full(definition, None, None)
+assert admin_setting.get_user_value('flag') is None
+uid = os.getuid()
+assert uid > 0
+flags = {'GSettingsApplierUser': 1, 'WindowsPoliciesMapping': 0}
+settings = 'Software/BaseALT/Policies/GPUpdate'
+StorageWriter('policy').write(with_assignment_manifest({})).compile()
+store = OriginalStateStore(uid)
+def view(assigned):
+    data = with_assignment_manifest({settings: flags, **({GSETTINGS: assigned} if assigned else {})})
+    StorageWriter('policy', uid=uid).clear().write(data).compile()
+    return RegistryPolicyView(Dconf_registry, uid=uid, contextual=True, managed=data)
+with patch('pwd.getpwuid', return_value=target):
+    selected = view({'org.example.Context.flag': 1})
+    capture = OriginalCapture(selected, store, uid=uid)
+    assert capture.capture() == {}, capture.failures
+    result = gsettings_applier_user(selected, None, account.pw_name).user_context_apply()
+    assert not result.failed_count, result.to_dict()
+    actual = read_gsetting('org.example.Context', 'flag', uid)
+    assert actual is not None and actual.equal(GLib.Variant('b', True)), actual
+    assert admin_setting.get_user_value('flag') is None, 'inherited administrator backend was changed'
+    selected = view({})
+    capture = OriginalCapture(selected, store, uid=uid)
+    assert capture.capture() == {}, capture.failures
+    applier = gsettings_applier_user(selected, None, account.pw_name)
+    applier.original_resets = capture.user_resets()
+    result = applier.user_context_apply()
+    assert not result.failed_count, result.to_dict()
+    capture.finish([result])
+    assert read_gsetting('org.example.Context', 'flag', uid) is None
+    assert store.records() == {}
+'''
+        with TemporaryDirectory() as schemas:
+            native.StorageWriterNativeTests.run_program(self, '''
+import os, subprocess, sys, gpoa_lib
+from pathlib import Path
+Path('/run/dbus/users').mkdir(parents=True)
+runtime = Path('/run/user') / str(os.getuid()); runtime.mkdir(parents=True, mode=0o700)
+os.environ['XDG_RUNTIME_DIR'] = str(runtime)
+home = Path('/tmp/user-home'); home.mkdir()
+os.environ.update(HOME=str(home), XDG_CONFIG_HOME=str(home / '.config'),
+                  XDG_CACHE_HOME=str(home / '.cache'), XDG_DATA_HOME=str(home / '.local/share'))
+for name in ('GSETTINGS_BACKEND', 'GSETTINGS_SCHEMA_DIR', 'DCONF_PROFILE'):
+    os.environ.pop(name, None)
+subprocess.run(['dbus-run-session', sys.executable, '-I', '-B', '-c', ''' + repr(program) + ''',
+    str(Path(gpoa_lib.__file__).resolve().parents[1])], check=True, timeout=20)
+''', private_state=True, binds=('--bind', schemas, '/usr/share/glib-2.0/schemas'))
