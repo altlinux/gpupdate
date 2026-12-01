@@ -999,8 +999,9 @@ runner: экземпляр хранит снимок каталога.
 
 `list_handlers(detailed=True)` возвращает отдельные описания: `name`, `kind`,
 `module`, `branches`, `contexts`, `factories`, `entities`, `selection_mode`,
-`required_keys`, `application_supported`, `status_factory`. Это сведения об
-объявленных entrypoint, а не доказательство успеха операции во время выполнения.
+`required_keys`, `application_supported`, `status_factory`, `execution_phase`.
+Это сведения об объявленных entrypoint, а не доказательство успеха операции
+во время выполнения.
 
 ### Методы
 

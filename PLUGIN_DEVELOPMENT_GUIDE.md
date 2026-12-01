@@ -38,6 +38,10 @@ return `status='partial'`, no `error`, no failed items, at least one skipped ite
 and literal `metadata['optional_policy_skips']=True`, with no `packages_ready`
 field. This exception is for rejected input only, never execution or state
 failures. A required plugin still needs complete, error-free application.
+An applied, error-free result with no failed/skipped items may mark
+`configuration_absent=True` together with `configuration_ready=False` (and no
+`packages_ready`) for a completed withdrawal. It permits optional cleanup but
+does not satisfy a required plugin. Do not use it for pending or failed work.
 For a user-facing reason, set `policy_diagnostic` to a bounded, sanitized message;
 raw exception text, policy values and original settings may contain secrets.
 

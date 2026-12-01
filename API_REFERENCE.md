@@ -1006,8 +1006,8 @@ after changing installed code; instances retain their catalog snapshot.
 
 `list_handlers(detailed=True)` returns detached descriptions: `name`, `kind`,
 `module`, `branches`, `contexts`, `factories`, `entities`, `selection_mode`,
-`required_keys`, `application_supported`, `status_factory`. This is information
-about declared entrypoints, not proof that a runtime operation will succeed.
+`required_keys`, `application_supported`, `status_factory`, `execution_phase`.
+This describes declared entrypoints, not proof that a runtime operation will succeed.
 
 ### Methods
 
