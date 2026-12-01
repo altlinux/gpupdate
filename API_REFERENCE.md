@@ -692,6 +692,33 @@ mode; use `check()`/`run()` instead. There is no automatic retry, rollback,
 resource ownership arbitration, or guarantee of atomic multi-command execution.
 The caller must obtain authorization separately (for example via Alterator).
 
+### Polkit output names
+
+`ApplierRunner` and `ApplierPluginRunner` always use separate API Polkit files,
+including `create()` results, named calls and supported automatic/key batches.
+The three Machine filenames are:
+
+- `49-z-gpupdate-api-49-gpoa_disk_permissions.rules`
+- `49-z-gpupdate-api-49-alt_group_policy_permissions.rules`
+- `49-z-gpupdate-api-47-alt_group_policy_permissions.rules`
+
+The existing templates are unchanged. Output selection is fixed by the SDK
+entrypoint, not by `activation`, a registry flag or the selected `data`, `db_name`,
+`db_path` or `registry_profile` source. Existing supported execution contexts and
+activation gates are unchanged. Calls share the API output set; there is no
+separate filename per invocation or per SDK client.
+
+Ordinary `gpoa` keeps the standard GPO filenames. Empty template cleanup removes
+only the selected namespace's files, and does not sweep the rules directory.
+The API names sort after all five built-in Machine/User GPO template names;
+when both return a decision for an action, the earlier GPO rule wins according
+to normal Polkit ordering. Other administrators' rules retain native ordering.
+
+**Upgrade:** API files previously written under standard GPO names cannot be
+distinguished from old GPO outputs. Reapply them with the updated SDK before the
+first complete GPO cleanup. No automatic rename/adoption is attempted. Retired
+Polkit journal entries are unused; do not delete the shared resource-state database.
+
 ### Methods
 
 #### `create(applier_name, prefix=None, keys=None)`
@@ -1047,6 +1074,9 @@ returning `None` fails; the runner does not try another execution context.
 These are the packaged Machine routes of `ApplierPluginRunner`, not the full
 set of modules in ordinary `gpoa`. Application support still requires suitable
 input, installed dependencies and sufficient privileges.
+
+The `polkit` route uses the [separate API output names](#polkit-output-names),
+including exact-key batches. It does not publish to ordinary GPO rule filenames.
 
 | Handler | Application `run()` | Read-only `status()` |
 |---------|---------------------|----------------------|
