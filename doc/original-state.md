@@ -142,6 +142,18 @@ concurrent administrator edit rejects publication rather than losing that edit.
 Restoring an already absent key/section is a no-op, so acknowledgement retries
 also work after the last managed override section has disappeared.
 
+CLI Control capture defers a failed query only when the facility registration is
+absent from `/etc/control.d/facilities`. It creates no fictitious original or
+absence record, leaves new inputs pending and lets installed facilities proceed.
+Installing a facility after preparation cannot bypass its first capture; a later
+pass must preserve its original before applying it. Standalone SDK execution
+still reports a missing facility as an application failure. A non-executable or
+unreadable registration, query failure or timeout remains a capture error and
+blocks Control. Query diagnostics identify the validated facility and operation
+without publishing original values or backend output. A withdrawn resource whose
+facility disappeared keeps its original and reports incomplete restoration until
+the facility is available again; independent Control tasks may still proceed.
+
 Uninstalled GSettings schemas/keys are skipped without empty publication or
 processing their locks. A pending restoration whose original schema/key is no
 longer installed stays recorded and reports failure. Windows/direct GSettings
