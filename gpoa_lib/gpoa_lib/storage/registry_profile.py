@@ -578,7 +578,7 @@ class RegistryProfileView:
             data = self._managed_data
         elif self._machine_snapshot is not None:
             if self._machine_snapshot.content is None:
-                return 'local', True
+                raise ValueError('Machine policy publication is unavailable')
             data = self._machine_snapshot.data
         else:
             raise ValueError('Machine policy authority is unavailable')
