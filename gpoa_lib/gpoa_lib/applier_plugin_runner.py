@@ -340,7 +340,7 @@ class ApplierPluginRunner:
                 if registry_path is not None:
                     raise ValueError('Custom built-in paths are not supported')
                 data = select_handler_data(
-                    self._read_data(), candidate.branches, keys,
+                    self._read_data(candidate.branches), candidate.branches, keys,
                     selection_mode=candidate.selection_mode)
                 data = prepare_builtin_data(candidate, data)
                 cache = (self._get_file_cache(username)
