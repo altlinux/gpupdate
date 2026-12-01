@@ -159,6 +159,10 @@ def is_element_applied(element: Dict, element_type: str, username: str = None) -
     '''
     if not element.get('apply_once'):
         return False
+    # Cached current preferences carry the latest successful receipt. Previous
+    # must remain the older generation so interrupted withdrawals can retry.
+    if element.get('applied'):
+        return True
 
     previous = get_previous_elements(element_type, username)
     elem_uid = element.get('uid')
