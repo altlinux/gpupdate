@@ -390,6 +390,20 @@ class CertificatesTest(unittest.TestCase):
         del data[BRANCH][first[0]]
         self.assertEqual(self.apply_snapshot(data).status, 'failed')
 
+    def test_unexplained_case_variant_in_the_flat_ca_projection_is_an_error(self):
+        from gpoa_lib.frontend_plugins.certificates.trust import (
+            MANIFEST_BRANCH, MANIFEST_VALUE, RECORD_BRANCH, RECORD_VALUE,
+        )
+        row = certificate('Valid native CA')
+        self.assert_applied([row])
+        before = self.bundle.read_bytes(), self.state.path.read_bytes()
+        data = {MANIFEST_BRANCH: {MANIFEST_VALUE: ['1', 'local']},
+                RECORD_BRANCH + '/local': {RECORD_VALUE: ['1', *row]},
+                BRANCH: {row[0]: row[1], row[0].upper(): 'unexplained-invalid-value'}}
+        result = self.apply_snapshot(data)
+        self.assertEqual(result.status, 'failed', result.to_dict())
+        self.assertEqual(before, (self.bundle.read_bytes(), self.state.path.read_bytes()))
+
     @unittest.skipUnless(preg is not None and shutil.which('dconf'), 'Samba and dconf are required')
     @with_windows_clock
     def test_scoped_windows_transport_does_not_discard_malformed_effective_fields(self, _clock):
