@@ -176,6 +176,14 @@ class CertificatesTest(unittest.TestCase):
         self.assert_applied([second])
         self.assertFalse(self.store.path(first[0]).exists())
 
+    def test_completed_ca_withdrawal_is_not_a_packages_prerequisite(self):
+        self.assert_applied([certificate('Removed CA')])
+        for _ in range(2):
+            result = self.apply([])
+            self.assertEqual(result.status, 'applied', result.to_dict())
+            self.assertIs(result.metadata['configuration_ready'], False)
+        self.assertFalse(list(self.anchors.glob('*.crt')))
+
     def status_snapshot(self, data):
         return create_status_checker(data, anchors=self.store, state_store=self.state).status()
 
