@@ -54,6 +54,25 @@ class CachedPolicyTests(unittest.TestCase):
         self.assertIn(withdrawn, removed)
         self.assertEqual(accepted['Previous/' + prefix]['Files'], [withdrawn])
 
+    def test_completed_cached_apply_once_keeps_current_receipt_and_pending_withdrawals(self):
+        from gpoa_lib.storage.gpp_state import GppStateManager
+        prefix = 'Software/BaseALT/Policies/Preferences/user'
+        for kind in ('Files', 'Folders', 'Shortcuts'):
+            with self.subTest(kind=kind):
+                Dconf_registry.reset()
+                current = {'uid': 'current', 'policy_guid': 'current-gpo', 'apply_once': True,
+                           'applied': 'confirmed-success', 'is_in_user_context': True, 'type': 'FILESYSTEM'}
+                previous = {'uid': 'withdrawn', 'policy_guid': 'old-gpo', 'action': 'C', 'remove_policy': True}
+                data = {prefix: {kind: [current]}, 'Previous/' + prefix: {kind: [previous]}}
+                with patch.object(Dconf_registry, 'get_dictionary_from_dconf_file_db', return_value=data):
+                    accepted = load_cached_policy('user', 1234, False)
+                state = GppStateManager('user')
+                obj = getattr(Dconf_registry, kind.lower())[0]
+                self.assertTrue(state.should_skip(dict(obj), kind, obj))
+                self.assertEqual(obj.applied, 'confirmed-success')
+                self.assertEqual(state.find_removed(kind, [dict(obj)]), [previous])
+                self.assertEqual(accepted['Previous/' + prefix][kind], [previous])
+
     def test_cached_filters_remain_evaluable_and_serializable(self):
         from gpt.filter import Filter
         from gpoa_lib.storage.dconf_registry import _evaluate_filters
