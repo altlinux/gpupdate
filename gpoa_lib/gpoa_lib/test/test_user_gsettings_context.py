@@ -59,9 +59,10 @@ settings = 'Software/BaseALT/Policies/GPUpdate'
 windows = 'Software/Policies/Microsoft/Windows/Control Panel/Desktop'
 StorageWriter('policy').write(with_assignment_manifest({})).compile()
 store = OriginalStateStore(uid)
-def view(assigned):
+def view(assigned, aliases=None, include_screen_active=True):
     data = with_assignment_manifest({settings: flags, **({GSETTINGS: assigned,
-        windows: {'ScreenSaveActive': 1}} if assigned else {})})
+        windows: {**({'ScreenSaveActive': 1} if include_screen_active else {}),
+                  **(aliases or {})}} if assigned else {})})
     StorageWriter('policy', uid=uid).clear().write(data).compile()
     return RegistryPolicyView(Dconf_registry, uid=uid, contextual=True, managed=data)
 with patch('pwd.getpwuid', return_value=target):
@@ -95,6 +96,49 @@ with patch('pwd.getpwuid', return_value=target):
     assert read_gsetting('org.example.Context', 'flag', uid) is None
     assert read_gsetting('org.mate.screensaver', 'idle-activation-enabled', uid).equal(GLib.Variant('b', False))
     assert store.records() == {}
+    selected = view({'org.example.Late.flag': 1}, {'ScreenSaveTimeOut': 30}, include_screen_active=False)
+    capture = OriginalCapture(selected, store, uid=uid)
+    assert capture.capture() == {}, capture.failures
+    assert 'gsettings:org.example.late:flag' not in capture.records
+    assert 'gsettings:org.mate.session:idle-delay' not in capture.records
+    (system / 'late.gschema.xml').write_text(
+        '<schemalist><schema id="org.example.Late" path="/late/">'
+        '<key name="flag" type="b"><default>false</default></key></schema>'
+        '<schema id="org.mate.session" path="/session/">'
+        '<key name="idle-delay" type="i"><default>0</default></key></schema></schemalist>')
+    subprocess.run(['/usr/bin/glib-compile-schemas', '--strict', str(system)], check=True)
+    result = gsettings_applier_user(selected, None, account.pw_name).user_context_apply()
+    assert read_gsetting('org.example.Late', 'flag', uid) is None, 'new schema bypassed original capture'
+    assert read_gsetting('org.mate.session', 'idle-delay', uid) is None, 'new alias bypassed original capture'
+    assert any(item.result == 'skipped' for item in result.items), result.to_dict()
+    capture = OriginalCapture(selected, store, uid=uid)
+    assert capture.capture() == {}, capture.failures
+    result = gsettings_applier_user(selected, None, account.pw_name).user_context_apply()
+    assert not result.error and not result.failed_count, result.to_dict()
+    assert read_gsetting('org.example.Late', 'flag', uid).equal(GLib.Variant('b', True))
+    assert read_gsetting('org.mate.session', 'idle-delay', uid).equal(GLib.Variant('i', 30))
+    selected = view({})
+    capture = OriginalCapture(selected, store, uid=uid)
+    assert capture.capture() == {}, capture.failures
+    applier = gsettings_applier_user(selected, None, account.pw_name)
+    applier.original_resets = capture.user_resets()
+    originals = store.records()
+    database_dir = home / '.config/dconf'
+    database_dir.chmod(0)
+    try:
+        failed = applier.user_context_apply()
+        confirmed = capture.finish([failed])
+        assert not confirmed, 'failed reads certified absence and forgot private originals'
+        assert failed.error or failed.failed_count, failed.to_dict()
+        assert store.records() == originals
+    finally:
+        database_dir.chmod(0o700)
+    assert read_gsetting('org.example.Late', 'flag', uid).equal(GLib.Variant('b', True))
+    result = applier.user_context_apply()
+    capture.finish([result])
+    assert read_gsetting('org.example.Late', 'flag', uid) is None
+    assert read_gsetting('org.mate.session', 'idle-delay', uid) is None
+    assert store.records() == {}, result.to_dict()
 '''
         with TemporaryDirectory() as schemas:
             native.StorageWriterNativeTests.run_program(self, '''
