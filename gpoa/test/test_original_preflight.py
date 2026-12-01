@@ -89,6 +89,23 @@ class OriginalPreflightTests(TestCase):
                         manager.apply_parameters()
                 getattr(independent, method).assert_called_once_with()
 
+    def test_changed_machine_snapshot_blocks_packages_but_not_independent_work(self):
+        packages, independent = Mock(), Mock()
+        independent.apply.return_value = ApplierResult.applied('independent')
+        manager = frontend_manager.__new__(frontend_manager)
+        manager.is_machine, manager.username = True, 'fixture'
+        manager.results, manager.blocked_appliers = [], {}
+        manager._registry_view = Mock()
+        manager._registry_view.validate_snapshot.side_effect = ValueError('snapshot changed')
+        manager.machine_appliers = {'package': packages, 'independent': independent}
+        with patch('frontend.frontend_manager.plugin_manager',
+                   return_value=Mock(packages_ready=True, results=[])), \
+                patch('frontend.frontend_manager.is_root', return_value=True):
+            with self.assertRaisesRegex(ApplicationPreflightError, 'Packages failed'):
+                manager.apply_parameters()
+        packages.apply.assert_not_called()
+        independent.apply.assert_called_once_with()
+
     def test_machine_gsettings_failure_is_reported_after_independent_appliers(self):
         gsettings, independent = Mock(), Mock()
         gsettings.apply.return_value = ApplierResult.failed('gsettings', 'compilation failed')

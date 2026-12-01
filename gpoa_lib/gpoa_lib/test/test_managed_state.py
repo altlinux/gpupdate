@@ -185,6 +185,42 @@ class ManagedProfileTests(unittest.TestCase):
 
 
 class ManagedUserSettingsTests(unittest.TestCase):
+    def test_scoped_capture_rejects_replaced_policy_and_freezes_machine_dependencies(self):
+        native.StorageWriterNativeTests.run_program(self, '''
+from gpoa_lib.storage.dconf_registry import Dconf_registry
+from gpoa_lib.storage.managed_scope import with_assignment_manifest
+from gpoa_lib.storage.registry_profile import RegistryProfileView
+branch = 'Software/Example'
+accepted = with_assignment_manifest({branch: {'Owned': 'old'}})
+StorageWriter('policy', uid=1001).write(accepted).compile()
+StorageWriter('policy').write(accepted).compile()
+class Profile(RegistryProfileView):
+    @staticmethod
+    def _read(uid, **options):
+        if Profile.replace:
+            StorageWriter('policy', uid=1001).clear().write(with_assignment_manifest(
+                {}, source='local', complete=False)).compile()
+        return {branch: {'Owned': 'old'}}
+Profile.replace = True
+try:
+    Profile(Dconf_registry, 1001, contextual=True, managed=accepted)
+except ValueError:
+    pass
+else:
+    raise AssertionError('Mixed two generations of accepted User policy')
+Profile.replace = False
+StorageWriter('policy', uid=1001).clear().write(accepted).compile()
+view = Profile(Dconf_registry, 1001, contextual=True, managed=accepted)
+StorageWriter('policy').clear().write(with_assignment_manifest({branch: {'Owned': 'new'}})).compile()
+assert view.get_policy_data()[branch]['Owned'] == 'old'
+try:
+    view.validate_machine_snapshot()
+except ValueError:
+    pass
+else:
+    raise AssertionError('A stale Machine prerequisite was accepted')
+''', private_state=True)
+
     def test_machine_dependency_without_manifest_cannot_expand_a_scoped_user_view(self):
         native.StorageWriterNativeTests.run_program(self, '''
 from gpoa_lib.storage.registry_profile import RegistryProfileView
