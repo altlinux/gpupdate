@@ -161,15 +161,14 @@ else:
 
 def read_gsetting(schema, key, uid=None):
     from gi.repository import GLib
-    env, identity = _identity(uid)
     if uid is None:
+        env, identity = _identity(uid)
         env['DCONF_PROFILE'] = 'system'
     else:
         # The privileged User writer starts with a clean environment. Observe
         # the same default backend/schema/profile, not the administrator's.
-        names = ('HOME', 'USER', 'USERNAME', 'LOGNAME', 'LANG', 'LC_CTYPE',
-                 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR')
-        env = {name: env[name] for name in names if name in env}
+        from .user_gsettings import user_environment
+        env, identity = user_environment(uid)
     done = subprocess.run([sys.executable, '-I', '-B', '-c', _GSETTINGS_READER,
                            json.dumps([schema, key, uid is not None])],
                           env=env, stdin=subprocess.DEVNULL, capture_output=True,
@@ -378,10 +377,16 @@ class OriginalCapture(_AliasPreparation):
                         if path.casefold() == alias.casefold():
                             selected.setdefault(target, path)
             requests = []
-            source = Gio.SettingsSchemaSource.get_default()
+            isolated = self.uid is not None and getattr(self.storage, '_contextual', False) is True
+            if isolated:
+                from .user_gsettings import supported_keys
+                supported = supported_keys(self.uid, selected)
+            source = None if isolated else Gio.SettingsSchemaSource.get_default()
             for (schema, key), path in selected.items():
                 definition = source.lookup(schema, True) if source else None
-                if definition is None or not definition.has_key(key):
+                available = ((schema, key) in supported if isolated else
+                             definition is not None and definition.has_key(key))
+                if not available:
                     continue
                 canonical = GSETTINGS + '/' + schema + '.' + key
                 aliases = tuple(alias for alias, target in WINDOWS_GSETTINGS.items()
@@ -423,9 +428,15 @@ class OriginalCapture(_AliasPreparation):
         if handler == 'gsettings':
             from gi.repository import Gio, GLib
             schema, _, key = path.rpartition('/')[2].rpartition('.')
-            source = Gio.SettingsSchemaSource.get_default()
-            definition = source.lookup(schema, True) if source else None
-            if definition is None or not definition.has_key(key) or not definition.get_path():
+            isolated = self.uid is not None and getattr(self.storage, '_contextual', False) is True
+            if isolated:
+                from .user_gsettings import supported_keys
+                supported = (schema, key) in supported_keys(self.uid, [(schema, key)])
+            else:
+                source = Gio.SettingsSchemaSource.get_default()
+                definition = source.lookup(schema, True) if source else None
+                supported = definition is not None and definition.has_key(key) and definition.get_path()
+            if not supported:
                 raise OriginalStateError('Restoration requires the original GSettings schema/key')
             if self.uid is None:
                 if value is None or value.get_type_string() != '(bssb)':

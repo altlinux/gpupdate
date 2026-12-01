@@ -243,6 +243,9 @@ class gsettings_applier_user(DualContextApplier):
         self.__module_enabled = check_enabled(self.storage, self.__module_name, self.__module_experimental)
         self.__windows_mapping_enabled = check_windows_mapping_enabled(self.storage)
 
+        if getattr(storage, '_contextual', False) is True:
+            # Only the fresh User worker may initialize Gio schema/backend caches.
+            return
         self.windows_settings = [GSettingsMapping(path, *target)
                                  for path, target in WINDOWS_GSETTINGS.items()]
         self.__windows_settings = {setting.hive_key: setting for setting in self.windows_settings}
@@ -327,6 +330,9 @@ class gsettings_applier_user(DualContextApplier):
             log('D87')
             items = []
             try:
+                if getattr(self.storage, '_contextual', False) is True:
+                    from .user_gsettings import apply_in_user_process
+                    return apply_in_user_process(self)
                 items.extend(self.run())
                 items.append(ItemStatus(key='schemas', action='set', result=RESULT_SUCCESS))
             except Exception as exc:

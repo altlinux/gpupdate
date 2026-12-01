@@ -1,0 +1,121 @@
+# Copyright (C) 2026 BaseALT Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Fresh User Gio processes: forked administrator caches are not user settings."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+def user_environment(uid, *, writer=False):
+    from gpoa_lib.storage.registry_profile import _identity
+    env, identity = _identity(uid)
+    names = ('HOME', 'USER', 'USERNAME', 'LOGNAME', 'LANG', 'LC_CTYPE',
+             'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR')
+    env = {name: env[name] for name in names if name in env}
+    if writer and os.environ.get('DBUS_SESSION_BUS_ADDRESS'):
+        env['DBUS_SESSION_BUS_ADDRESS'] = os.environ['DBUS_SESSION_BUS_ADDRESS']
+    return env, identity
+
+
+def _call(uid, action, payload):
+    env, identity = user_environment(uid, writer=action == 'apply')
+    request = json.dumps(payload).encode('utf-8')
+    limit = 16 * 1024 * 1024
+    if len(request) > limit:
+        raise ValueError('User GSettings request exceeds the limit')
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+        done = subprocess.run([sys.executable, '-I', '-B', str(Path(__file__).resolve()),
+                               action, str(Path(__file__).resolve().parents[2])],
+                              input=request, env=env, stdout=output, stderr=errors,
+                              timeout=60, **identity)
+        output.seek(0)
+        content = output.read(limit + 1)
+        if done.returncode or len(content) > limit:
+            raise RuntimeError('User GSettings worker did not complete')
+    return json.loads(content)
+
+
+def supported_keys(uid, keys):
+    return {tuple(key) for key in _call(uid, 'inspect', list(keys))}
+
+
+def apply_in_user_process(applier):
+    from gpoa_lib.applier_result import ApplierResult, ItemStatus
+    from gpoa_lib.frontend.gsettings_mapping import WINDOWS_GSETTINGS
+
+    storage = applier.storage
+    rows = []
+    for entry in applier.gsettings_keys:
+        native = getattr(entry, 'native_variant', None)
+        rows.append({'hive_key': entry.hive_key, 'data': entry.data if native is None else None,
+                     'literal': None if native is None else native.print_(True),
+                     'original_value': getattr(entry, 'original_value', False)})
+    data = {}
+    for path in WINDOWS_GSETTINGS:
+        value = storage.get_key_value(path)
+        if value is not None:
+            section, _, key = path.rpartition('/')
+            data.setdefault(section, {})[key] = value
+    branch = 'Software/BaseALT/Policies/GPUpdate'
+    data[branch] = {key: storage.get_key_value(branch + '/' + key)
+                   for key in ('GSettingsApplierUser', 'WindowsPoliciesMapping')}
+    lifecycle = vars(storage).get('managed_lifecycle')
+    result = _call(os.getuid(), 'apply', {
+        'rows': rows, 'data': data, 'username': applier.username,
+        'cache': applier.file_cache is not None,
+        'resets': getattr(applier, 'original_resets', ()),
+        'restorations': {} if lifecycle is None else lifecycle.restorations})
+    return ApplierResult(result['name'], result['status'],
+        items=[ItemStatus(**item) for item in result['items']],
+        error=result['error'], metadata=result['metadata'])
+
+
+def _apply(request):
+    from types import SimpleNamespace
+    from gi.repository import GLib
+    from gpoa_lib.storage.storage_adapter import StorageAdapter
+    from gpoa_lib.storage.original_state import OriginalStateStore
+    from gpoa_lib.frontend.gsettings_applier import gsettings_applier_user
+
+    rows = []
+    for row in request['rows']:
+        literal = row.pop('literal')
+        if literal is not None:
+            value = GLib.Variant.parse(None, literal, None, None)
+            row.update(data=value.unpack(), native_variant=value)
+        rows.append(SimpleNamespace(**row))
+
+    class Source(StorageAdapter):
+        def filter_hkcu_entries(self, startswith):
+            return rows
+
+    storage = Source(data=request['data'])
+    storage.managed_lifecycle = SimpleNamespace(restorations=request['restorations'], store=OriginalStateStore)
+    cache = None
+    if request['cache']:
+        from gpoa_lib.storage.fs_file_cache import fs_file_cache
+        cache = fs_file_cache('file_cache', request['username'])
+    applier = gsettings_applier_user(storage, cache, request['username'])
+    applier.original_resets = request['resets']
+    return applier.user_context_apply().to_dict()
+
+
+if __name__ == '__main__':
+    sys.path.insert(0, sys.argv[2])
+    request = json.loads(sys.stdin.buffer.read(16 * 1024 * 1024 + 1))
+    if sys.argv[1] == 'inspect':
+        from gi.repository import Gio
+        source = Gio.SettingsSchemaSource.get_default()
+        result = []
+        for schema, key in request:
+            definition = source.lookup(schema, True) if source is not None else None
+            if definition is not None and definition.has_key(key) and definition.get_path():
+                result.append((schema, key))
+    else:
+        result = _apply(request)
+    print(json.dumps(result))
