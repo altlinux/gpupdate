@@ -249,6 +249,29 @@ class OriginalCaptureTests(unittest.TestCase):
             assert store.records() == {}
         ''')
 
+    def test_browser_scope_does_not_capture_or_publish_an_unassigned_case_variant(self):
+        self.run_program('''
+            from gpoa_lib.frontend.firefox_applier import firefox_applier
+            from gpoa_lib.storage.managed_scope import with_assignment_manifest
+            flags['FirefoxApplier'] = 1
+            branch = 'Software/Policies/Mozilla/Firefox'
+            target = Path('/tmp/policies.json')
+            target.write_text('{' + '"policies":{"ExamplePolicy":true,"examplepolicy":"foreign"}}')
+            accepted = with_assignment_manifest({settings: flags, branch: {'ExamplePolicy': 0}})
+            StorageWriter('policy').write(accepted).compile()
+            StorageWriter('local').write({branch: {'examplepolicy': 1}}).compile()
+            Path('/etc/dconf/profile/system').write_text('system-db:policy\\nsystem-db:local\\n')
+            selected = RegistryProfileView(Dconf_registry, contextual=True, managed=accepted)
+            with patch.dict(BROWSERS, firefox=('FirefoxApplier', branch, ((str(target), ''),))), patch.object(
+                    firefox_applier, '_firefox_applier__firefox_policies', '/tmp'):
+                capture = OriginalCapture(selected, store)
+                assert capture.capture() == {}, capture.failures
+                assert set(store.records()) == {'browser:firefox:ExamplePolicy'}, store.records()
+                result = firefox_applier(selected, 'fixture').apply()
+                assert not result.failed_count, result.to_dict()
+            assert json.loads(target.read_text()) == {'policies': {'ExamplePolicy': False, 'examplepolicy': 'foreign'}}
+        ''')
+
     def test_browser_captures_only_owned_objects_with_exact_json_types(self):
         self.run_program('''
             flag, branch, _ = BROWSERS['firefox']
