@@ -17,6 +17,8 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import os
+from pathlib import Path
+import re
 import signal
 import subprocess
 import tempfile
@@ -27,6 +29,35 @@ CONTROL_TIMEOUT = 30
 MAX_CONTROL_OUTPUT = 64 * 1024
 MAX_CONTROL_ERROR = 4096
 _SAVED_STATE = 'gpoa-control-state-v1'
+CONTROL_FACILITIES_DIR = Path('/etc/control.d/facilities')
+
+
+class ControlCommandError(RuntimeError):
+    """Keep structured query failure details separate from backend diagnostics."""
+
+    def __init__(self, detail, *, facility, action, returncode, timeout=None):
+        super().__init__(detail)
+        self.facility = facility
+        self.action = action
+        self.returncode = returncode
+        self.timeout = timeout
+
+
+class ControlUnavailableError(ControlCommandError):
+    """A query failed because its facility is not registered on this host."""
+
+
+def _missing_facility(name):
+    if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.+\-]{0,254}', name):
+        return False
+    try:
+        (CONTROL_FACILITIES_DIR / name).stat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        # A permission or filesystem failure is not proof of uninstallation.
+        pass
+    return False
 
 
 def encode_control_state(value):
@@ -121,7 +152,11 @@ class control:
             return output, error
         if error:
             detail += ': ' + error
-        raise RuntimeError(detail)
+        error_type = ControlCommandError
+        if not timed_out and action in (None, 'list') and _missing_facility(self.control_name):
+            error_type = ControlUnavailableError
+        raise error_type(detail, facility=self.control_name, action=action,
+                         returncode=proc.returncode, timeout=timeout if timed_out else None)
 
     def _map_control_status(self, int_status):
         '''
