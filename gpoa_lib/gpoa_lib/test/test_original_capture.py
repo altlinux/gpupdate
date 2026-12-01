@@ -333,3 +333,18 @@ class OriginalCaptureTests(unittest.TestCase):
             assert read_gsetting('org.example.Test', 'items').equal(GLib.Variant('as', []))
             assert read_gsetting('org.example.Test', 'flag').equal(GLib.Variant('b', False))
         ''')
+
+    def test_user_original_does_not_inherit_the_administrators_gsettings_source(self):
+        self.run_program('''
+            from gpoa_lib.frontend.original_state import read_gsetting
+            from types import SimpleNamespace
+            os.environ.update(GSETTINGS_BACKEND='memory', DCONF_PROFILE='system',
+                              GSETTINGS_SCHEMA_DIR='/administrator/schemas', XDG_DATA_DIRS='/administrator/data')
+            uid = os.geteuid() or 65534
+            with patch('gpoa_lib.frontend.original_state.subprocess.run', return_value=SimpleNamespace(
+                    stderr='', stdout='{"supported":true,"literal":null}')) as command:
+                assert read_gsetting('org.example.Test', 'flag', uid) is None
+            env = command.call_args.kwargs['env']
+            assert not {'GSETTINGS_BACKEND', 'DCONF_PROFILE', 'GSETTINGS_SCHEMA_DIR', 'XDG_DATA_DIRS'} & env.keys(), env
+            assert env['XDG_CONFIG_HOME'] == str(Path(env['HOME']) / '.config')
+        ''')
