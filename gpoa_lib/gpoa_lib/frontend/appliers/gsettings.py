@@ -247,3 +247,4 @@ class user_gsetting:
         if not settings.set_value(self.path, result):
             raise RuntimeError('GSettings did not accept the value')
         settings.sync()
+        self.applied_value = result

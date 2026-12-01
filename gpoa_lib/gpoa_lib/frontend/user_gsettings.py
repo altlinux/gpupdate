@@ -65,11 +65,16 @@ def apply_in_user_process(applier):
     data[branch] = {key: storage.get_key_value(branch + '/' + key)
                    for key in ('GSettingsApplierUser', 'WindowsPoliciesMapping')}
     lifecycle = vars(storage).get('managed_lifecycle')
-    result = _call(os.getuid(), 'apply', {
+    response = _call(os.getuid(), 'apply', {
         'rows': rows, 'data': data, 'username': applier.username,
         'cache': applier.file_cache is not None,
         'resets': getattr(applier, 'original_resets', ()),
         'restorations': {} if lifecycle is None else lifecycle.restorations})
+    result = response['result']
+    expected = response['expected']
+    observed = _call(os.getuid(), 'observe', [row[:2] for row in expected]) if expected else []
+    if observed != expected:
+        return ApplierResult.failed('gsettings_user', 'User GSettings write was not confirmed')
     return ApplierResult(result['name'], result['status'],
         items=[ItemStatus(**item) for item in result['items']],
         error=result['error'], metadata=result['metadata'])
@@ -102,20 +107,31 @@ def _apply(request):
         cache = fs_file_cache('file_cache', request['username'])
     applier = gsettings_applier_user(storage, cache, request['username'])
     applier.original_resets = request['resets']
-    return applier.user_context_apply().to_dict()
+    result = applier.user_context_apply()
+    expected = {(schema, key): None for schema, key in request['resets']}
+    for setting in applier.gsettings.gsettings:
+        value = getattr(setting, 'applied_value', None)
+        if value is not None:
+            expected[setting.schema, setting.path] = value.print_(True)
+    return {'result': result.to_dict(), 'expected': [[schema, key, value]
+            for (schema, key), value in expected.items()]}
 
 
 if __name__ == '__main__':
     sys.path.insert(0, sys.argv[2])
     request = json.loads(sys.stdin.buffer.read(16 * 1024 * 1024 + 1))
-    if sys.argv[1] == 'inspect':
+    if sys.argv[1] in ('inspect', 'observe'):
         from gi.repository import Gio
         source = Gio.SettingsSchemaSource.get_default()
         result = []
         for schema, key in request:
             definition = source.lookup(schema, True) if source is not None else None
             if definition is not None and definition.has_key(key) and definition.get_path():
-                result.append((schema, key))
+                if sys.argv[1] == 'inspect':
+                    result.append((schema, key))
+                else:
+                    value = Gio.Settings.new_full(definition, None, None).get_user_value(key)
+                    result.append((schema, key, None if value is None else value.print_(True)))
     else:
         result = _apply(request)
     print(json.dumps(result))
