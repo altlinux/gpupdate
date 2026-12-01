@@ -239,6 +239,11 @@ class samba_backend(applier_backend):
                     obj = gpt(gpt_abspath, None, GpoInfoDconf(gpo))
                 else:
                     obj = gpt(gpt_abspath, self.username, GpoInfoDconf(gpo))
+                # The verified SYSVOL path contains the GPO's domain, unlike
+                # cache_source, which retains its historical Machine-domain use.
+                remote = getattr(gpo, 'file_sys_path', None)
+                if type(remote) is str and remote.startswith('\\\\'):
+                    obj.sysvol_identity = check_safe_path(remote).casefold()
                 obj.set_name(gpo.display_name)
                 gpts.append(obj)
             else:
@@ -262,6 +267,9 @@ def effective_user_gpts(user_gpts, machine_gpts, mode):
         info = getattr(policy, 'gpo_info', None)
         name, source = getattr(info, 'name', None), getattr(info, 'cache_source', None)
         identity = (source, name) if type(name) is str and type(source) is str else policy.path
+        sysvol = getattr(policy, 'sysvol_identity', None)
+        if type(sysvol) is str:
+            identity = ('sysvol', sysvol)
         version = getattr(info, 'version', None)
         if identity in versions and versions[identity] != version:
             raise ValueError('Conflicting GPO versions in loopback policy chains')
