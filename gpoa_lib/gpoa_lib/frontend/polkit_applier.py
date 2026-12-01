@@ -20,6 +20,7 @@ from copy import deepcopy
 
 from ..util.logging import log
 from ..storage.dconf_registry import Dconf_registry
+from ..storage.storage_adapter import StorageAdapter
 
 from .applier_frontend import (
     applier_frontend,
@@ -213,8 +214,10 @@ class polkit_applier_user(DualContextApplier):
             _, complete = self.storage.machine_policy_context()
             if not complete:
                 raise ValueError('User Polkit requires a complete Machine snapshot')
-            return self.storage.get_policy_data()
-        return Dconf_registry.get_dictionary_from_dconf_file_db()
+            data = self.storage.get_policy_data()
+        else:
+            data = Dconf_registry.get_dictionary_from_dconf_file_db()
+        return data if check_enabled(StorageAdapter(data=data), 'PolkitApplier', False) else {}
 
     def _get_machine_polkit_actions(self):
         '''
