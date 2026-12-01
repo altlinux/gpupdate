@@ -53,6 +53,12 @@ manifest. A legacy publication invalidates the manifest, including an older
 manifest retained by append: strict compilation of a branch stamp does not
 retroactively make legacy retrieval complete.
 
+Membership, authority and history come from one trusted policy publication.
+Replacement during profile capture is an error. Machine dependencies are captured
+once for a User pass; Packages rechecks publication identity before dispatch and
+rejects stale prerequisite observations. This is not a transaction with external
+writers or the package helper.
+
 Explicit `--nodomain` with a domain backend establishes only local-policy absence,
 not domain-policy withdrawal. Its partial authority is preserved in the cache.
 A complete normal snapshot (including a configured `local` backend) can establish
@@ -142,6 +148,13 @@ concurrent administrator edit rejects publication rather than losing that edit.
 Restoring an already absent key/section is a no-op, so acknowledgement retries
 also work after the last managed override section has disappeared.
 
+Browser resource names preserve the exact emitted JSON key and distinguish the
+managed/recommended files. A spelling change restores the old key and captures
+the new one before publication. An administrator upgrades older folded identities
+using the recorded path, without rereading originals or replacing capture IDs;
+conflicting identities fail closed. User GSettings original reads use the target
+account's default backend/profile, not administrator environment overrides.
+
 CLI Control capture defers a failed query only when the facility registration is
 absent from `/etc/control.d/facilities`. It creates no fictitious original or
 absence record, leaves new inputs pending and lets installed facilities proceed.
@@ -153,6 +166,10 @@ blocks Control. Query diagnostics identify the validated facility and operation
 without publishing original values or backend output. A withdrawn resource whose
 facility disappeared keeps its original and reports incomplete restoration until
 the facility is available again; independent Control tasks may still proceed.
+Dangling registration symlinks are query errors, not proof of uninstallation.
+Available and deferred observations share one capture transaction; a hard error
+publishes no partial batch. Failed Control/browser application items fail the
+modern CLI after independent handlers, even when no restoration was planned.
 
 Uninstalled GSettings schemas/keys are skipped without empty publication or
 processing their locks. A pending restoration whose original schema/key is no
@@ -174,6 +191,14 @@ firewall, packages, scripts, GPP actions, arbitrary plugins or direct non-Softwa
 dconf assignments. Empty unrelated handlers are not constructed just to clean
 their outputs. Existing Source and Certificates journals remain independent.
 This is not universal reversible policy application.
+
+Polkit's generated-rule cleanup is not an original-settings restore. Modern CLI
+passes journal owned output hashes per Machine/UID in private resource state.
+Authoritative withdrawal removes only unchanged owned rules and can retry after
+`Previous` disappears or acknowledgement is interrupted. Partial local passes
+retain domain-owned rule files, including when a local fragment cannot reconstruct
+their full contents. Unknown legacy files and administrator edits are not silently
+deleted. Source, Certificates and Polkit retain separate ownership journals.
 
 ## Source release gate
 
