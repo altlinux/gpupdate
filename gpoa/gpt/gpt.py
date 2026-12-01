@@ -118,7 +118,6 @@ def get_merger(preference_type):
 
 class gpt:
     def __init__(self, gpt_path, username='Machine', gpo_info=None):
-        add_to_dict(gpt_path, username, gpo_info)
         self.path = gpt_path
         self.username = username
         self.storage = registry_factory()
@@ -201,7 +200,8 @@ class gpt:
                        else branch_filter.current_branch())
             metadata[branch_filter.SNAPSHOT] = {'Branch': current}
             if current not in allowed:
-                # Keep linked-GPO and cache metadata registered by __init__.
+                # The accepted merge keeps linked-GPO/cache metadata even when
+                # this branch's values are filtered out.
                 self._record_branch_skip(current, allowed, metadata)
                 return False
         username = None if scope == 'machine' else self.username
@@ -252,6 +252,7 @@ class gpt:
         '''
         Merge machine settings to storage.
         '''
+        add_to_dict(self.path, None, self.gpo_info)
         try:
             if self._merge_registry('machine'):
                 settings = self._settings_for('machine', strict)
@@ -270,6 +271,7 @@ class gpt:
         '''
         Merge user settings to storage.
         '''
+        add_to_dict(self.path, self.username, self.gpo_info)
         try:
             if self._merge_registry('user'):
                 settings = self._settings_for('user', strict)
