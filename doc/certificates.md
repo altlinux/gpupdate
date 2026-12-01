@@ -44,13 +44,22 @@ from taking effect. Previously managed anchors are not removed during such a
 pass. Enable `certificates_applier` in `RequiredPluginsBeforePackages` if
 Packages must wait for every row to pass. An incomplete policy snapshot or a
 failure updating system trust is an error, not a skipped row.
+An effective Windows transport's unexpected fields or descendants are checked
+before scoping can discard them. After Windows trust has been managed, a missing
+Windows snapshot in a complete pass remains an error even when a native row is
+rejected. A native projection mismatch is tolerated only for the exact rejected
+row (or its known legacy text projection), not any invalid value sharing its name.
 
 A modern partial local-only pass (`--nodomain` with a domain backend), including
 its cached replay, cannot withdraw previously managed native or Windows anchors.
+In contrast, a configured `local` backend's complete refresh publishes Windows
+transport even with `--nodomain`; it can establish complete absence.
 The existing journal cannot attribute every native anchor to local/domain input,
 so removals wait for a complete pass. A completed empty configuration is a
 successful withdrawal, not readiness for a required CA prerequisite. Optional
 Certificates withdrawal alone does not block Packages.
+Partial Machine authority cannot satisfy a required read-only User prerequisite,
+even when the currently installed native CA anchors match that partial input.
 
 Apply and verify trust before linking an APT Source GPO. There is no dependency
 order between early plugins in the current GPUpdate SDK. The status factory
