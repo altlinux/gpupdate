@@ -49,8 +49,9 @@ requires this manifest; caches without it need a refresh. Arbitrary fragments in
 absent from the accepted assignment list. Client-generated metadata is not passed
 to plugins as registry assignments.
 Machine dependencies of a scoped User view require their own valid Machine
-manifest. A legacy publication invalidates the manifest, including an older
-manifest retained by append: strict compilation of a branch stamp does not
+manifest. A missing Machine binary is not a completed empty publication and
+cannot authorize dependent cleanup. A legacy publication invalidates the manifest,
+including an older manifest retained by append: strict compilation of a branch stamp does not
 retroactively make legacy retrieval complete.
 
 Membership, authority and history come from one trusted policy publication.
