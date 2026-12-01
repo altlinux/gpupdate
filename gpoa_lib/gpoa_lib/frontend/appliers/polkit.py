@@ -52,19 +52,22 @@ class polkit:
         return True
 
     def generate(self):
-        if self._is_empty():
-            if os.path.isfile(self.outfile):
-                os.remove(self.outfile)
-            return
         try:
-            template = self.__template_environment.get_template(self.infilename)
-            content = template.render(**self.args).encode('utf-8')
             path = Path(self.outfile)
             try:
                 info = path.lstat()
             except FileNotFoundError:
-                original = None
-            else:
+                info = None
+            if self._is_empty():
+                if info is not None:
+                    if not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):
+                        raise ValueError('Polkit cleanup target is not a rule file')
+                    path.unlink()
+                return
+            template = self.__template_environment.get_template(self.infilename)
+            content = template.render(**self.args).encode('utf-8')
+            original = None
+            if info is not None:
                 if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                     raise ValueError('Polkit output is not a regular dedicated file')
                 original = path.read_bytes()
