@@ -94,23 +94,48 @@ def _variant_string(value):
     return GLib.Variant('s', value)
 
 
+class ControlObservationError(OriginalStateError):
+    """Only a validated facility and constructed, value-free reason are public."""
+
+    def __init__(self, facility, operation, reason):
+        self.diagnostic = 'Control {} {}: {}'.format(facility, operation, reason)
+        super().__init__(self.diagnostic)
+
+
 def read_control(name):
-    from .appliers.control import control, control_subst, encode_control_state
+    from .appliers.control import (
+        control, control_subst, encode_control_state, ControlCommandError, ControlUnavailableError,
+    )
     facility = control_subst(name)
-    if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.+\-]*', facility):
+    if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.+\-]{0,254}', facility):
         raise ValueError('Invalid control facility')
     reader = control.__new__(control)
     reader.control_name = facility
     def query(action=None):
-        output, error = reader._run_control(action, timeout=3)
-        if error or len(output) > 64 * 1024:
-            raise OriginalStateError('Control observation is unavailable or oversized')
-        return output.decode('utf-8').strip()
+        operation = action or 'status'
+        try:
+            output, error = reader._run_control(action, timeout=3)
+        except ControlUnavailableError:
+            raise
+        except ControlCommandError as exc:
+            reason = ('timed out after {} seconds'.format(exc.timeout) if exc.timeout is not None else
+                      'failed (exit code {})'.format(exc.returncode))
+            raise ControlObservationError(facility, operation, reason) from exc
+        except Exception as exc:
+            raise ControlObservationError(facility, operation, type(exc).__name__) from exc
+        if error:
+            raise ControlObservationError(facility, operation, 'reported diagnostic output')
+        if len(output) > 64 * 1024:
+            raise ControlObservationError(facility, operation, 'response exceeds the output limit')
+        try:
+            return output.decode('utf-8').strip()
+        except UnicodeDecodeError as exc:
+            raise ControlObservationError(facility, operation, 'invalid UTF-8 response') from exc
     lines = query('list').splitlines()
     available = lines[0].split() if lines else []
     current = query()
     if not available or current not in available:
-        raise OriginalStateError('Control did not report a reversible current state')
+        raise ControlObservationError(facility, 'status', 'did not report a reversible current state')
     value = encode_control_state(current)
     if isinstance(value, tuple):
         from gi.repository import GLib
@@ -478,7 +503,8 @@ class OriginalCapture(_AliasPreparation):
                 for record in removed:
                     self._restore(record)
             except Exception as exc:
-                self.failures[handler] = 'Original-state preparation failed: ' + original_state_error(exc)
+                detail = exc.diagnostic if isinstance(exc, ControlObservationError) else original_state_error(exc)
+                self.failures[handler] = 'Original-state preparation failed: ' + detail
         self.storage.managed_lifecycle = self
         return dict(self.failures)
 
