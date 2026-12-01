@@ -360,10 +360,7 @@ class frontend_manager:
                 log('D331', {'username': self.username})
                 with TimedExecution('fork_user_context') as ft:
                     user_appliers = {name: applier for name, applier in self.user_appliers.items()
-                                      if name != 'package' or self._packages_ready}
-                    if ('package' in user_appliers and self._packages_ready and
-                            not isinstance(user_appliers['package'], _UnmanagedApplier)):
-                        self._validate_package_snapshot()
+                                     if name != 'package'}
                     payload = with_privileges(self.username, lambda: apply_user_context(user_appliers))
                 if type(payload) is not dict or set(payload) != {'markers', 'results'}:
                     raise ValueError('Invalid user-context result')
