@@ -54,9 +54,17 @@ manifest retained by append: strict compilation of a branch stamp does not
 retroactively make legacy retrieval complete.
 
 Membership, authority and history come from one trusted policy publication.
-Replacement during profile capture is an error. Machine dependencies are captured
-once for a User pass; Packages rechecks publication identity before dispatch and
-rejects stale prerequisite observations. This is not a transaction with external
+Fresh compilation returns the exact binary receipt; cached hydration and scoped
+inputs decode the same bytes, including native types in unrelated fragments.
+Cached GPP hydration retains published `Previous` withdrawal work after an
+interrupted fresh pass; it substitutes current history only when none was published.
+Current successful `applyOnce` receipts still prevent completed actions from
+running again. Merged Machine shortcuts use the frozen complete Machine input,
+not a live reread; invalid dependencies are errors rather than withdrawals.
+Cleanup of an old shortcut identity does not delete a currently assigned destination.
+Replacement before or during profile capture is an error. Machine dependencies
+are captured once for a User pass; Packages rechecks publication identity before
+dispatch and rejects stale prerequisite observations. This is not a transaction with external
 writers or the package helper.
 
 Explicit `--nodomain` with a domain backend establishes only local-policy absence,
@@ -116,8 +124,9 @@ capture, appliers and late plugins, with a five-second wait per target. A D-Bus
 client timeout does not cancel the server or release its lock.
 
 Handlers return confirmation for actual restored resources, not merely a child
-exit status. User GSettings verifies the own user value/reset and returns the
-resource results to the privileged parent together with existing GPP markers.
+exit status. User GSettings reads back the own user values/resets in a separate
+fresh process for both current writes and restorations, and returns the resource
+results to the privileged parent together with existing GPP markers.
 Control reads the symbolic state back after restoration; exit zero alone is not
 confirmation that the original was restored.
 Plugins receive the detached current-GPO snapshot, never the restore projection.
@@ -152,8 +161,16 @@ Browser resource names preserve the exact emitted JSON key and distinguish the
 managed/recommended files. A spelling change restores the old key and captures
 the new one before publication. An administrator upgrades older folded identities
 using the recorded path, without rereading originals or replacing capture IDs;
-conflicting identities fail closed. User GSettings original reads use the target
-account's default backend/profile, not administrator environment overrides.
+conflicting identities fail closed. Profile-only case variants do not become new
+browser targets or capture requests. User GSettings schema checks, original reads,
+application and confirmation use fresh processes with the target account's default
+backend/profile, not administrator environment overrides or inherited Gio caches.
+The writer uses the User phase's session bus, after privilege dropping; read-only
+inspection does not start a bus. Worker failure retains originals for retry.
+Current direct and Windows-alias writes are limited to keys prepared during
+capture. Installing a previously missing schema in the Packages phase does not
+authorize a write until a later pass captures its original. Native worker
+diagnostics invalidate confirmation, including a reset to known absence.
 
 CLI Control capture defers a failed query only when the facility registration is
 absent from `/etc/control.d/facilities`. It creates no fictitious original or
@@ -202,6 +219,16 @@ users' outputs are not enumerated for deletion. Modern partial local-only passes
 including cached replay, skip Polkit entirely: a local fragment cannot safely
 replace or withdraw a shared domain rule file. A configured `local` backend's
 complete refresh still applies and cleans its rules, including with `--nodomain`.
+User rule publication and cleanup run in the administrative phase, not in an
+unprivileged cached User invocation. Empty cleanup does not require a Machine
+assignment manifest. Active User rules require valid complete Machine inputs for
+precedence checks; a partial Machine cache must be refreshed first. Disabled
+User Polkit does not read those dependencies, and a disabled Machine handler's
+input does not suppress enabled User actions. Qualified NSS names are encoded as
+JavaScript strings in User rules. Machine Windows input suppresses User input only
+when Machine Windows mapping is enabled. A failed render or staged write is
+reported as failure without truncating the working rule; separate rule files are
+not a multi-file transaction.
 
 SDK runners use separate `49-z-gpupdate-api-<template>.rules` names, after the
 ordinary GPO filenames in Polkit's filename order. Policy cleanup never targets
@@ -218,6 +245,8 @@ Early plugins are statically assigned to `before_packages` or `after_appliers`.
 disabled, failed or incomplete required plugins block Packages, not independent
 handlers. An optional plugin can explicitly reject input rows without blocking
 Packages only when no operation failed; this does not satisfy a required plugin.
+A stale Packages dependency does not cancel the independent User worker. A partial
+Machine snapshot cannot satisfy a required Machine-only prerequisite in a User pass.
 
 Source remains a mandatory release acceptance item. Core/plugin tests do not
 replace a real editor → GPO → HTTPS APT → Packages round trip on each intended
