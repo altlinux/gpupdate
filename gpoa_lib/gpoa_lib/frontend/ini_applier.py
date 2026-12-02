@@ -18,6 +18,7 @@
 
 
 from ..util.logging import log
+from ..util.secure_paths import is_secure_permissions_enabled
 from .applier_frontend import applier_frontend, DualContextApplier, check_enabled
 from .appliers.ini_file import Ini_file
 from ..storage.gpp_state import GppStateManager, get_element_type_name, cleanup_inifile
@@ -63,6 +64,7 @@ class ini_applier(applier_frontend):
         self.inifiles_info = self.storage.get_ini()
         self.__module_enabled = check_enabled(self.storage, self.__module_name, self.__module_experimental)
         self.state_manager = GppStateManager()
+        self.secure_permissions = is_secure_permissions_enabled(storage)
 
     def run(self):
         items = []
@@ -90,7 +92,14 @@ class ini_applier(applier_frontend):
                     items.append(ItemStatus(key=uid, action='skip', result=RESULT_SKIPPED))
                     continue
             try:
-                ini_file_obj = Ini_file(inifile, allow_empty_sections=allow_empty, allow_unquoted_commas=allow_unquoted, allow_special_chars=allow_special, skip_if_matches=not apply_once and not formatting_changed)
+                ini_file_obj = Ini_file(
+                    inifile,
+                    allow_empty_sections=allow_empty,
+                    allow_unquoted_commas=allow_unquoted,
+                    allow_special_chars=allow_special,
+                    skip_if_matches=not apply_once and not formatting_changed,
+                    secure_permissions=self.secure_permissions,
+                )
                 if apply_once and ini_file_obj and ini_file_obj.modified:
                     self.state_manager.mark_applied(ini_dict, element_type, element_obj=inifile)
                 if ini_file_obj and ini_file_obj.modified:
@@ -132,6 +141,7 @@ class ini_applier_user(DualContextApplier):
             , self.__module_experimental
         )
         self.state_manager = GppStateManager(username)
+        self.secure_permissions = is_secure_permissions_enabled(storage)
 
     def run(self):
         items = []
@@ -159,7 +169,15 @@ class ini_applier_user(DualContextApplier):
                     items.append(ItemStatus(key=uid, action='skip', result=RESULT_SKIPPED))
                     continue
             try:
-                ini_file_obj = Ini_file(inifile, self.username, allow_empty_sections=allow_empty, allow_unquoted_commas=allow_unquoted, allow_special_chars=allow_special, skip_if_matches=not apply_once and not formatting_changed)
+                ini_file_obj = Ini_file(
+                    inifile,
+                    self.username,
+                    allow_empty_sections=allow_empty,
+                    allow_unquoted_commas=allow_unquoted,
+                    allow_special_chars=allow_special,
+                    skip_if_matches=not apply_once and not formatting_changed,
+                    secure_permissions=self.secure_permissions,
+                )
                 if apply_once and ini_file_obj and ini_file_obj.modified:
                     self.state_manager.mark_applied(ini_dict, element_type, element_obj=inifile)
                 if ini_file_obj and ini_file_obj.modified:

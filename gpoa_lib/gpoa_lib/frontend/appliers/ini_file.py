@@ -26,10 +26,20 @@ from pathlib import Path
 from ...util.windows_vars import expand_windows_var
 from ...util.util import get_homedir
 from ...util.gpoa_ini_parsing import GpoaConfigObj
+from ...util.secure_paths import apply_secure_permissions, get_secure_settings
 
 
 class Ini_file:
-    def __init__(self, ini_obj, username=None, allow_empty_sections=False, allow_unquoted_commas=False, allow_special_chars=False, skip_if_matches=False):
+    def __init__(
+        self,
+        ini_obj,
+        username=None,
+        allow_empty_sections=False,
+        allow_unquoted_commas=False,
+        allow_special_chars=False,
+        skip_if_matches=False,
+        secure_permissions=True,
+    ):
         path = expand_windows_var(ini_obj.path, username).replace('\\', '/')
         self.path = check_path(path, username)
         self.modified = False
@@ -46,6 +56,12 @@ class Ini_file:
         self.allow_unquoted_commas = allow_unquoted_commas
         self.allow_special_chars = allow_special_chars
         self.skip_if_matches = skip_if_matches
+        self.username = username
+        self.secure_permissions = secure_permissions
+        self.secure_settings = (
+            get_secure_settings(self.path, username)
+            if secure_permissions else None
+        )
         try:
             self.config = GpoaConfigObj(str(self.path), unrepr=False, allow_unquoted_commas=allow_unquoted_commas, allow_special_chars=allow_special_chars)
         except Exception as exc:
@@ -134,11 +150,18 @@ class Ini_file:
                 self._delete_action()
             if self.action == FileAction.REPLACE:
                 self._create_action()
+            if self.secure_settings is not None and self.path.is_file():
+                changed = apply_secure_permissions(
+                    self.path, self.username, settings=self.secure_settings
+                )
+                self.modified = self.modified or changed
         except Exception as exc:
             logdata = {}
             logdata['action'] = self.action
             logdata['exc'] = exc
             log('W23', logdata)
+            self._valid = False
+            raise
 
 
 def check_path(path_to_check, username = None):
