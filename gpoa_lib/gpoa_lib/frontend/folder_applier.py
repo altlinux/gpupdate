@@ -21,6 +21,7 @@ import re
 
 from ..util.logging import log
 from ..util.windows_vars import expand_windows_var
+from ..util.secure_paths import is_secure_permissions_enabled
 
 from .applier_frontend import applier_frontend, DualContextApplier, check_enabled
 from .appliers.folder import Folder
@@ -38,6 +39,7 @@ class folder_applier(applier_frontend):
         self.folders = self.storage.get_folders()
         self.__module_enabled = check_enabled(self.storage, self.__module_name, self.__module_experimental)
         self.state_manager = GppStateManager()
+        self.secure_permissions = is_secure_permissions_enabled(storage)
 
     def apply(self):
         if self.__module_enabled:
@@ -68,7 +70,10 @@ class folder_applier(applier_frontend):
                     items.append(ItemStatus(key=uid, action='skip', result=RESULT_SKIPPED, detail='unresolved path'))
                     continue
                 try:
-                    fld = Folder(directory_obj)
+                    fld = Folder(
+                        directory_obj,
+                        secure_permissions=self.secure_permissions,
+                    )
                     fld.act()
                     if apply_once:
                         self.state_manager.mark_applied(obj_dict, element_type, element_obj=directory_obj)
@@ -101,6 +106,7 @@ class folder_applier_user(DualContextApplier):
             , self.__module_experimental
         )
         self.state_manager = GppStateManager(username)
+        self.secure_permissions = is_secure_permissions_enabled(storage)
 
     def run(self):
         items = []
@@ -129,7 +135,11 @@ class folder_applier_user(DualContextApplier):
                 items.append(ItemStatus(key=uid, action='skip', result=RESULT_SKIPPED, detail='unresolved path'))
                 continue
             try:
-                fld = Folder(directory_obj, self.username)
+                fld = Folder(
+                    directory_obj,
+                    self.username,
+                    secure_permissions=self.secure_permissions,
+                )
                 fld.act()
                 if apply_once:
                     self.state_manager.mark_applied(obj_dict, element_type, element_obj=directory_obj)

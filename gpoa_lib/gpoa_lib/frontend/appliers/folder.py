@@ -29,6 +29,7 @@ from ...util.arguments import (
 from ...util.windows_vars import expand_windows_var
 from ...util.util import get_homedir
 from ...util.preference_paths import folder_target, hidden_target
+from ...util.secure_paths import ensure_secure_directory
 
 def remove_dir_tree(path, delete_files=False, delete_folder=False, delete_sub_folders=False):
     path = Path(os.path.abspath(path))
@@ -93,8 +94,10 @@ def str2bool(boolstr):
 
 
 class Folder:
-    def __init__(self, folder_object, username=None):
+    def __init__(self, folder_object, username=None, secure_permissions=True):
         self.folder_path = folder_target(folder_object.path, username)
+        self.username = username
+        self.secure_permissions = secure_permissions
         self.action = action_letter2enum(folder_object.action)
         self.delete_files = str2bool(folder_object.delete_files)
         self.delete_folder = str2bool(folder_object.delete_folder)
@@ -102,7 +105,9 @@ class Folder:
         self.hidden_folder = str2bool(folder_object.hidden_folder)
 
     def _create_action(self):
-        self.folder_path.mkdir(parents=True, exist_ok=True)
+        ensure_secure_directory(
+            self.folder_path, self.username, enabled=self.secure_permissions
+        )
 
     def _delete_action(self):
         if self.folder_path.exists():
