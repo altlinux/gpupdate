@@ -517,7 +517,7 @@ _WARNING_MESSAGES = {
     46: 'Plugin failed to apply with user privileges',
     47: 'GPP element error bypassed due to bypassErrors flag',
     48: 'Unknown filter type encountered, policy will be blocked',
-    49: 'Invalid Systemds preference entry',
+    49: 'Invalid systemd preference entry',
     50: 'User systemd manager is unavailable',
     51: 'Restart skipped for non-restartable unit type',
     52: 'daemon-reload for systemd preferences failed',

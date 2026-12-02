@@ -183,6 +183,30 @@ msgstr "Ошибка слияния машинной части группово
 msgid "Error merging user part of GPT"
 msgstr "Ошибка слияния пользовательской части групповой политики"
 
+msgid "Error occurred while running dropped privileges process for user context appliers"
+msgstr "Ошибка выполнения процесса пользовательских обработчиков с пониженными привилегиями"
+
+msgid "Error connecting to DBus Session daemon"
+msgstr "Ошибка подключения к демону сеанса D-Bus"
+
+msgid "No reply from DBus Session"
+msgstr "Не получен ответ от сеанса D-Bus"
+
+msgid "Error occurred while running forked process with dropped privileges"
+msgstr "Ошибка выполнения дочернего процесса с пониженными привилегиями"
+
+msgid "Error running GPOA directly for computer"
+msgstr "Ошибка прямого запуска GPOA для компьютера"
+
+msgid "Error caching URI to file"
+msgstr "Ошибка кэширования URI в файл"
+
+msgid "Error getting cached file for URI"
+msgstr "Ошибка получения кэшированного файла по URI"
+
+msgid "Error caching file URIs"
+msgstr "Ошибка кэширования файловых URI"
+
 msgid "Unknown error code"
 msgstr "Неизвестный код ошибки"
 
@@ -1164,6 +1188,63 @@ msgstr "Время выполнения плагинов"
 msgid "Failed to read machine policy database for polkit conflict resolution"
 msgstr "Не удалось прочитать базу машинных политик для разрешения конфликтов polkit"
 
+msgid "Connection search return org.freedesktop.DBus.Error.NameHasNoOwner"
+msgstr "При поиске соединения получена ошибка org.freedesktop.DBus.Error.NameHasNoOwner"
+
+msgid "Running GPOA without GPT update directly for user"
+msgstr "Прямой запуск GPOA для пользователя без обновления GPT"
+
+msgid "Delete HKLM branch key"
+msgstr "Удаление ключа ветви HKLM"
+
+msgid "Delete HKCU branch key"
+msgstr "Удаление ключа ветви HKCU"
+
+msgid "Delete HKLM branch key error"
+msgstr "Ошибка удаления ключа ветви HKLM"
+
+msgid "Delete HKCU branch key error"
+msgstr "Ошибка удаления ключа ветви HKCU"
+
+msgid "Firefox applier for machine will not be started"
+msgstr "Обработчик Firefox для компьютера не будет запущен"
+
+msgid "Applying shortcut file to"
+msgstr "Применение файла ярлыка по пути"
+
+msgid "Running CUPS applier for user in administrator context"
+msgstr "Запуск обработчика CUPS для пользователя в контексте администратора"
+
+msgid "Firewall is enabled"
+msgstr "Межсетевой экран включён"
+
+msgid "Failed to return file path"
+msgstr "Не удалось получить путь к файлу"
+
+msgid "Failed to check DC policy detection"
+msgstr "Не удалось определить необходимость политики контроллера домена"
+
+msgid "dconf read failed via subprocess"
+msgstr "Не удалось прочитать данные dconf через дочерний процесс"
+
+msgid "Failed to read key from dconf binary database fallback"
+msgstr "Не удалось прочитать ключ из двоичной базы dconf резервным способом"
+
+msgid "Failed to read password last modified time from dconf binary database"
+msgstr "Не удалось прочитать время последнего изменения пароля из двоичной базы dconf"
+
+msgid "Failed to start D-Bus session for dconf operations"
+msgstr "Не удалось запустить сеанс D-Bus для операций dconf"
+
+msgid "Domain controller selected"
+msgstr "Выбран контроллер домена"
+
+msgid "Domain controller candidate is unavailable"
+msgstr "Контроллер домена из списка кандидатов недоступен"
+
+msgid "Starting automatic domain controller discovery"
+msgstr "Запуск автоматического поиска контроллера домена"
+
 # Debug_end
 
 # Warning
@@ -1326,6 +1407,18 @@ msgstr "База данных dconf не найдена"
 
 msgid "Unsupported preference family skipped"
 msgstr "Неподдерживаемое семейство предпочтений пропущено"
+
+msgid "Invalid systemd preference entry"
+msgstr "Некорректная запись предпочтений systemd"
+
+msgid "User systemd manager is unavailable"
+msgstr "Пользовательский менеджер systemd недоступен"
+
+msgid "Restart skipped for non-restartable unit type"
+msgstr "Перезапуск пропущен: тип юнита не поддерживает перезапуск"
+
+msgid "daemon-reload for systemd preferences failed"
+msgstr "Не удалось выполнить daemon-reload для предпочтений systemd"
 
 # Warning_end
 
