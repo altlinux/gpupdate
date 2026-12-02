@@ -59,7 +59,10 @@ class SecurePathsExactMatchTestCase(unittest.TestCase):
         self.assertEqual(get_secure_permission('/etc/ssh/ssh_host_ecdsa_key'), 0o600)
         self.assertEqual(get_secure_permission('/etc/ssh/ssh_host_dsa_key'), 0o600)
 
-    def test_etc_sssd_conf(self):
+    @mock.patch(
+        'gpoa_lib.util.secure_paths.os.stat', side_effect=FileNotFoundError
+    )
+    def test_etc_sssd_conf(self, unused_stat):
         self.assertEqual(get_secure_permission('/etc/sssd/sssd.conf'), 0o600)
 
     def test_etc_krb5_keytab(self):
@@ -364,7 +367,7 @@ class SecureOwnershipEdgeCasesTestCase(unittest.TestCase):
     def test_similar_but_not_matching(self):
         self.assertIsNone(get_secure_ownership('/etc/shadow.bak'))
         self.assertIsNone(get_secure_ownership('/etc/ssh/ssh_host_rsa_key.pub'))
-        self.assertIsNone(get_secure_ownership('/etc/sudoers.d'))
+        self.assertIsNone(get_secure_ownership('/etc/sudoers.d-backup'))
 
     def test_system_path_with_explicit_owner(self):
         self.assertEqual(get_secure_ownership('/etc/chrony.keys'), ('root', 'chrony'))
