@@ -24,10 +24,9 @@ from ...util.arguments import (
 from .folder import str2bool
 from ...util.logging import log
 from ...util.secure_paths import (
-      get_secure_permission
-    , get_secure_dir_permission
-    , get_secure_ownership
-    , get_secure_dir_ownership
+      apply_secure_permissions
+    , ensure_secure_directory
+    , get_secure_settings
 )
 import shutil
 from pathlib import Path
@@ -37,7 +36,6 @@ from ...util.exceptions import NotUNCPathError
 from ...util.paths import UNCPath
 from ...util.preference_paths import hidden_target
 import fnmatch
-import pwd
 import grp
 import os
 import tempfile
@@ -80,11 +78,9 @@ class Files_cp:
             if fromFile:
                 fromFileName = Path(fromFile).name
                 if self.isTargetPathDirectory:
-                    targetPath.mkdir(parents = True, exist_ok = True)
-                    self._set_secure_dir_mode(targetPath)
+                    self._ensure_directory(targetPath)
                 else:
-                    targetPath.parent.mkdir(parents = True, exist_ok = True)
-                    self._set_secure_dir_mode(targetPath.parent)
+                    self._ensure_directory(targetPath.parent)
                     targetPath = targetPath.parent
                     fromFileName = self.targetPath.name
                 return hidden_target(targetPath / fromFileName, self.hidden)
@@ -126,16 +122,17 @@ class Files_cp:
                     return True
         return False
 
-    def set_mod_file(self, targetFile, fromFile):
+    def set_mod_file(self, targetFile, fromFile, secure_settings=None):
         if not targetFile.is_file():
             return
         if self.secure_permissions:
-            secure_mode = get_secure_permission(str(targetFile), self.username)
-            if secure_mode is not None:
-                shutil.os.chmod(targetFile, secure_mode)
-                logdata = {'path': str(targetFile), 'mode': oct(secure_mode)}
-                log('D260', logdata)
-                self._set_secure_ownership(targetFile)
+            settings = secure_settings or get_secure_settings(
+                targetFile, self.username
+            )
+            if settings is not None:
+                apply_secure_permissions(
+                    targetFile, self.username, settings=settings
+                )
                 return
         if self.set_exe_file(targetFile, fromFile):
             if self.readOnly:
@@ -148,38 +145,16 @@ class Files_cp:
             else:
                 shutil.os.chmod(targetFile, 0o644)
 
-    def _set_secure_dir_mode(self, dirpath):
-        if not self.secure_permissions:
-            return
-        dir_mode = get_secure_dir_permission(str(dirpath), self.username)
-        if dir_mode is not None:
-            try:
-                shutil.os.chmod(dirpath, dir_mode)
-                logdata = {'path': str(dirpath), 'mode': oct(dir_mode)}
-                log('D260', logdata)
-                self._set_secure_ownership(dirpath)
-            except OSError as exc:
-                log('D289', {'exc': str(exc)})
+    def _ensure_directory(self, dirpath):
+        ensure_secure_directory(
+            dirpath, self.username, enabled=self.secure_permissions
+        )
 
-    def _set_secure_ownership(self, targetPath):
-        secure_own = get_secure_ownership(str(targetPath), self.username)
-        if secure_own is None:
-            dir_own = get_secure_dir_ownership(str(targetPath), self.username)
-            if dir_own is not None:
-                secure_own = dir_own
-        if secure_own is None:
-            return
-        owner_user, owner_group = secure_own
-        try:
-            uid = pwd.getpwnam(owner_user).pw_uid
-            gid = grp.getgrnam(owner_group).gr_gid
-            stat_info = targetPath.stat()
-            if stat_info.st_uid != uid or stat_info.st_gid != gid:
-                shutil.os.chown(targetPath, uid, gid)
-                logdata = {'path': str(targetPath), 'user': owner_user, 'group': owner_group}
-                log('D262', logdata)
-        except (KeyError, OSError) as exc:
-            log('D290', {'exc': str(exc)})
+    def _secure_file_settings(self, path):
+        return (
+            get_secure_settings(path, self.username)
+            if self.secure_permissions else None
+        )
 
     def _create_action(self):
         logdata = {}
@@ -188,15 +163,22 @@ class Files_cp:
 
             try:
                 targetFile = self.get_target_file(self.targetPath, fromFile)
+                settings = self._secure_file_settings(targetFile)
                 if targetFile and not targetFile.exists():
                     self.copy_target_file(targetFile, fromFile)
                     if self.username:
                         group_name = grp.getgrgid(self.pw.pw_gid).gr_name
                         chown_home_path(targetFile, username=self.username, group=group_name)
-                    self.set_mod_file(targetFile, fromFile)
+                    self.set_mod_file(targetFile, fromFile, settings)
                     self._record_target(targetFile)
                     logdata['File'] = targetFile
                     log('D191', logdata)
+                elif settings is not None:
+                    # Create leaves existing content alone, but must repair
+                    # unsafe permissions left by an older gpupdate version.
+                    apply_secure_permissions(
+                        targetFile, self.username, settings=settings
+                    )
             except Exception as exc:
                 logdata['exc'] = exc
                 logdata['fromPath'] = fromFile
@@ -229,6 +211,7 @@ class Files_cp:
         logdata = {}
         for fromFile in self.fromPathFiles:
             targetFile = self.get_target_file(self.targetPath, fromFile)
+            settings = self._secure_file_settings(targetFile)
             try:
                 self.copy_target_file(targetFile, fromFile)
                 if self.username:
@@ -238,7 +221,7 @@ class Files_cp:
                         shutil.chown(targetFile, self.username)
                     group_name = grp.getgrgid(self.pw.pw_gid).gr_name
                     chown_home_path(targetFile, username=self.username, group=group_name)
-                self.set_mod_file(targetFile, fromFile)
+                self.set_mod_file(targetFile, fromFile, settings)
                 self._record_target(targetFile)
                 logdata['File'] = targetFile
                 log('D192', logdata)
@@ -264,6 +247,7 @@ class Files_cp:
         # Each wildcard member is published independently, after acquisition.
         for source in self.fromPathFiles:
             target = self.get_target_file(self.targetPath, source)
+            settings = self._secure_file_settings(target)
             fd, name = tempfile.mkstemp(prefix='.gpupdate-', dir=target.parent)
             os.close(fd)
             staged = Path(name)
@@ -273,7 +257,7 @@ class Files_cp:
                 if self.username:
                     group = grp.getgrgid(self.pw.pw_gid).gr_name
                     chown_home_path(target, self.username, group)
-                self.set_mod_file(target, source)
+                self.set_mod_file(target, source, settings)
                 self._record_target(target)
             finally:
                 staged.unlink(missing_ok=True)

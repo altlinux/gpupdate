@@ -24,17 +24,7 @@ from .appliers.file_cp import Execution_check, Files_cp, str2bool as check_str2b
 from ..storage.gpp_state import GppStateManager, get_element_type_name, cleanup_file
 from ..applier_result import ApplierResult, ItemStatus, STATUS_APPLIED, STATUS_PARTIAL, RESULT_SUCCESS, RESULT_FAILED, RESULT_SKIPPED
 from ..util.util import homedir_exists
-
-SECURE_PERMS_KEY = 'Software/BaseALT/Policies/GroupPolicies/Files/SecurePermissionsDisabled'
-
-
-def is_secure_permissions_enabled(storage):
-    disabled_entries = storage.filter_hklm_entries(SECURE_PERMS_KEY)
-    disabled_entry = disabled_entries.first() if disabled_entries else None
-    if disabled_entry and check_str2bool(disabled_entry.data):
-        log('D261', {})
-        return False
-    return True
+from ..util.secure_paths import SECURE_PERMS_KEY, is_secure_permissions_enabled
 
 
 class file_applier(applier_frontend):
