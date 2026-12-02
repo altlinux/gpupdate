@@ -15,6 +15,7 @@ class FileCopySafetyTests(unittest.TestCase):
             item.fromPath = '/source/file'
             item.fromPathFiles = [item.fromPath]
             item.username = 'alice'
+            item.secure_permissions = True
             item.file_obj = SimpleNamespace()
             item.managed_targets = []
             item.pw = SimpleNamespace(pw_gid=1000)
