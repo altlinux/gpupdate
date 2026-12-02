@@ -27,6 +27,7 @@ from ..applier_result import ApplierResult, ItemStatus, STATUS_APPLIED, STATUS_P
 _REGISTRY_PATH_INI_ALLOW_EMPTY_SECTIONS = '/Software/BaseALT/Policies/GPUpdate/IniFilesAllowEmptySections'
 _REGISTRY_PATH_INI_ALLOW_UNQUOTED_COMMAS = '/Software/BaseALT/Policies/GPUpdate/IniFilesAllowUnquotedCommas'
 _REGISTRY_PATH_INI_ALLOW_SPECIAL_CHARS = '/Software/BaseALT/Policies/GPUpdate/IniFilesAllowSpecialChars'
+_REGISTRY_PATH_INI_WRITE_EMPTY_VALUES = '/Software/BaseALT/Policies/GPUpdate/IniFilesWriteEmptyValues'
 
 def _is_empty_sections_allowed(storage):
     flag = storage.get_key_value(_REGISTRY_PATH_INI_ALLOW_EMPTY_SECTIONS)
@@ -40,18 +41,26 @@ def _is_special_chars_allowed(storage):
     flag = storage.get_key_value(_REGISTRY_PATH_INI_ALLOW_SPECIAL_CHARS)
     return flag and str(flag) == '1'
 
+def _is_write_empty_values_enabled(storage):
+    flag = storage.get_key_value(_REGISTRY_PATH_INI_WRITE_EMPTY_VALUES)
+    return str(flag) == '1'
+
 _PREVIOUS_PREFIX = 'Previous'
 
 def _get_previous_flag(storage, registry_path):
     previous_path = '/' + _PREVIOUS_PREFIX + '/' + registry_path.lstrip('/')
     return storage.get_key_value(previous_path)
 
-def _formatting_flags_changed(storage, allow_unquoted, allow_special):
+def _formatting_flags_changed(storage, allow_unquoted, allow_special, write_empty_values=False):
     prev_unquoted = _get_previous_flag(storage, _REGISTRY_PATH_INI_ALLOW_UNQUOTED_COMMAS)
     prev_special = _get_previous_flag(storage, _REGISTRY_PATH_INI_ALLOW_SPECIAL_CHARS)
+    prev_write_empty = _get_previous_flag(storage, _REGISTRY_PATH_INI_WRITE_EMPTY_VALUES)
     prev_unquoted_val = prev_unquoted and str(prev_unquoted) == '1'
     prev_special_val = prev_special and str(prev_special) == '1'
-    return prev_unquoted_val != allow_unquoted or prev_special_val != allow_special
+    prev_write_empty_val = str(prev_write_empty) == '1'
+    return (prev_unquoted_val != allow_unquoted or
+            prev_special_val != allow_special or
+            prev_write_empty_val != write_empty_values)
 
 
 class ini_applier(applier_frontend):
@@ -76,7 +85,10 @@ class ini_applier(applier_frontend):
         allow_empty = _is_empty_sections_allowed(self.storage)
         allow_unquoted = _is_unquoted_commas_allowed(self.storage)
         allow_special = _is_special_chars_allowed(self.storage)
-        formatting_changed = _formatting_flags_changed(self.storage, allow_unquoted, allow_special)
+        write_empty_values = _is_write_empty_values_enabled(self.storage)
+        formatting_changed = _formatting_flags_changed(
+            self.storage, allow_unquoted, allow_special, write_empty_values
+        )
         for inifile in self.inifiles_info:
             if inifile.disabled:
                 continue
@@ -99,6 +111,7 @@ class ini_applier(applier_frontend):
                     allow_special_chars=allow_special,
                     skip_if_matches=not apply_once and not formatting_changed,
                     secure_permissions=self.secure_permissions,
+                    write_empty_values=write_empty_values,
                 )
                 if apply_once and ini_file_obj and ini_file_obj.modified:
                     self.state_manager.mark_applied(ini_dict, element_type, element_obj=inifile)
@@ -153,7 +166,10 @@ class ini_applier_user(DualContextApplier):
         allow_empty = _is_empty_sections_allowed(self.storage)
         allow_unquoted = _is_unquoted_commas_allowed(self.storage)
         allow_special = _is_special_chars_allowed(self.storage)
-        formatting_changed = _formatting_flags_changed(self.storage, allow_unquoted, allow_special)
+        write_empty_values = _is_write_empty_values_enabled(self.storage)
+        formatting_changed = _formatting_flags_changed(
+            self.storage, allow_unquoted, allow_special, write_empty_values
+        )
         for inifile in self.inifiles_info:
             if inifile.disabled:
                 continue
@@ -177,6 +193,7 @@ class ini_applier_user(DualContextApplier):
                     allow_special_chars=allow_special,
                     skip_if_matches=not apply_once and not formatting_changed,
                     secure_permissions=self.secure_permissions,
+                    write_empty_values=write_empty_values,
                 )
                 if apply_once and ini_file_obj and ini_file_obj.modified:
                     self.state_manager.mark_applied(ini_dict, element_type, element_obj=inifile)

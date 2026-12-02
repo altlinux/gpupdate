@@ -39,6 +39,7 @@ class Ini_file:
         allow_special_chars=False,
         skip_if_matches=False,
         secure_permissions=True,
+        write_empty_values=False,
     ):
         path = expand_windows_var(ini_obj.path, username).replace('\\', '/')
         self.path = check_path(path, username)
@@ -55,6 +56,7 @@ class Ini_file:
         self.allow_empty_sections = allow_empty_sections
         self.allow_unquoted_commas = allow_unquoted_commas
         self.allow_special_chars = allow_special_chars
+        self.write_empty_values = write_empty_values
         self.skip_if_matches = skip_if_matches
         self.username = username
         self.secure_permissions = secure_permissions
@@ -63,7 +65,13 @@ class Ini_file:
             if secure_permissions else None
         )
         try:
-            self.config = GpoaConfigObj(str(self.path), unrepr=False, allow_unquoted_commas=allow_unquoted_commas, allow_special_chars=allow_special_chars)
+            self.config = GpoaConfigObj(
+                str(self.path),
+                unrepr=False,
+                allow_unquoted_commas=allow_unquoted_commas,
+                allow_special_chars=allow_special_chars,
+                write_empty_values=write_empty_values,
+            )
         except Exception as exc:
             logdata = {'exc': exc}
             log('D176', logdata)
