@@ -16,10 +16,41 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+from dataclasses import dataclass
 import fnmatch
 import os
 import grp
 import pwd
+from pathlib import Path
+import stat
+
+from .logging import log
+
+
+@dataclass(frozen=True)
+class SecureDirectory:
+    file_mode: int
+    dir_mode: int
+    ownership: tuple | None
+
+
+# Only explicitly listed directories protect their descendants. A file entry
+# such as /etc/ssh/ssh_host_rsa_key must not protect its whole parent directory.
+SECURE_DIRECTORIES = {
+    '/etc/sudoers.d': SecureDirectory(0o440, 0o755, ('root', 'root')),
+    '/etc/cron.d': SecureDirectory(0o600, 0o755, ('root', 'root')),
+    '/var/spool/cron/crontabs': SecureDirectory(0o600, 0o700, ('root', 'root')),
+    '/etc/sssd/conf.d': SecureDirectory(0o600, 0o700, ('root', 'root')),
+    '/etc/ssl/private': SecureDirectory(0o600, 0o710, ('root', 'ssl-cert')),
+    '/etc/pki/tls/private': SecureDirectory(0o600, 0o710, ('root', 'root')),
+    '/etc/pki/CA/private': SecureDirectory(0o600, 0o710, ('root', 'root')),
+}
+
+_SSSD_ALT_DIRECTORY = SecureDirectory(0o640, 0o750, ('root', '_sssd'))
+SECURE_PERMS_KEY = (
+    'Software/BaseALT/Policies/GroupPolicies/Files/'
+    'SecurePermissionsDisabled'
+)
 
 SECURE_OWNERSHIP = {
     '/etc/sudoers': ('root', 'root'),
@@ -39,11 +70,8 @@ SECURE_OWNERSHIP = {
     '/etc/ssh/ssh_host_ecdsa_key': ('root', 'root'),
     '/etc/ssh/ssh_host_dsa_key': ('root', 'root'),
     '/etc/ssh/ssh_host_*_key': ('root', 'root'),
-    '/etc/ssl/private': ('root', 'ssl-cert'),
     '/etc/ssl/private/*.key': ('root', 'ssl-cert'),
-    '/etc/pki/tls/private': ('root', 'root'),
     '/etc/pki/tls/private/*.key': ('root', 'root'),
-    '/etc/pki/CA/private': ('root', 'root'),
     '/etc/pki/CA/private/*.key': ('root', 'root'),
     '/etc/security/opasswd': ('root', 'root'),
     '/etc/pam_ldap.conf': ('root', 'root'),
@@ -106,86 +134,19 @@ SECURE_OWNERSHIP = {
     '/etc/gshadow': ('root', 'root'),
 }
 
-OWNERSHIP_GLOB_PATTERNS = {k: v for k, v in SECURE_OWNERSHIP.items() if '*' in k}
-OWNERSHIP_EXACT_PATHS = {k: v for k, v in SECURE_OWNERSHIP.items() if '*' not in k}
-
 
 def get_secure_ownership(filepath, username=None):
-    '''Check if a file path requires secure ownership.
-
-    Args:
-        filepath: Path to check (may contain ~ or be absolute)
-        username: Optional username for expanding ~ paths and resolving None entries
-
-    Returns:
-        Tuple (user, group) if path matches, None otherwise.
-        For entries with None in SECURE_OWNERSHIP, returns (username, username).
-    '''
-    if not filepath:
-        return None
-
-    expanded = _expand_user_path(filepath, username)
-
-    for path, ownership in OWNERSHIP_EXACT_PATHS.items():
-        expanded_key = _expand_user_path(path, username)
-        if expanded == expanded_key:
-            if ownership is None:
-                return _resolve_user_group(username)
-            return ownership
-
-    for pattern, ownership in OWNERSHIP_GLOB_PATTERNS.items():
-        expanded_pattern = _expand_user_path(pattern, username)
-        if fnmatch.fnmatch(expanded, expanded_pattern):
-            if ownership is None:
-                return _resolve_user_group(username)
-            return ownership
-
-    return None
+    '''Return explicit or inherited ownership, including protected roots.'''
+    settings = get_secure_settings(filepath, username)
+    if settings is None:
+        settings = get_secure_settings(filepath, username, directory=True)
+    return settings[1] if settings is not None else None
 
 
 def get_secure_dir_ownership(dirpath, username=None):
-    '''Check if a directory path requires secure ownership.
-
-    Args:
-        dirpath: Absolute path to check
-        username: Optional username for expanding ~ paths
-
-    Returns:
-        Tuple (user, group) if path matches, None otherwise.
-    '''
-    if not dirpath:
-        return None
-
-    expanded = _expand_user_path(dirpath, username)
-
-    for path, ownership in OWNERSHIP_EXACT_PATHS.items():
-        expanded_key = _expand_user_path(path, username)
-        if expanded == expanded_key:
-            if ownership is None:
-                return _resolve_user_group(username)
-            return ownership
-
-    for pattern, ownership in OWNERSHIP_GLOB_PATTERNS.items():
-        expanded_pattern = _expand_user_path(pattern, username)
-        if fnmatch.fnmatch(expanded, expanded_pattern):
-            if ownership is None:
-                return _resolve_user_group(username)
-            return ownership
-
-    parent = expanded
-    while parent not in ('', '/'):
-        for path, ownership in OWNERSHIP_EXACT_PATHS.items():
-            expanded_key = _expand_user_path(path, username)
-            if parent == expanded_key:
-                if ownership is None:
-                    return _resolve_user_group(username)
-                return ownership
-        next_parent = os.path.dirname(parent)
-        if next_parent == parent:
-            break
-        parent = next_parent
-
-    return None
+    '''Return ownership from the nearest protected directory, never a file.'''
+    settings = get_secure_settings(dirpath, username, directory=True)
+    return settings[1] if settings is not None else None
 
 
 def _resolve_user_group(username):
@@ -221,9 +182,6 @@ SECURE_PERMISSIONS = {
     '/etc/ssh/ssh_host_ed25519_key': 0o600,
     '/etc/ssh/ssh_host_ecdsa_key': 0o600,
     '/etc/ssh/ssh_host_dsa_key': 0o600,
-    '/etc/ssl/private': 0o710,
-    '/etc/pki/tls/private': 0o710,
-    '/etc/pki/CA/private': 0o710,
     '/etc/security/opasswd': 0o600,
     '/etc/pam_ldap.conf': 0o600,
     '/etc/nss_ldap.conf': 0o600,
@@ -297,70 +255,164 @@ EXACT_PATHS = {k: v for k, v in SECURE_PERMISSIONS.items() if '*' not in k}
 
 
 def get_secure_permission(filepath, username=None):
-    '''Check if a file path requires secure permissions.
-
-    Args:
-        filepath: Path to check (may contain ~ or be absolute)
-        username: Optional username for expanding ~ paths
-
-    Returns:
-        Permission mode (int) if path matches, None otherwise
-    '''
-    if not filepath:
-        return None
-
-    expanded = _expand_user_path(filepath, username)
-
-    for path, mode in EXACT_PATHS.items():
-        expanded_key = _expand_user_path(path, username)
-        if expanded == expanded_key:
-            return mode
-
-    for pattern, mode in GLOB_PATTERNS.items():
-        expanded_pattern = _expand_user_path(pattern, username)
-        if fnmatch.fnmatch(expanded, expanded_pattern):
-            return mode
-
-    return None
+    '''Return the explicit file mode or the nearest directory's file mode.'''
+    settings = get_secure_settings(filepath, username)
+    return settings[0] if settings is not None else None
 
 
 def get_secure_dir_permission(dirpath, username=None):
-    '''Check if a directory path requires secure permissions.
+    '''Return the nearest directory mode, without consulting file patterns.'''
+    settings = get_secure_settings(dirpath, username, directory=True)
+    return settings[0] if settings is not None else None
 
-    Args:
-        dirpath: Absolute path to check
-        username: Optional username for expanding ~ paths
 
-    Returns:
-        Permission mode (int) if path matches, None otherwise
+def _sssd_directory_rule():
+    # ALT's unprivileged SSSD uses root:_sssd and 0640/0750. Recognize only
+    # that safe main-config profile; do not copy arbitrary local permissions
+    # or infer the service's mode merely from the presence of the group.
+    default = SECURE_DIRECTORIES['/etc/sssd/conf.d']
+    try:
+        info = os.stat('/etc/sssd/sssd.conf', follow_symlinks=False)
+        group = grp.getgrnam('_sssd')
+    except (OSError, KeyError):
+        return default
+    if (stat.S_ISREG(info.st_mode) and info.st_uid == 0 and
+            info.st_gid == group.gr_gid and
+            stat.S_IMODE(info.st_mode) in (0o600, 0o640)):
+        return _SSSD_ALT_DIRECTORY
+    return default
+
+
+def _directory_rule(path, username):
+    directories = {_expand_user_path(root, username): rule
+                   for root, rule in SECURE_DIRECTORIES.items()}
+    while path not in ('', '/'):
+        if path in directories:
+            return (
+                _sssd_directory_rule()
+                if path == '/etc/sssd/conf.d' else directories[path]
+            )
+        parent = os.path.dirname(path)
+        if parent == path:
+            break
+        path = parent
+    return None
+
+
+def get_secure_settings(path, username=None, *, directory=False):
+    '''Resolve mode and ownership together, without inspecting descendants.
+
+    File precedence is exact path, file pattern, then nearest protected
+    ancestor. Directories only use directory rules. No cwd, symlink or '..'
+    resolution is performed while matching local destination paths.
     '''
-    if not dirpath:
+    if not path:
+        return None
+    expanded = _expand_user_path(str(path), username)
+    if not expanded.startswith('/') or any(
+        part in ('.', '..') for part in expanded.split('/')
+    ):
         return None
 
-    expanded = _expand_user_path(dirpath, username)
+    if not directory:
+        if expanded == '/etc/sssd/sssd.conf':
+            rule = _sssd_directory_rule()
+            return rule.file_mode, rule.ownership
+        for paths, glob in ((EXACT_PATHS, False), (GLOB_PATTERNS, True)):
+            for pattern, mode in paths.items():
+                key = _expand_user_path(pattern, username)
+                if (
+                    fnmatch.fnmatchcase(expanded, key)
+                    if glob else expanded == key
+                ):
+                    owner = SECURE_OWNERSHIP[pattern]
+                    return mode, (
+                        _resolve_user_group(username)
+                        if owner is None else owner
+                    )
 
-    for path, mode in EXACT_PATHS.items():
-        expanded_key = _expand_user_path(path, username)
-        if expanded == expanded_key:
-            return mode
+    rule = _directory_rule(
+        expanded if directory else os.path.dirname(expanded), username
+    )
+    if rule is None:
+        return None
+    owner = (
+        rule.ownership if rule.ownership is not None
+        else _resolve_user_group(username)
+    )
+    return (rule.dir_mode if directory else rule.file_mode), owner
 
-    for pattern, mode in GLOB_PATTERNS.items():
-        expanded_pattern = _expand_user_path(pattern, username)
-        if fnmatch.fnmatch(expanded, expanded_pattern):
-            return mode
 
-    parent = expanded
-    while parent not in ('', '/'):
-        for path, mode in EXACT_PATHS.items():
-            expanded_key = _expand_user_path(path, username)
-            if parent == expanded_key:
-                return mode
-        next_parent = os.path.dirname(parent)
-        if next_parent == parent:
-            break
-        parent = next_parent
+def apply_secure_permissions(
+    path, username=None, *, directory=False, settings=None
+):
+    '''Apply one built-in rule to one managed object; return whether it changed.
 
-    return None
+    Callers can snapshot settings before replacing a file, notably sssd.conf,
+    whose existing ownership identifies its installed service profile.
+    Errors propagate to the applier instead of reporting successful protection.
+    '''
+    if settings is None:
+        settings = get_secure_settings(path, username, directory=directory)
+    if settings is None:
+        return False
+    mode, (user, group) = settings
+    path = Path(path)
+    uid = pwd.getpwnam(user).pw_uid
+    gid = grp.getgrnam(group).gr_gid
+    info = path.stat()
+    if not (
+        stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)
+    ):
+        raise ValueError(
+            'Protected path has an unexpected file type: {}'.format(path)
+        )
+    changed = False
+    if info.st_uid != uid or info.st_gid != gid:
+        os.chown(path, uid, gid)
+        log('D262', {'path': str(path), 'user': user, 'group': group})
+        changed = True
+    if stat.S_IMODE(info.st_mode) != mode:
+        os.chmod(path, mode)
+        log('D260', {'path': str(path), 'mode': oct(mode)})
+        changed = True
+    return changed
+
+
+def ensure_secure_directory(path, username=None, *, enabled=True):
+    '''Create parents and protect only new directories and the target itself.'''
+    path = Path(path)
+    missing = []
+    parent = path
+    while not parent.exists():
+        missing.append(parent)
+        if parent.parent == parent:
+            raise FileNotFoundError('No existing parent for {}'.format(path))
+        parent = parent.parent
+    path.mkdir(parents=True, exist_ok=True)
+    if enabled:
+        for created in reversed(missing):
+            apply_secure_permissions(created, username, directory=True)
+        if path not in missing:
+            apply_secure_permissions(path, username, directory=True)
+
+
+def is_secure_permissions_enabled(storage):
+    entries = storage.filter_hklm_entries(SECURE_PERMS_KEY)
+    entry = next(iter(entries), None) if entries else None
+    if entry:
+        value = entry.data
+        disabled = (
+            bool(value) if isinstance(value, (bool, int))
+            else (
+                isinstance(value, str)
+                and value.lower() in ('true', 'yes', '1')
+            )
+        )
+        if disabled:
+            log('D261', {})
+            return False
+    return True
 
 
 def _expand_user_path(path, username=None):
