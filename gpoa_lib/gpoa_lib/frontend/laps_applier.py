@@ -799,7 +799,6 @@ class laps_applier(applier_frontend):
         """
         if self.__module_enabled:
             log('I36')
-            log('D218')
             result = self.update_laps_password()
             key = self.target_user
             if result is True:

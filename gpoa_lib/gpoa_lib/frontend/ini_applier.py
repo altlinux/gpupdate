@@ -108,7 +108,6 @@ class ini_applier(applier_frontend):
     def apply(self):
         if self.__module_enabled:
             log('I34')
-            log('D171')
             items = self.run()
             failed = sum(1 for i in items if i.result == RESULT_FAILED)
             status = STATUS_PARTIAL if failed else STATUS_APPLIED

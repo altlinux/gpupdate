@@ -174,7 +174,6 @@ class gsettings_applier(applier_frontend):
     def apply(self):
         if self.__module_enabled:
             log('I20')
-            log('D80')
             items = []
             metadata = {}
             try:
@@ -329,7 +328,6 @@ class gsettings_applier_user(DualContextApplier):
     def user_context_apply(self):
         if self.__module_enabled:
             log('I21')
-            log('D87')
             items = []
             try:
                 if getattr(self.storage, '_contextual', False) is True:

@@ -45,7 +45,6 @@ class networkshare_applier(applier_frontend):
     def apply(self):
         if self.__module_enabled:
             log('I35')
-            log('D187')
             self.run()
             return ApplierResult.not_implemented('networkshare')
         else:

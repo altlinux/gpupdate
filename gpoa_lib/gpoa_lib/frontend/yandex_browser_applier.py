@@ -76,7 +76,6 @@ class yandex_browser_applier(applier_frontend):
     def apply(self):
         if self.__module_enabled:
             log('I28')
-            log('D183')
             items = []
             try:
                 self.create_dict(self.yandex_keys)

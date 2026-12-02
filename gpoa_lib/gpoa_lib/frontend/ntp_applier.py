@@ -249,7 +249,6 @@ class ntp_applier(applier_frontend):
     def apply(self):
         if self.__module_enabled:
             log('I30')
-            log('D121')
             items = []
             try:
                 self.run()

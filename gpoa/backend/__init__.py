@@ -55,7 +55,6 @@ def backend_factory(dc, username, is_machine, no_domain = False):
         domain = sc.get_domain()
         ldata = dict({'domain': domain, "username": username, 'is_machine': is_machine})
         log('I13', ldata)
-        log('D9', ldata)
         try:
             back = samba_backend(sc, username, domain, is_machine)
         except Exception as exc:
@@ -81,7 +80,6 @@ def backend_factory(dc, username, is_machine, no_domain = False):
 
     if config.get_backend() == 'local' or no_domain:
         log('I14')
-        log('D8')
         try:
             back = nodomain_backend(username, is_machine)
         except Exception as exc:

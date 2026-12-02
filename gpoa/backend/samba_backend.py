@@ -210,7 +210,6 @@ class samba_backend(applier_backend):
         if not username:
             username = get_machine_name()
         log('I11', {'username': username})
-        log('D45', {'username': username})
         # util.windows.smbcreds
         self.sambacreds.strict_policy_retrieval = self.strict_policy_retrieval
         if user_target:
@@ -218,7 +217,6 @@ class samba_backend(applier_backend):
         else:
             gpos = self.sambacreds.update_gpos(username)
         log('I12')
-        log('D46')
         for gpo in gpos:
             if self.strict_policy_retrieval:
                 gpt_abspath = (self.sambacreds.strict_gpt_path(gpo)

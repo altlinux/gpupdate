@@ -76,7 +76,6 @@ class chromium_applier(applier_frontend):
     def apply(self):
         if self.__module_enabled:
             log('I26')
-            log('D95')
             items = []
             try:
                 self.create_dict(self.chromium_keys)

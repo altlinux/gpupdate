@@ -63,7 +63,6 @@ class firewall_applier(applier_frontend):
             return ApplierResult.skipped('firewall', 'reset command not found')
         if self.__module_enabled:
             log('I29')
-            log('D117')
             items = []
             try:
                 value = getattr(self.firewall_enabled, 'data', self.firewall_enabled)

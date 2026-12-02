@@ -72,7 +72,6 @@ class scripts_applier(applier_frontend):
         self.cleaning_cache()
         if self.__module_enabled:
             log('I33')
-            log('D156')
             items = []
             try:
                 self.run()

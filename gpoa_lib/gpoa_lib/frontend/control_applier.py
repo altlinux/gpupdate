@@ -111,7 +111,6 @@ class control_applier(applier_frontend):
     def apply(self):
         if self.__module_enabled:
             log('I17')
-            log('D67')
             items = self.run()
             if items and all(item.result == RESULT_SKIPPED for item in items):
                 result = ApplierResult.skipped('control', 'No installed Control facilities to apply')

@@ -42,7 +42,6 @@ class folder_applier(applier_frontend):
     def apply(self):
         if self.__module_enabled:
             log('I31')
-            log('D107')
             items = []
             current_elements = [dict(f) for f in self.folders if not f.disabled]
             self.state_manager.cleanup_removed('Folders', current_elements, cleanup_folder)

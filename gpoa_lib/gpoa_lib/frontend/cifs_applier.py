@@ -145,7 +145,6 @@ class cifs_applier(applier_frontend):
     def apply(self):
         if self.__module_enabled:
             log('I24')
-            log('D179')
             items = []
             try:
                 self.applier_cifs._admin_context_apply()

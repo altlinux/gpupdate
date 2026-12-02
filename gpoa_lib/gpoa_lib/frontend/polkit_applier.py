@@ -115,7 +115,6 @@ class polkit_applier(applier_frontend):
     def apply(self):
         if self.__module_enabled:
             log('I18')
-            log('D73')
             items = []
             for policy in self.policies:
                 try:

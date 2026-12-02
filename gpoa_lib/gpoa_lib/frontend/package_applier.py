@@ -87,7 +87,6 @@ class package_applier(_PackageDispatch, applier_frontend):
     def apply(self):
         if self._enabled:
             log('I23')
-            log('D138')
             return self.run()
         else:
             log('D139')

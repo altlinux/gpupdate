@@ -38,7 +38,6 @@ class envvar_applier(applier_frontend):
     def apply(self):
         if self.__module_enabled:
             log('I22')
-            log('D134')
             items = []
             current_elements = [dict(ev) for ev in self.envvars if not ev.disabled]
             self.state_manager.cleanup_removed('Environmentvariables', current_elements, cleanup_envvar)
