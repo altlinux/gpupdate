@@ -790,7 +790,10 @@ class RegistryProfileView:
 
     def get_entry(self, path, dictionary=None, preg=True):
         normalized = path.replace('\\', '/').strip('/')
-        if dictionary is None and not self.assignment_active(normalized):
+        # History is a read-only input for lifecycle/configuration comparisons,
+        # not a current assignment. The normal assignment filter stays intact.
+        history = normalized.casefold().startswith('previous/')
+        if dictionary is None and not history and not self.assignment_active(normalized):
             return None
         choice = self._alias_assignments.get(normalized.casefold()) if dictionary is None else None
         variant = choice.value if choice is not None else None
