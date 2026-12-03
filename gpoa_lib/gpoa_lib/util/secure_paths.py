@@ -448,10 +448,15 @@ def ensure_secure_directory(path, username=None, *, enabled=True):
 
 
 def is_secure_permissions_enabled(storage):
-    entries = storage.filter_hklm_entries(SECURE_PERMS_KEY)
-    entry = next(iter(entries), None) if entries else None
-    if entry:
-        value = entry.data
+    machine_reader = getattr(type(storage), 'get_machine_key_value', None)
+    if machine_reader is not None:
+        value = storage.get_machine_key_value(SECURE_PERMS_KEY)
+    else:
+        # Explicit SDK dictionaries retain their own selected configuration.
+        entries = storage.filter_hklm_entries(SECURE_PERMS_KEY)
+        entry = next(iter(entries), None) if entries else None
+        value = entry.data if entry else None
+    if value is not None:
         disabled = (
             bool(value) if isinstance(value, (bool, int))
             else (

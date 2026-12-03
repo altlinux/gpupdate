@@ -557,8 +557,8 @@ class RegistryProfileView:
         self._current_registry = copy.deepcopy(self._registry)
         self._registry_flat = flatten_dictionary(self._registry)
         self._contextual = contextual
-        self._machine_registry = (self._read(None, timeout=timeout, _layers=[])
-                                  if contextual and uid is not None else None)
+        self._machine_registry = (self._read(None, timeout=timeout, **(
+            {'_layers': []} if contextual else {})) if uid is not None else None)
         self.validate_snapshot()
 
     def validate_snapshot(self):
@@ -811,6 +811,15 @@ class RegistryProfileView:
 
     def get_key_value(self, path):
         return self.get_entry(path, preg=False)
+
+    def get_machine_key_value(self, path):
+        """Read frozen Machine configuration, never the User projection."""
+        if self.uid is None:
+            return self.get_key_value(path)
+        self.validate_machine_snapshot()
+        data = (self.get_policy_data() if self._scope is not None and
+                self._machine_snapshot is not None else self._machine_registry)
+        return StorageAdapter(data=data).get_key_value(path)
 
     def check_enable_key(self, path):
         return self._entry_adapter(path).check_enable_key(path)
