@@ -75,11 +75,22 @@ class ScopedIniFormattingTests(unittest.TestCase):
     def test_unchanged_enabled_flag_does_not_rewrite_matching_value(self):
         for username in (None, 'fixture'):
             with self.subTest(username=username):
-                self.path.write_text('[global]\nparam = \n')
+                self.path.write_text('[global]\nparam=\n')
                 applier = self.applier(1, 1, username)
                 with patch.object(GpoaConfigObj, 'write',
                                   side_effect=AssertionError('unexpected rewrite')) as write:
                     applier.run()
+                write.assert_not_called()
+
+    def test_unchanged_enabled_flag_normalizes_legacy_spelling_only_once(self):
+        for username in (None, 'fixture'):
+            with self.subTest(username=username):
+                self.path.write_text('[global]\nparam = \n')
+                self.applier(1, 1, username).run()
+                self.assertEqual(self.path.read_bytes(), b'[global]\nparam=\n')
+                with patch.object(GpoaConfigObj, 'write',
+                                  side_effect=AssertionError('unexpected rewrite')) as write:
+                    self.applier(1, 1, username).run()
                 write.assert_not_called()
 
     def test_history_reads_do_not_turn_previous_keys_into_assignments(self):
