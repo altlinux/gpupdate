@@ -517,7 +517,9 @@ def cleanup_envvar(element: Dict, username: str = None) -> None:
             f.writelines(lines)
 
 
-def cleanup_inifile(element: Dict, username: str = None) -> None:
+def cleanup_inifile(element: Dict, username: str = None, *,
+                    allow_unquoted_commas=False, allow_special_chars=False,
+                    write_empty_values=False) -> None:
     path = expand_windows_var(element.get('path', ''), username)
     path = Path(path.replace('\\', '/'))
 
@@ -527,7 +529,10 @@ def cleanup_inifile(element: Dict, username: str = None) -> None:
     section = element.get('section')
     prop = element.get('property')
 
-    config = GpoaConfigObj(str(path))
+    config = GpoaConfigObj(
+        str(path), allow_unquoted_commas=allow_unquoted_commas,
+        allow_special_chars=allow_special_chars,
+        write_empty_values=write_empty_values)
 
     if section and prop:
         if section in config and prop in config[section]:

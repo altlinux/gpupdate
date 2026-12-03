@@ -17,6 +17,8 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 
+from functools import partial
+
 from ..util.logging import log
 from ..util.secure_paths import is_secure_permissions_enabled
 from .applier_frontend import applier_frontend, DualContextApplier, check_enabled
@@ -31,15 +33,15 @@ _REGISTRY_PATH_INI_WRITE_EMPTY_VALUES = '/Software/BaseALT/Policies/GPUpdate/Ini
 
 def _is_empty_sections_allowed(storage):
     flag = storage.get_key_value(_REGISTRY_PATH_INI_ALLOW_EMPTY_SECTIONS)
-    return flag and str(flag) == '1'
+    return str(flag) == '1'
 
 def _is_unquoted_commas_allowed(storage):
     flag = storage.get_key_value(_REGISTRY_PATH_INI_ALLOW_UNQUOTED_COMMAS)
-    return flag and str(flag) == '1'
+    return str(flag) == '1'
 
 def _is_special_chars_allowed(storage):
     flag = storage.get_key_value(_REGISTRY_PATH_INI_ALLOW_SPECIAL_CHARS)
-    return flag and str(flag) == '1'
+    return str(flag) == '1'
 
 def _is_write_empty_values_enabled(storage):
     flag = storage.get_key_value(_REGISTRY_PATH_INI_WRITE_EMPTY_VALUES)
@@ -55,8 +57,8 @@ def _formatting_flags_changed(storage, allow_unquoted, allow_special, write_empt
     prev_unquoted = _get_previous_flag(storage, _REGISTRY_PATH_INI_ALLOW_UNQUOTED_COMMAS)
     prev_special = _get_previous_flag(storage, _REGISTRY_PATH_INI_ALLOW_SPECIAL_CHARS)
     prev_write_empty = _get_previous_flag(storage, _REGISTRY_PATH_INI_WRITE_EMPTY_VALUES)
-    prev_unquoted_val = prev_unquoted and str(prev_unquoted) == '1'
-    prev_special_val = prev_special and str(prev_special) == '1'
+    prev_unquoted_val = str(prev_unquoted) == '1'
+    prev_special_val = str(prev_special) == '1'
     prev_write_empty_val = str(prev_write_empty) == '1'
     return (prev_unquoted_val != allow_unquoted or
             prev_special_val != allow_special or
@@ -77,11 +79,6 @@ class ini_applier(applier_frontend):
 
     def run(self):
         items = []
-        # Cleanup removed elements with removePolicy
-        current_elements = [dict(ini) for ini in self.inifiles_info if not ini.disabled]
-        self.state_manager.cleanup_removed('Inifiles', current_elements, cleanup_inifile)
-
-        # Apply current elements
         allow_empty = _is_empty_sections_allowed(self.storage)
         allow_unquoted = _is_unquoted_commas_allowed(self.storage)
         allow_special = _is_special_chars_allowed(self.storage)
@@ -89,6 +86,11 @@ class ini_applier(applier_frontend):
         formatting_changed = _formatting_flags_changed(
             self.storage, allow_unquoted, allow_special, write_empty_values
         )
+        # Withdrawal and active writes must use the same formatting policy.
+        current_elements = [dict(ini) for ini in self.inifiles_info if not ini.disabled]
+        self.state_manager.cleanup_removed('Inifiles', current_elements, partial(
+            cleanup_inifile, allow_unquoted_commas=allow_unquoted,
+            allow_special_chars=allow_special, write_empty_values=write_empty_values))
         for inifile in self.inifiles_info:
             if inifile.disabled:
                 continue
@@ -158,11 +160,6 @@ class ini_applier_user(DualContextApplier):
 
     def run(self):
         items = []
-        # Cleanup removed elements with removePolicy
-        current_elements = [dict(ini) for ini in self.inifiles_info if not ini.disabled]
-        self.state_manager.cleanup_removed('Inifiles', current_elements, cleanup_inifile)
-
-        # Apply current elements
         allow_empty = _is_empty_sections_allowed(self.storage)
         allow_unquoted = _is_unquoted_commas_allowed(self.storage)
         allow_special = _is_special_chars_allowed(self.storage)
@@ -170,6 +167,10 @@ class ini_applier_user(DualContextApplier):
         formatting_changed = _formatting_flags_changed(
             self.storage, allow_unquoted, allow_special, write_empty_values
         )
+        current_elements = [dict(ini) for ini in self.inifiles_info if not ini.disabled]
+        self.state_manager.cleanup_removed('Inifiles', current_elements, partial(
+            cleanup_inifile, allow_unquoted_commas=allow_unquoted,
+            allow_special_chars=allow_special, write_empty_values=write_empty_values))
         for inifile in self.inifiles_info:
             if inifile.disabled:
                 continue
