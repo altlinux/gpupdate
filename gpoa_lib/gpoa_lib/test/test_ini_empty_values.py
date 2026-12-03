@@ -196,3 +196,44 @@ class IniEmptyValuesPolicyTestCase(_IniTestCase):
                 self.applier('1', '1', username, apply_once=True).run()
                 self.assertEqual(self.path.read_bytes(), b'[global]\nparam = \n')
         self.assertEqual(self.state.mark_applied.call_count, 2)
+
+
+class IniEmptyValuesWithdrawalTestCase(_IniTestCase):
+    def test_withdrawal_uses_current_formatting_for_remaining_empty_values(self):
+        for username in (None, 'alice'):
+            for active in (False, True):
+                with self.subTest(username=username, active=active):
+                    self.path.write_text('[global]\nparam = \nother = old\n')
+                    current = self.item(policy_guid='fixture-policy')
+                    removed = self.item(uid='removed-neighbor', property='other',
+                                        value='old', remove_policy=True,
+                                        policy_guid='fixture-policy')
+                    flags = {WRITE_EMPTY_PATH: 1, '/Previous' + WRITE_EMPTY_PATH: 1}
+                    storage = Mock()
+                    storage.get_key_value.side_effect = flags.get
+                    storage.get_ini.return_value = [current] if active else []
+                    with patch('gpoa_lib.frontend.ini_applier.check_enabled', return_value=True), \
+                            patch('gpoa_lib.frontend.ini_applier.is_secure_permissions_enabled', return_value=False), \
+                            patch('gpoa_lib.storage.gpp_state.get_current_gpo_guids', return_value={'fixture-policy'}), \
+                            patch('gpoa_lib.storage.gpp_state.get_previous_elements', return_value=[dict(removed)]), \
+                            patch('gpoa_lib.frontend.appliers.ini_file.expand_windows_var', side_effect=lambda path, user: path), \
+                            patch('gpoa_lib.storage.gpp_state.expand_windows_var', side_effect=lambda path, user: path):
+                        applier = (ini_applier(storage) if username is None else
+                                   ini_applier_user(storage, username))
+                        applier.run()
+                    self.assertEqual(self.path.read_text(), '[global]\nparam = \n')
+
+    def test_withdrawal_keeps_quoted_empty_values_when_disabled(self):
+        self.path.write_text('[global]\nparam = \nother = old\n')
+        removed = self.item(uid='removed-neighbor', property='other', value='old',
+                            remove_policy=True, policy_guid='fixture-policy')
+        storage = Mock()
+        storage.get_key_value.return_value = None
+        storage.get_ini.return_value = []
+        with patch('gpoa_lib.frontend.ini_applier.check_enabled', return_value=True), \
+                patch('gpoa_lib.frontend.ini_applier.is_secure_permissions_enabled', return_value=False), \
+                patch('gpoa_lib.storage.gpp_state.get_current_gpo_guids', return_value={'fixture-policy'}), \
+                patch('gpoa_lib.storage.gpp_state.get_previous_elements', return_value=[dict(removed)]), \
+                patch('gpoa_lib.storage.gpp_state.expand_windows_var', side_effect=lambda path, user: path):
+            ini_applier(storage).run()
+        self.assertEqual(self.path.read_text(), '[global]\nparam = ""\n')
