@@ -21,7 +21,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from gpoa_lib import ApplierPluginRunner
 from gpoa_lib.plugin.plugin_manager import plugin_manager
@@ -102,16 +102,25 @@ class PackagedCertificatesTests(unittest.TestCase):
             manager = self.manager(Path(directory), {'Plugins': 1})
             manager.run()
             load.assert_not_called()
+            self.assertTrue(manager.packages_ready)
 
-    def test_required_but_not_explicitly_enabled_ca_handler_blocks_packages(self):
-        flags = {'Plugins': 1, 'RequiredPluginsBeforePackages': ['certificates_applier']}
+    def test_user_phase_does_not_load_or_check_packaged_machine_ca(self):
+        flags = {'Plugins': 1, 'PluginsList': ['CertificatesApplier']}
+        data = {SETTINGS: flags, BRANCH: {'bad-user-row': 'not a certificate'}}
+        read = Mock(side_effect=lambda uid: data if uid == 1001 else self.fail('Machine policy read'))
+        view = SimpleNamespace(uid=1001, get_policy_data=read)
         with tempfile.TemporaryDirectory() as directory, \
+                patch('gpoa_lib.status_execution.execute_status') as status, \
                 patch('gpoa_lib.plugin.plugin_manager.importlib.import_module') as load:
-            manager = self.manager(Path(directory), flags)
+            manager = plugin_manager(False, 'fixture-user', phase='before_packages',
+                                     registry_view=view, plugin_dirs=[directory])
             manager.run()
             load.assert_not_called()
-            self.assertFalse(manager.packages_ready)
-            self.assertEqual([result.status for result in manager.results], ['failed'])
+            status.assert_not_called()
+            read.assert_called_once_with(1001)
+            self.assertTrue(manager.packages_ready)
+            self.assertEqual(manager.plugins, [])
+            self.assertEqual(manager.results, [])
 
     def test_builtin_catalog_matches_the_packaged_static_declaration(self):
         from gpoa_lib.frontend_plugins import certificates_applier as module
@@ -141,8 +150,7 @@ class PackagedCertificatesTests(unittest.TestCase):
             return factory(data, username, fs_file_cache, anchors=fixture.store,
                            state_store=fixture.state, execution_context=execution_context)
 
-        flags = {'Plugins': 1, 'PluginsList': ['CertificatesApplier'],
-                 'RequiredPluginsBeforePackages': ['certificates_applier']}
+        flags = {'Plugins': 1, 'PluginsList': ['CertificatesApplier']}
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(module, 'create_machine_applier', private_factory):
             root = Path(directory)

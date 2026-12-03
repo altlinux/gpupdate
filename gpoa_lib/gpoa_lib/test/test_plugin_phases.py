@@ -16,7 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-"""Early prerequisites must not import late/disabled plugins or mix factories."""
+"""Early results gate Packages without importing late, disabled or wrong-context plugins."""
 
 from pathlib import Path
 import os
@@ -67,14 +67,15 @@ def create_status_checker(data, *, username=None, registry_path=None, execution_
 
 
 class PluginPhaseTests(unittest.TestCase):
-    def user_manager(self, root, *, ready=1, machine_flags=None, user_flags=None, disabled=False):
-        flags = {'Plugins': 1, 'RequiredPluginsBeforePackages': ['machine_source']}
-        machine = {'Software/BaseALT/Policies/GPUpdate': dict(flags, **(machine_flags or {})),
-                   'Software/Example/Source': {'Ready': ready}}
-        user = {'Software/BaseALT/Policies/GPUpdate': dict(flags, **(user_flags or {})),
-                'Software/Example/Source': {'Ready': 1 - ready}}
-        view = SimpleNamespace(uid=1001, get_policy_data=lambda uid=None:
-                               machine if uid is None else user)
+    def user_manager(self, root, *, flags=None, disabled=False):
+        user = {'Software/BaseALT/Policies/GPUpdate': flags or {'Plugins': 1}}
+
+        def user_data(uid=None):
+            if uid != 1001:
+                raise AssertionError('User early phase must not read Machine policy')
+            return user
+
+        view = SimpleNamespace(uid=1001, get_policy_data=Mock(side_effect=user_data))
         return plugin_manager(False, 'fixture-user', registry_view=view,
                               phase='before_packages', plugin_dirs=[root], plugins_disabled=disabled)
 
@@ -99,7 +100,7 @@ class PluginPhaseTests(unittest.TestCase):
             self.assertTrue(manager.packages_ready)
             self.assertEqual([r.name for r in manager.results], ['Early'])
 
-    def test_disabled_plugins_never_block_without_explicit_requirements(self):
+    def test_disabled_plugins_do_not_block_packages(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'bad.py').write_text('syntax !')
@@ -108,34 +109,87 @@ class PluginPhaseTests(unittest.TestCase):
                 manager.run()
                 self.assertTrue(manager.packages_ready)
 
-    def test_missing_disabled_or_incomplete_required_plugin_blocks_packages(self):
+    def test_empty_early_phase_allows_packages_only_after_run(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for source in (None, EARLY, EARLY.replace('ApplierResult.applied(self.plugin_name)', 'True')):
-                if source is not None:
-                    (root / 'early.py').write_text(source)
-                for enabled in (0, 1):
-                    manager = self.manager(root, {'Plugins': enabled,
-                        'RequiredPluginsBeforePackages': ['early']})
+            manager = self.manager(root)
+            self.assertFalse(manager.packages_ready)
+            manager.run()
+            self.assertTrue(manager.packages_ready)
+            self.assertEqual(manager.results, [])
+
+    def test_retired_required_plugin_setting_is_ignored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for value in (['missing_plugin'], ['missing_plugin'] * 257, 'invalid', None):
+                with self.subTest(value=value):
+                    flags = {'Plugins': 1, 'RequiredPluginsBeforePackages': value}
+                    manager = self.manager(root, flags)
                     manager.run()
-                    expected = source == EARLY and enabled == 1
-                    self.assertEqual(manager.packages_ready, expected)
+                    self.assertTrue(manager.packages_ready)
+                    self.assertEqual(manager.results, [])
+
+    def test_early_errors_and_unstructured_results_block_packages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for statement in (
+                    "raise RuntimeError('operation failed')",
+                    "return ApplierResult.failed(self.plugin_name, 'operation failed')",
+                    'return True', 'return None'):
+                with self.subTest(statement=statement):
+                    (root / 'early.py').write_text(EARLY.replace(
+                        'return ApplierResult.applied(self.plugin_name)', statement))
+                    manager = self.manager(root)
+                    manager.run()
+                    self.assertFalse(manager.packages_ready)
+                    self.assertEqual([result.status for result in manager.results], ['failed'])
+
+    def test_early_phase_runs_once_per_manager(self):
+        from gpoa_lib import ApplierResult
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'early.py').write_text(EARLY)
+            manager = self.manager(root)
+            with patch.object(manager, '_run_plugin', return_value=ApplierResult.applied('Early')) as run:
+                manager.run()
+                manager.run()
+            run.assert_called_once()
+            self.assertTrue(manager.packages_ready)
+            self.assertEqual(len(manager.results), 1)
+
+    def test_explicit_readiness_metadata_controls_packages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for metadata, ready in (
+                    ({'configuration_ready': True}, True),
+                    ({'configuration_ready': False}, False),
+                    ({'configuration_ready': 1}, False),
+                    ({'configuration_ready': True, 'packages_ready': False}, False),
+                    ({'configuration_ready': False, 'packages_ready': True}, True)):
+                with self.subTest(metadata=metadata):
+                    (root / 'early.py').write_text(EARLY.replace(
+                        'return ApplierResult.applied(self.plugin_name)',
+                        f"return ApplierResult(self.plugin_name, 'applied', metadata={metadata!r})"))
+                    manager = self.manager(root)
+                    manager.run()
+                    self.assertIs(manager.packages_ready, ready)
 
     def test_only_optional_row_rejections_allow_packages(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             entry = root / 'early.py'
-            for outcome, flag, required, ready in (
-                    ('partial', True, [], True), ('partial', True, ['early'], False),
-                    ('partial', False, [], False), ('failed', True, [], False)):
-                with self.subTest(outcome=outcome, flag=flag, required=required):
+            for outcome, flag, ready in (
+                    ('partial', True, True), ('partial', False, False),
+                    ('partial', 1, False), ('failed', True, False)):
+                with self.subTest(outcome=outcome, flag=flag):
                     entry.write_text(EARLY.replace(
                         'return ApplierResult.applied(self.plugin_name)',
                         'from gpoa_lib.applier_result import ItemStatus\n'
                         f'        return ApplierResult(self.plugin_name, {outcome!r}, '
                         "items=[ItemStatus('row 1', 'add', 'skipped')], "
                         f"metadata={{'optional_policy_skips': {flag!r}, 'configuration_ready': False}})"))
-                    manager = self.manager(root, {'Plugins': 1, 'RequiredPluginsBeforePackages': required})
+                    manager = self.manager(root)
                     manager.run()
                     self.assertIs(manager.packages_ready, ready)
 
@@ -151,18 +205,17 @@ class PluginPhaseTests(unittest.TestCase):
             self.assertFalse(manager.packages_ready)
             self.assertEqual([r.status for r in manager.results], ['failed'])
 
-    def test_completed_optional_withdrawal_never_satisfies_a_required_plugin(self):
+    def test_only_completed_error_free_withdrawal_allows_packages(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for required, error, absent, ready in (([], None, True, True),
-                    (['early'], None, True, False), ([], 'failed operation', True, False),
-                    ([], None, 1, False), ([], None, False, False)):
-                with self.subTest(required=required, error=error, absent=absent):
+            for error, absent, ready in ((None, True, True),
+                    ('failed operation', True, False), (None, 1, False), (None, False, False)):
+                with self.subTest(error=error, absent=absent):
                     (root / 'early.py').write_text(EARLY.replace(
                         'return ApplierResult.applied(self.plugin_name)',
                         f"return ApplierResult(self.plugin_name, 'applied', error={error!r}, "
                         f"metadata={{'configuration_absent': {absent!r}, 'configuration_ready': False}})"))
-                    manager = self.manager(root, {'Plugins': 1, 'RequiredPluginsBeforePackages': required})
+                    manager = self.manager(root)
                     manager.run()
                     self.assertIs(manager.packages_ready, ready)
 
@@ -200,105 +253,36 @@ class PluginPhaseTests(unittest.TestCase):
         result = manager._instantiate_plugin(module, 'probe', Path('/tmp/probe.py'))
         self.assertIsNotNone(result)
 
-    def test_required_machine_plugin_observes_only_the_machine_snapshot(self):
+    def test_user_phase_does_not_import_or_observe_machine_only_plugins(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / 'machine_source.py').write_text(MACHINE_ONLY)
-            manager = self.user_manager(root)
-            manager.run()
-            self.assertTrue(manager.packages_ready, [result.to_dict() for result in manager.results])
-            self.assertEqual(len(manager.results), 1)
-            self.assertEqual(manager.results[0].metadata['readiness_context'], 'machine')
-            self.assertTrue(manager.results[0].metadata['read_only'])
-            manager.run()
-            self.assertEqual(len(manager.results), 1, 'readiness must be checked once per pass')
+            (root / 'machine_source.py').write_text(
+                "raise AssertionError('Machine-only module imported in User pass')\n" + MACHINE_ONLY)
+            for flags in ({'Plugins': 1}, {'Plugins': 0},
+                          {'Plugins': 1, 'PluginsList': []},
+                          {'Plugins': 1, 'RequiredPluginsBeforePackages': ['machine_source']}):
+                with self.subTest(flags=flags), \
+                        patch('gpoa_lib.status_execution.execute_status',
+                              side_effect=AssertionError('User phase invoked Machine status')):
+                    manager = self.user_manager(root, flags=flags)
+                    manager.run()
+                    self.assertTrue(manager.packages_ready)
+                    self.assertEqual(manager.plugins, [])
+                    self.assertEqual(manager.results, [])
+                    manager._registry_view.get_policy_data.assert_called_once_with(1001)
 
-    def test_configuration_prerequisite_is_not_an_index_readiness_receipt(self):
+    def test_user_early_results_still_gate_packages(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            source = MACHINE_ONLY.replace("{'packages_ready': ready}", "{'configuration_ready': ready}")
-            (root / 'machine_source.py').write_text(source)
-            manager = self.user_manager(root)
-            manager.run()
-            self.assertTrue(manager.packages_ready, [result.to_dict() for result in manager.results])
-            self.assertTrue(manager.results[0].metadata['configuration_ready'])
-            self.assertNotIn('packages_ready', manager.results[0].metadata)
-            for metadata in ("{'configuration_ready': 1}", "{'configuration_ready': False}",
-                             "{'configuration_ready': True, 'packages_ready': False}"):
-                with self.subTest(metadata=metadata):
-                    (root / 'machine_source.py').write_text(MACHINE_ONLY.replace(
-                        "{'packages_ready': ready}", metadata))
+            for outcome, ready in (('applied', True), ('failed', False)):
+                with self.subTest(outcome=outcome):
+                    (root / 'early_user.py').write_text(EARLY.replace(
+                        'create_machine_applier', 'create_user_applier').replace(
+                            'ApplierResult.applied(self.plugin_name)',
+                            f'ApplierResult(self.plugin_name, {outcome!r})'))
                     manager = self.user_manager(root)
-                    manager.run()
-                    self.assertFalse(manager.packages_ready)
-
-    def test_compliance_without_explicit_readiness_or_with_bad_status_is_insufficient(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for metadata in ('{}', "{'packages_ready': 1}", "{'packages_ready': False}"):
-                with self.subTest(metadata=metadata):
-                    (root / 'machine_source.py').write_text(MACHINE_ONLY.replace(
-                        "{'packages_ready': ready}", metadata))
-                    manager = self.user_manager(root)
-                    manager.run()
-                    self.assertFalse(manager.packages_ready)
-            (root / 'machine_source.py').write_text(MACHINE_ONLY.replace(
-                "'compliant'", "'non_compliant'"))
-            manager = self.user_manager(root)
-            manager.run()
-            self.assertFalse(manager.packages_ready)
-            (root / 'machine_source.py').write_text(MACHINE_ONLY)
-            manager = self.user_manager(root, ready=0)
-            manager.run()
-            self.assertFalse(manager.packages_ready, 'a ready User value must not mask Machine state')
-
-    def test_machine_status_forwards_only_the_explicit_diagnostic_on_failure(self):
-        with tempfile.TemporaryDirectory() as directory:
-            entrypoint = Path(directory) / 'machine_source.py'
-            entrypoint.write_text(MACHINE_ONLY.replace(
-                "PluginStatusItem(key, 'compliant')",
-                "PluginStatusItem(key, 'error', detail='private backend detail')").replace(
-                "{'packages_ready': ready}",
-                "{'configuration_ready': False, 'policy_diagnostic': 'CA row 1: invalid name'}"))
-            manager = self.user_manager(Path(directory))
-            manager.run()
-            self.assertFalse(manager.packages_ready)
-            self.assertEqual(manager.results[0].metadata['policy_diagnostic'], 'CA row 1: invalid name')
-            self.assertNotIn('private backend detail', str(manager.results[0].to_dict()))
-
-    def test_disabled_machine_or_user_plugin_never_imports_its_checker(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'machine_source.py').write_text("raise AssertionError('disabled import')\n" + MACHINE_ONLY)
-            for options in ({'machine_flags': {'Plugins': 0}},
-                            {'machine_flags': {'PluginsList': []}},
-                            {'user_flags': {'PluginsList': []}}, {'disabled': True}):
-                with self.subTest(options=options):
-                    manager = self.user_manager(root, **options)
-                    manager.run()
-                    self.assertFalse(manager.packages_ready)
-                    self.assertTrue(all('readiness_status' not in result.metadata for result in manager.results))
-
-    def test_unrequired_machine_plugin_is_not_imported_and_missing_status_blocks(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            entrypoint = root / 'machine_source.py'
-            entrypoint.write_text("raise AssertionError('unrequired import')\n" + MACHINE_ONLY)
-            manager = self.user_manager(root, user_flags={'RequiredPluginsBeforePackages': []})
-            manager.run()
-            self.assertTrue(manager.packages_ready)
-            self.assertEqual(manager.results, [])
-            entrypoint.write_text(MACHINE_ONLY.replace('def create_status_checker(', 'def unsupported_checker('))
-            manager = self.user_manager(root)
-            manager.run()
-            self.assertFalse(manager.packages_ready)
-
-    def test_machine_read_failure_does_not_fall_back_to_ready_user_data(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'machine_source.py').write_text(MACHINE_ONLY)
-            manager = self.user_manager(root)
-            manager._registry_view.get_policy_data = lambda: (_ for _ in ()).throw(PermissionError('private'))
-            manager.run()
-            self.assertFalse(manager.packages_ready)
-            self.assertNotIn('private', str([result.to_dict() for result in manager.results]))
+                    with patch('gpoa_lib.plugin.plugin_manager.os.getuid', return_value=1001), \
+                            patch('gpoa_lib.plugin.plugin_manager.get_uid_by_username', return_value=1001):
+                        manager.run()
+                    self.assertIs(manager.packages_ready, ready)
+                    self.assertEqual([result.status for result in manager.results], [outcome])

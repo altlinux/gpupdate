@@ -21,6 +21,7 @@
 from contextlib import redirect_stderr
 import io
 import logging
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -105,6 +106,34 @@ class OriginalPreflightTests(TestCase):
                             manager.apply_parameters()
                     self.assertNotIn('private-backend-value', str(failure.exception))
                     independent.apply.assert_called_once_with()
+
+    def test_early_phase_finishes_before_machine_or_user_packages(self):
+        for machine in (True, False):
+            with self.subTest(machine=machine):
+                events = []
+                early = SimpleNamespace(packages_ready=False, results=[])
+
+                def complete_early():
+                    events.append('early')
+                    early.packages_ready = True
+
+                early.run = Mock(side_effect=complete_early)
+                packages = Mock()
+                method = 'apply' if machine else 'admin_context_apply'
+                getattr(packages, method).side_effect = lambda: (
+                    events.append('packages') or ApplierResult.applied('package'))
+                manager = frontend_manager.__new__(frontend_manager)
+                manager.is_machine, manager.username = machine, 'fixture'
+                manager.results, manager.blocked_appliers = [], {}
+                manager.machine_appliers = manager.user_appliers = {'package': packages}
+                with patch('frontend.frontend_manager.plugin_manager', return_value=early) as factory, \
+                        patch('frontend.frontend_manager.is_root', return_value=True), \
+                        patch('frontend.frontend_manager.with_privileges',
+                              side_effect=lambda user, callback: callback()):
+                    manager.apply_parameters()
+                self.assertEqual(events, ['early', 'packages'])
+                factory.assert_called_once_with(machine, 'fixture', phase='before_packages',
+                                                plugins_disabled=False)
 
     def test_optional_rejection_warns_without_blocking_packages(self):
         packages = Mock()
