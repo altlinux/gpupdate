@@ -59,8 +59,9 @@ CLI entry points, backends and GPT parsers remain under `gpoa/`.
   independently using offline branch metadata. Base branches do not include
   their ports. See [configuration and diagnostics](doc/gpo-branch-filter.md).
 - **APT configuration and Packages**: the separate Source plugin consumes
-  per-GPO source lists, vendor definitions and protocol permissions. Early
-  prerequisites gate Packages; User readiness checks never apply Machine Source.
+  per-GPO source lists, vendor definitions and protocol permissions. Enabled
+  early plugins finish before Packages and their errors block package actions.
+  User passes do not apply or automatically check Machine Source or Certificates.
   Packages refreshes APT indexes before actions; Source readiness alone proves
   neither network access nor signature acceptance.
 - **Packaged Certificates**: opt-in Machine CA trust and a read-only checker are

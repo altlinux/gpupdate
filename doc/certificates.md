@@ -41,9 +41,9 @@ the administrator's responsibility.
 
 Invalid certificate rows produce a warning and do not prevent other valid rows
 from taking effect. Previously managed anchors are not removed during such a
-pass. Enable `certificates_applier` in `RequiredPluginsBeforePackages` if
-Packages must wait for every row to pass. An incomplete policy snapshot or a
-failure updating system trust is an error, not a skipped row.
+pass. These row warnings do not block Packages. An incomplete policy snapshot or
+a failure updating system trust is an error, not a skipped row, and blocks
+Machine Packages while the plugin is enabled.
 An effective Windows transport's unexpected fields or descendants are checked
 before scoping can discard them. After Windows trust has been managed, a missing
 Windows snapshot in a complete pass remains an error even when a native row is
@@ -56,10 +56,9 @@ In contrast, a configured `local` backend's complete refresh publishes Windows
 transport even with `--nodomain`; it can establish complete absence.
 The existing journal cannot attribute every native anchor to local/domain input,
 so removals wait for a complete pass. A completed empty configuration is a
-successful withdrawal, not readiness for a required CA prerequisite. Optional
-Certificates withdrawal alone does not block Packages.
-Partial Machine authority cannot satisfy a required read-only User prerequisite,
-even when the currently installed native CA anchors match that partial input.
+successful withdrawal and does not by itself block Packages. User passes neither
+apply Machine certificates nor automatically check Machine trust; User Packages
+uses the trust already installed on the system.
 
 Apply and verify trust before linking an APT Source GPO. There is no dependency
 order between early plugins in the current GPUpdate SDK. The status factory
@@ -111,7 +110,7 @@ Read-only `status()` does not emit application events or change trust/state.
 
 ## Migration from the external development plugin
 
-The packaged handler keeps the class `CertificatesApplier`, prerequisite module
+The packaged handler keeps the class `CertificatesApplier`, module
 name `certificates_applier`, all registry branches, the owned anchor filenames,
 and `ResourceStateStore` namespace `certificates` / resource `system-ca-anchors`.
 Do not delete the state database or recapture existing anchors during migration.
@@ -128,7 +127,8 @@ Use `ApplierPluginRunner` handler name `certificates` for explicit application
 and read-only status. Explicit administrative application, like other built-in
 handlers, does not consult GPO activation flags; User execution is unsupported.
 The plugin still runs in `before_packages`, not the display manager's late
-phase. User Packages prerequisites only inspect the separate Machine snapshot.
+phase. Explicit SDK status remains available for read-only observation; the User
+early phase does not invoke it.
 
 Release packaging must include the built-in handler's runtime dependencies.
 Templates are provided by `admx-basealt`. The external plugin and template RPMs

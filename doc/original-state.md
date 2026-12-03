@@ -242,26 +242,23 @@ deleted; the shared private state may still be needed by Source or Certificates.
 ## Source release gate
 
 Early plugins are statically assigned to `before_packages` or `after_appliers`.
-`RequiredPluginsBeforePackages` is separate from `PluginsList`. Missing,
-disabled, failed or incomplete required plugins block Packages, not independent
-handlers. An optional plugin can explicitly reject input rows without blocking
-Packages only when no operation failed; this does not satisfy a required plugin.
-A stale Packages dependency does not cancel the independent User worker. A partial
-Machine snapshot cannot satisfy a required Machine-only prerequisite in a User pass.
+Enabled plugins for the current context finish before Packages; their failures
+or explicit not-ready results block Packages, not independent handlers. Missing
+or disabled plugins do not add mandatory dependencies. A plugin can explicitly
+reject input rows without blocking Packages only when no operation failed.
+A stale Packages snapshot does not cancel the independent User worker.
 
 Source remains a mandatory release acceptance item. Core/plugin tests do not
 replace a real editor → GPO → HTTPS APT → Packages round trip on each intended
 ALT branch with compatible installed apt_source/APT, plugin packages and trusted
 signed test repositories. The working tree is not release-ready without it.
 
-A Machine-only prerequisite is never applied in a User pass. Its declared bounded
-read-only checker uses a distinct Machine snapshot and Machine switches; User
-switches must also permit the plugin. Whole-selection compliance and literal
-`configuration_ready=True` (or legacy `packages_ready=True`, taking precedence)
-are required. Missing metadata, pending publication and unreadable private state
-fail closed, without elevation, apply, capture, refresh or User-source fallback.
-Source checks current readback and completed persisted configuration markers for
-the exact source list, not networks or indexes. Packages sends the selected
+Machine-only plugins are neither applied nor automatically checked in a User
+pass. User Packages uses existing system CA trust and repository configuration,
+without checking that Machine Source or Certificates matches current policy.
+An administrator can still explicitly call the Source SDK checker to inspect
+current readback and completed persisted configuration markers for the exact
+source list, not networks or indexes. Packages sends the selected
 Install/Remove plan to the helper; legacy captures trusted policy/policyUID.
 The helper does not reopen policy and refreshes APT indexes before actions.
 Nonzero exit, stderr or timeout blocks actions; asynchronous launch is not

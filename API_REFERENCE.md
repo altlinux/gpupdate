@@ -164,7 +164,7 @@ Optional metadata used by the CLI and early-plugin barrier:
 - `blocked=True`: the CLI could not construct/apply a handler after original
   capture failed. It does not manufacture failed key items.
 - `optional_policy_skips=True`: a partial result contains rejected input rows,
-  not failed operations. This does not satisfy a required Packages prerequisite.
+  not failed operations. It may permit Packages under the early-result rules.
   See [early-plugin result rules](PLUGIN_DEVELOPMENT_GUIDE.md#execution-phases-and-packages-prerequisites).
 
 **Serialization:**
@@ -1605,8 +1605,10 @@ Execute the plugins loaded for this phase. Uses `apply()` for machine context,
 
 The early phase requires structured results and is not executed twice by the
 same manager. After `run()`, `packages_ready` reports whether the early results
-and declared prerequisites permit Packages. This is configuration readiness,
-not proof of repository reachability or current APT indexes.
+permit Packages for this target. Missing or disabled plugins add no dependency;
+Machine-only plugins are not applied or automatically checked in a User pass.
+This is configuration readiness, not proof of repository reachability or current
+APT indexes.
 
 #### `load_plugins()`
 

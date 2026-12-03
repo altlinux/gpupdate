@@ -19,42 +19,38 @@ Plugins allow adding support for new policy types and system settings without mo
 
 ### Execution phases and Packages prerequisites
 
-Existing plugins keep `execution_phase='after_appliers'`. An early prerequisite
+Existing plugins keep `execution_phase='after_appliers'`. An early plugin
 declares literal module attribute `execution_phase='before_packages'`;
 phase inspection never executes unrelated late modules. Early apply factories
 must return a plugin whose application returns a complete `ApplierResult`.
-Failure blocks Packages, not independent built-in handlers or late plugins.
+Failure blocks Packages, not independent built-in handlers.
 
-`RequiredPluginsBeforePackages` in `Software/BaseALT/Policies/GPUpdate` is a
-list of **module names** (for example `source_applier`), separate from the
-class-name activation list `PluginsList`. Missing, disabled or incomplete
-requirements fail closed, including with `--noplugins`. An early applied result
-may explicitly set `metadata['packages_ready']=False` for an unmet prerequisite.
+All enabled early plugins for the current context finish before Packages.
+Activation still uses `Plugins` and the class-name list `PluginsList`; the phase
+is declared in trusted code, not selected by policy. Missing or disabled plugins
+are not mandatory dependencies, including with `--noplugins`. An early applied
+result may explicitly set `metadata['packages_ready']=False` to block Packages.
 Configuration-only plugins may instead report `configuration_ready`; neither
 field exempts Packages from refreshing authenticated APT indexes before actions.
 
-An optional early plugin can reject individual rows without blocking Packages:
+An early plugin can reject individual rows without blocking Packages:
 return `status='partial'`, no `error`, no failed items, at least one skipped item
 and literal `metadata['optional_policy_skips']=True`, with no `packages_ready`
 field. This exception is for rejected input only, never execution or state
-failures. A required plugin still needs complete, error-free application.
+failures.
 An applied, error-free result with no failed/skipped items may mark
 `configuration_absent=True` together with `configuration_ready=False` (and no
-`packages_ready`) for a completed withdrawal. It permits optional cleanup but
-does not satisfy a required plugin. Do not use it for pending or failed work.
+`packages_ready`) for a completed withdrawal. It permits cleanup without blocking
+Packages. Do not use it for pending or failed work.
 For a user-facing reason, set `policy_diagnostic` to a bounded, sanitized message;
 raw exception text, policy values and original settings may contain secrets.
 
-A required Machine-only plugin is never applied in a User pass. Declare a
-separate `create_status_checker` to opt into bounded, read-only Machine readiness
-observation. It receives the Machine snapshot, not User overrides. Machine and
-User activation switches must both allow the plugin; no elevation is performed.
-The status result must cover every selected key as `compliant` and explicitly
-contain boolean `metadata['configuration_ready']=True` or legacy
-`metadata['packages_ready']=True`. An explicit `packages_ready` takes precedence.
-Missing metadata, integer `1`, pending work or errors do not confirm readiness.
-Configuration compliance alone does not prove index or package readiness. Observation
-must not capture state, apply settings, refresh indexes or create file caches.
+Machine-only plugins are neither applied nor automatically checked in a User
+pass. User Packages uses existing system CA trust and repository configuration,
+without a Machine-plugin readiness receipt. A separate `create_status_checker`
+remains available for explicit read-only SDK observations; the ordinary early
+phase does not call it. Configuration compliance alone does not prove index or
+package readiness.
 
 ### Naming Convention
 
