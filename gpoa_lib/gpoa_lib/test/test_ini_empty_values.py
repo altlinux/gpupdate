@@ -53,13 +53,13 @@ class IniEmptyValuesTestCase(_IniTestCase):
                                   secure_permissions=False,
                                   write_empty_values=True)
                 self.assertTrue(result.modified)
-                self.assertEqual(self.path.read_bytes(), b'[global]\nparam = \n')
+                self.assertEqual(self.path.read_bytes(), b'[global]\nparam=\n')
                 self.assertEqual(GpoaConfigObj(str(self.path))['global']['param'], '')
 
     def test_update_nonempty_value_to_empty(self):
         self.path.write_text('[global]\nparam=old\n')
         Ini_file(self.item(), secure_permissions=False, write_empty_values=True)
-        self.assertEqual(self.path.read_bytes(), b'[global]\nparam = \n')
+        self.assertEqual(self.path.read_bytes(), b'[global]\nparam=\n')
 
     def test_neighbor_update_preserves_empty_values_and_other_syntax(self):
         self.path.write_text('[global]\nparam= # empty\n'
@@ -68,7 +68,7 @@ class IniEmptyValuesTestCase(_IniTestCase):
         Ini_file(self.item(property='other', value='new'),
                  secure_permissions=False, write_empty_values=True)
         content = self.path.read_text()
-        self.assertIn('param = # empty', content)
+        self.assertIn('param= # empty', content)
         self.assertIn('list = "", item', content)
         restored = GpoaConfigObj(str(self.path))['global']
         self.assertEqual(restored['param'], '')
@@ -79,13 +79,13 @@ class IniEmptyValuesTestCase(_IniTestCase):
     def test_enabled_keeps_empty_root_level_key(self):
         Ini_file(self.item(section=''), allow_empty_sections=True,
                  secure_permissions=False, write_empty_values=True)
-        self.assertEqual(self.path.read_bytes(), b'param = \n')
+        self.assertEqual(self.path.read_bytes(), b'param=\n')
 
     def test_delete_uses_empty_value_setting_for_remaining_keys(self):
         self.path.write_text('[global]\nparam=\nother=old\n')
         Ini_file(self.item(action='D', property='other'),
                  secure_permissions=False, write_empty_values=True)
-        self.assertEqual(self.path.read_bytes(), b'[global]\nparam = \n')
+        self.assertEqual(self.path.read_bytes(), b'[global]\nparam=\n')
 
     def test_repeated_application_keeps_empty_value_unquoted(self):
         Ini_file(self.item(), secure_permissions=False, write_empty_values=True)
@@ -95,9 +95,106 @@ class IniEmptyValuesTestCase(_IniTestCase):
         self.assertFalse(result.modified)
         self.assertEqual(self.path.read_bytes(), before)
 
+    def test_matching_legacy_empty_value_is_normalized_only_once(self):
+        for section in ('global', ''):
+            for action in ('C', 'U'):
+                for old, new in (('param = ', 'param='),
+                                 ('param= ', 'param='),
+                                 ('param =', 'param='),
+                                 ('param\t=\t', 'param='),
+                                 ('param=""', 'param='),
+                                 ('param = # empty', 'param= # empty')):
+                    with self.subTest(section=section, action=action, source=old):
+                        prefix = '[global]\n' if section else ''
+                        self.path.write_text(prefix + old + '\n')
+                        item = self.item(section=section, action=action)
+                        result = Ini_file(item, allow_empty_sections=True,
+                                          skip_if_matches=True,
+                                          secure_permissions=False,
+                                          write_empty_values=True)
+                        self.assertTrue(result.modified)
+                        expected = (prefix + new + '\n').encode()
+                        self.assertEqual(self.path.read_bytes(), expected)
+                        timestamp = self.path.stat().st_mtime_ns
+                        repeated = Ini_file(item, allow_empty_sections=True,
+                                            skip_if_matches=True,
+                                            secure_permissions=False,
+                                            write_empty_values=True)
+                        self.assertFalse(repeated.modified)
+                        self.assertEqual(self.path.read_bytes(), expected)
+                        self.assertEqual(self.path.stat().st_mtime_ns, timestamp)
+
+    def test_matching_value_does_not_normalize_unrelated_entries(self):
+        for value, line in (('', 'param='), ('value', 'param=value')):
+            with self.subTest(value=value):
+                before = ('[global]\n' + line + '\nother = \n'
+                          '[neighbor]\nparam = \n').encode()
+                self.path.write_bytes(before)
+                result = Ini_file(self.item(value=value), skip_if_matches=True,
+                                  secure_permissions=False, write_empty_values=True)
+                self.assertFalse(result.modified)
+                self.assertEqual(self.path.read_bytes(), before)
+
+    def test_normalization_preserves_quoted_keys_and_comments(self):
+        self.path.write_text('; heading\n[global]\n"a=b" = # empty\n')
+        item = self.item(property='a=b')
+        result = Ini_file(item, skip_if_matches=True,
+                          secure_permissions=False, write_empty_values=True)
+        self.assertTrue(result.modified)
+        expected = b'; heading\n[global]\n"a=b"= # empty\n'
+        self.assertEqual(self.path.read_bytes(), expected)
+        repeated = Ini_file(item, skip_if_matches=True,
+                            secure_permissions=False, write_empty_values=True)
+        self.assertFalse(repeated.modified)
+        self.assertEqual(self.path.read_bytes(), expected)
+
+    def test_normalization_preserves_bom_and_crlf(self):
+        before = (b'\xef\xbb\xbf[global]\r\nparam = \r\n'
+                  b'other = " keep = spaces "\r\n')
+        self.path.write_bytes(before)
+        result = Ini_file(self.item(), skip_if_matches=True,
+                          secure_permissions=False, write_empty_values=True)
+        self.assertTrue(result.modified)
+        expected = (b'\xef\xbb\xbf[global]\r\nparam=\r\n'
+                    b'other = " keep = spaces "\r\n')
+        self.assertEqual(self.path.read_bytes(), expected)
+        repeated = Ini_file(self.item(), skip_if_matches=True,
+                            secure_permissions=False, write_empty_values=True)
+        self.assertFalse(repeated.modified)
+        self.assertEqual(self.path.read_bytes(), expected)
+
     def test_shared_parser_default_is_unchanged(self):
         config = GpoaConfigObj(['[global]', 'param='])
         self.assertEqual(config.write(), ['[global]', 'param = ""'])
+
+
+class IniEmptyValuesSerializationTestCase(unittest.TestCase):
+    def test_only_empty_scalars_use_the_compact_delimiter(self):
+        config = GpoaConfigObj({'global': {
+            'empty': '', 'space': ' ', 'value': 'left = right',
+            'list': ['', 'item'], 'emptylist': [], 'semi': 'a;b',
+        }}, indent_type='', write_empty_values=True)
+        self.assertEqual(config.write(), [
+            '[global]', 'empty=', 'space = " "', 'value = "left = right"',
+            'list = "", item', 'emptylist = ,', 'semi = "a;b"',
+        ])
+
+    def test_nested_sections_keep_indentation_and_key_quoting(self):
+        config = GpoaConfigObj([
+            '; heading', '[outer]', '    [[inner]]',
+            '        "g = key" = ', '        plain = value with spaces',
+        ], write_empty_values=True)
+        expected = ['; heading', '[outer]', '    [[inner]]',
+                    '        "g = key"=', '        plain = value with spaces']
+        self.assertEqual(config.write(), expected)
+        restored = GpoaConfigObj(expected)
+        self.assertEqual(restored['outer']['inner']['g = key'], '')
+        self.assertEqual(restored['outer']['inner']['plain'], 'value with spaces')
+
+    def test_unrepr_keeps_python_empty_string_syntax(self):
+        config = GpoaConfigObj(['param = ""'], unrepr=True, write_empty_values=True)
+        self.assertEqual(config.write(), ["param = ''"])
+        self.assertEqual(GpoaConfigObj(config.write(), unrepr=True)['param'], '')
 
 
 class IniEmptyValuesPolicyTestCase(_IniTestCase):
@@ -149,7 +246,7 @@ class IniEmptyValuesPolicyTestCase(_IniTestCase):
                 with self.subTest(username=username, flag=flag):
                     self.path.unlink(missing_ok=True)
                     self.applier(flag, flag, username).run()
-                    self.assertEqual(self.path.read_bytes(), b'[global]\nparam = \n')
+                    self.assertEqual(self.path.read_bytes(), b'[global]\nparam=\n')
 
     def test_enabling_policy_rewrites_matching_quoted_value(self):
         for username in (None, 'alice'):
@@ -157,7 +254,7 @@ class IniEmptyValuesPolicyTestCase(_IniTestCase):
                 with self.subTest(username=username, previous=previous):
                     self.path.write_text('[global]\nparam = ""\n')
                     self.applier('1', previous, username).run()
-                    self.assertEqual(self.path.read_bytes(), b'[global]\nparam = \n')
+                    self.assertEqual(self.path.read_bytes(), b'[global]\nparam=\n')
 
     def test_disabling_or_removing_policy_restores_quoted_value(self):
         for username in (None, 'alice'):
@@ -170,7 +267,7 @@ class IniEmptyValuesPolicyTestCase(_IniTestCase):
     def test_unchanged_policy_does_not_rewrite_matching_value(self):
         for username in (None, 'alice'):
             for flag, line in ((None, 'param = ""'), ('0', 'param = ""'),
-                               ('1', 'param = ')):
+                               ('1', 'param=')):
                 with self.subTest(username=username, flag=flag):
                     before = '[global]\n' + line + '\n'
                     self.path.write_text(before)
@@ -178,6 +275,28 @@ class IniEmptyValuesPolicyTestCase(_IniTestCase):
                         self.applier(flag, flag, username).run()
                     write.assert_not_called()
                     self.assertEqual(self.path.read_text(), before)
+
+    def test_unchanged_enabled_policy_normalizes_legacy_spelling_only_once(self):
+        for username in (None, 'alice'):
+            with self.subTest(username=username):
+                self.path.write_text('[global]\nparam = \n')
+                self.applier('1', '1', username).run()
+                expected = b'[global]\nparam=\n'
+                self.assertEqual(self.path.read_bytes(), expected)
+                timestamp = self.path.stat().st_mtime_ns
+                self.applier('1', '1', username).run()
+                self.assertEqual(self.path.read_bytes(), expected)
+                self.assertEqual(self.path.stat().st_mtime_ns, timestamp)
+
+    def test_completed_once_only_item_keeps_legacy_spelling(self):
+        self.state.should_skip.return_value = True
+        for username in (None, 'alice'):
+            with self.subTest(username=username):
+                before = b'[global]\nparam = \n'
+                self.path.write_bytes(before)
+                self.applier('1', '1', username, apply_once=True).run()
+                self.assertEqual(self.path.read_bytes(), before)
+        self.state.mark_applied.assert_not_called()
 
     def test_formatting_change_does_not_reapply_completed_once_only_item(self):
         self.state.should_skip.return_value = True
@@ -194,7 +313,7 @@ class IniEmptyValuesPolicyTestCase(_IniTestCase):
             with self.subTest(username=username):
                 self.path.unlink(missing_ok=True)
                 self.applier('1', '1', username, apply_once=True).run()
-                self.assertEqual(self.path.read_bytes(), b'[global]\nparam = \n')
+                self.assertEqual(self.path.read_bytes(), b'[global]\nparam=\n')
         self.assertEqual(self.state.mark_applied.call_count, 2)
 
 
@@ -221,7 +340,7 @@ class IniEmptyValuesWithdrawalTestCase(_IniTestCase):
                         applier = (ini_applier(storage) if username is None else
                                    ini_applier_user(storage, username))
                         applier.run()
-                    self.assertEqual(self.path.read_text(), '[global]\nparam = \n')
+                    self.assertEqual(self.path.read_text(), '[global]\nparam=\n')
 
     def test_withdrawal_keeps_quoted_empty_values_when_disabled(self):
         self.path.write_text('[global]\nparam = \nother = old\n')
