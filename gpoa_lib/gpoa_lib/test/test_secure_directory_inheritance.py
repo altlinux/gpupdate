@@ -327,18 +327,27 @@ class SecureDirectoryApplierTests(unittest.TestCase):
         self.copy()
         self.target.chmod(0o644)
         uid, gid = os.geteuid() + 1, os.getegid() + 1
+        opened = []
+
+        def chown_descriptor(fd, owner, group):
+            info = os.fstat(fd)
+            opened.append((info.st_dev, info.st_ino, owner, group))
+
         with patch('gpoa_lib.util.secure_paths.pwd.getpwnam',
                    return_value=SimpleNamespace(pw_uid=uid)), \
                 patch('gpoa_lib.util.secure_paths.grp.getgrnam',
                       return_value=SimpleNamespace(gr_gid=gid)), \
-                patch('gpoa_lib.util.secure_paths.os.chown') as chown:
+                patch('gpoa_lib.util.secure_paths.os.fchown',
+                      side_effect=chown_descriptor) as chown:
             secure_paths.apply_secure_permissions(self.target)
-        chown.assert_called_once_with(self.target, uid, gid)
+        chown.assert_called_once()
+        info = self.target.stat()
+        self.assertEqual(opened, [(info.st_dev, info.st_ino, uid, gid)])
         self.assertEqual(self.target.stat().st_mode & 0o777, 0o600)
 
     def test_permission_errors_are_not_reported_as_success(self):
         with patch(
-            'gpoa_lib.util.secure_paths.os.chmod', side_effect=PermissionError
+            'gpoa_lib.util.secure_paths.os.fchmod', side_effect=PermissionError
         ):
             with self.assertRaises(PermissionError):
                 self.copy()
@@ -346,7 +355,7 @@ class SecureDirectoryApplierTests(unittest.TestCase):
         self.target.write_bytes(self.source.read_bytes())
         self.target.chmod(0o644)
         with patch(
-            'gpoa_lib.util.secure_paths.os.chmod', side_effect=PermissionError
+            'gpoa_lib.util.secure_paths.os.fchmod', side_effect=PermissionError
         ):
             with self.assertRaises(PermissionError):
                 self.ini(skip_if_matches=True)
