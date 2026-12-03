@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 import fnmatch
 import os
@@ -358,45 +359,92 @@ def apply_secure_permissions(
         settings = get_secure_settings(path, username, directory=directory)
     if settings is None:
         return False
+    path = _protected_path(path, username)
+    if directory:
+        with _directory_descriptor(path) as fd:
+            return _protect_descriptor(fd, path, settings, directory=True)
+    with _directory_descriptor(path.parent) as parent:
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+        fd = os.open(path.name, flags, dir_fd=parent)
+        try:
+            return _protect_descriptor(fd, path, settings)
+        finally:
+            os.close(fd)
+
+
+def _protect_descriptor(fd, path, settings, *, directory=False):
     mode, (user, group) = settings
-    path = Path(path)
-    uid = pwd.getpwnam(user).pw_uid
-    gid = grp.getgrnam(group).gr_gid
-    info = path.stat()
+    info = os.fstat(fd)
     if not (
         stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)
-    ):
+    ) or (not directory and info.st_nlink != 1):
         raise ValueError(
-            'Protected path has an unexpected file type: {}'.format(path)
+            'Protected path must be an unshared regular file or directory: {}'.format(path)
         )
+    uid = pwd.getpwnam(user).pw_uid
+    gid = grp.getgrnam(group).gr_gid
     changed = False
     if info.st_uid != uid or info.st_gid != gid:
-        os.chown(path, uid, gid)
+        os.fchown(fd, uid, gid)
         log('D262', {'path': str(path), 'user': user, 'group': group})
         changed = True
     if stat.S_IMODE(info.st_mode) != mode:
-        os.chmod(path, mode)
+        os.fchmod(fd, mode)
         log('D260', {'path': str(path), 'mode': oct(mode)})
         changed = True
     return changed
 
 
+def _protected_path(path, username=None):
+    path = Path(_expand_user_path(str(path), username))
+    if not path.is_absolute() or '..' in path.parts:
+        raise ValueError('Protected path must be absolute without parent traversal')
+    return path
+
+
+@contextmanager
+def _directory_descriptor(path, username=None, *, create=False):
+    path = _protected_path(path, username)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(path.anchor, flags)
+    current = Path(path.anchor)
+    try:
+        for component in path.parts[1:]:
+            current = current / component
+            created = False
+            settings = None
+            try:
+                child = os.open(component, flags, dir_fd=fd)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                settings = get_secure_settings(current, username, directory=True)
+                try:
+                    os.mkdir(component, settings[0] if settings else 0o777,
+                             dir_fd=fd)
+                    created = True
+                except FileExistsError:
+                    pass
+                child = os.open(component, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+            if create and (created or current == path):
+                settings = settings or get_secure_settings(
+                    current, username, directory=True)
+                if settings is not None:
+                    _protect_descriptor(fd, current, settings, directory=True)
+        yield fd
+    finally:
+        os.close(fd)
+
+
 def ensure_secure_directory(path, username=None, *, enabled=True):
     '''Create parents and protect only new directories and the target itself.'''
-    path = Path(path)
-    missing = []
-    parent = path
-    while not parent.exists():
-        missing.append(parent)
-        if parent.parent == parent:
-            raise FileNotFoundError('No existing parent for {}'.format(path))
-        parent = parent.parent
-    path.mkdir(parents=True, exist_ok=True)
-    if enabled:
-        for created in reversed(missing):
-            apply_secure_permissions(created, username, directory=True)
-        if path not in missing:
-            apply_secure_permissions(path, username, directory=True)
+    if not enabled:
+        Path(path).mkdir(parents=True, exist_ok=True)
+        return
+    with _directory_descriptor(path, username, create=True):
+        pass
 
 
 def is_secure_permissions_enabled(storage):
