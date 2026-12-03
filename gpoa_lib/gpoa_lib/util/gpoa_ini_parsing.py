@@ -214,6 +214,7 @@ class GpoaConfigObj(ConfigObj):
                 # is a keyword value
                 # value will include any inline comment
                 (indent, key, value) = mat.groups()
+                raw_value = value
                 if indent and (self.indent_type is None):
                     self.indent_type = indent
                 # check for a multiline value
@@ -261,6 +262,18 @@ class GpoaConfigObj(ConfigObj):
                             continue
                 #
                 key = self._unquote(key)
+                if self.write_empty_values and not self.unrepr and value == '':
+                    # Remember only this entry's spelling, not unrelated layout.
+                    separator = line[mat.end(2):mat.start(3)]
+                    unquoted = not raw_value or raw_value.startswith(comment_markers)
+                    compact = (unquoted and separator.startswith('=') and
+                               (bool(comment) or separator == '='))
+                    noncompact = getattr(this_section, '_noncompact_empty_values', set())
+                    if compact:
+                        noncompact.discard(key)
+                    else:
+                        noncompact.add(key)
+                    this_section._noncompact_empty_values = noncompact
                 if key in this_section and not self.allow_duplicate_keys:
                     self._handle_error(
                         'Duplicate keyword name',
@@ -360,6 +373,19 @@ class GpoaConfigObj(ConfigObj):
             quot = self._get_single_quote(value)
 
         return quot % value
+
+    def empty_value_needs_normalization(self, section, key):
+        """Whether the parsed empty entry needs the opt-in compact spelling."""
+        return key in getattr(section, '_noncompact_empty_values', ())
+
+    def _write_line(self, indent_string, entry, this_entry, comment):
+        if not self.unrepr and self.write_empty_values and this_entry == '':
+            key = self._decode_element(self._quote(entry, multiline=False))
+            comment = self._decode_element(comment)
+            if comment and not comment[0].isspace():
+                comment = ' ' + comment
+            return '%s%s=%s' % (indent_string, key, comment)
+        return super()._write_line(indent_string, entry, this_entry, comment)
 
     def write(self, outfile=None, section=None):
         if self.indent_type is None:

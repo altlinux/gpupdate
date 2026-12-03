@@ -103,8 +103,16 @@ class Ini_file:
 
         if self.skip_if_matches and self.action in (FileAction.CREATE, FileAction.UPDATE):
             if self._value_already_matches():
-                logdata = {'path': str(self.path), 'section': self.section, 'key': self.key}
-                log('D250', logdata)
+                section = (self.config if self.allow_empty_sections and self._is_empty_section()
+                           else self.config[self.section])
+                if (self.write_empty_values and self.value == '' and
+                        self.config.empty_value_needs_normalization(section, self.key)):
+                    # Normalize matching legacy entries without discarding comments.
+                    self.config.write()
+                    self.modified = True
+                else:
+                    logdata = {'path': str(self.path), 'section': self.section, 'key': self.key}
+                    log('D250', logdata)
                 return
 
         if self.allow_empty_sections and self._is_empty_section():
