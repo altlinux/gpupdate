@@ -53,6 +53,10 @@ objects reached by active preference operations are processed. Sibling names
 such as `/etc/ssl/private-backup` do not match. Parent components (`..`)
 are not resolved or matched as protected descendants.
 
+Protected metadata changes reject symlinks in the destination path and shared
+regular-file inodes. Ownership and modes are changed through the opened object
+descriptor, so replacing a path cannot redirect the operation to another file.
+
 Disabled preferences and lifecycle `applyOnce` skips retain their existing
 semantics; a skipped preference is not a request to repair a whole tree.
 Removing a preference does not trigger a metadata rollback.
