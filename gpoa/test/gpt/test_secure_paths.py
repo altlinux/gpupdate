@@ -20,6 +20,7 @@ import os
 import sys
 import unittest
 from unittest import mock
+from types import SimpleNamespace
 
 gpoa_dir = os.path.join(os.path.dirname(__file__), '..', '..')
 gpoa_dir = os.path.abspath(gpoa_dir)
@@ -91,7 +92,18 @@ class SecurePathsExactMatchTestCase(unittest.TestCase):
         self.assertIsNone(get_secure_permission('/usr/bin/ls'))
 
 
-class SecurePathsGlobMatchTestCase(unittest.TestCase):
+class NssUserFixture(unittest.TestCase):
+    def setUp(self):
+        account = SimpleNamespace(pw_dir='/home/testuser', pw_gid=1000)
+        user = mock.patch('pwd.getpwnam', return_value=account)
+        group = mock.patch('grp.getgrgid', return_value=SimpleNamespace(gr_name='testgroup'))
+        user.start()
+        group.start()
+        self.addCleanup(user.stop)
+        self.addCleanup(group.stop)
+
+
+class SecurePathsGlobMatchTestCase(NssUserFixture):
 
     def test_ssh_host_key_glob(self):
         self.assertEqual(get_secure_permission('/etc/ssh/ssh_host_rsa_key'), 0o600)
@@ -138,7 +150,7 @@ class SecurePathsGlobMatchTestCase(unittest.TestCase):
         self.assertEqual(get_secure_permission('/etc/pki/CA/private/ca.key'), 0o600)
 
 
-class SecurePathsUserContextTestCase(unittest.TestCase):
+class SecurePathsUserContextTestCase(NssUserFixture):
 
     def test_ssh_key_root(self):
         result = get_secure_permission('~/.ssh/id_rsa', username=None)
@@ -331,9 +343,9 @@ class SecureOwnershipUserContextTestCase(unittest.TestCase):
         result = get_secure_ownership('~/.docker/config.json', username='testuser')
         self.assertEqual(result, ('testuser', 'testgroup'))
 
-    def test_fallback_on_missing_user(self):
-        result = get_secure_ownership('~/.ssh/id_rsa', username='nonexistent_user_xyz')
-        self.assertEqual(result, ('nonexistent_user_xyz', 'nonexistent_user_xyz'))
+    def test_missing_user_cannot_invent_protected_ownership(self):
+        with self.assertRaises(KeyError):
+            get_secure_ownership('~/.ssh/id_rsa', username='nonexistent_user_xyz')
 
 
 class SecureOwnershipDirTestCase(unittest.TestCase):
