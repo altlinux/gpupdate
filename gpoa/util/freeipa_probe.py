@@ -13,6 +13,8 @@
 
 import sys
 
+from gpoa_lib.util.logging import configure_cli_logging, log
+
 
 def check_policy_server():
     from ipalib import api
@@ -38,10 +40,11 @@ def check_policy_server():
 
 
 def main():
+    configure_cli_logging()
     try:
         check_policy_server()
     except Exception as exc:
-        print('{}: {}'.format(type(exc).__name__, exc), file=sys.stderr)
+        log('E95', {'error_type': type(exc).__name__, 'error': str(exc)})
         return 1
     return 0
 
