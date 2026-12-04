@@ -18,6 +18,7 @@
 
 import io
 import json
+import logging
 import subprocess
 import time
 import unittest
@@ -70,8 +71,27 @@ class OddjobCallTests(unittest.TestCase):
             self.assertEqual(dbus._run_oddjob_worker(), 124)
         call.assert_called_once()
 
+    def test_worker_error_is_coded_and_never_contaminates_reply_stdout(self):
+        request = json.dumps([None, False, 100, logging.ERROR])
+        with patch.object(dbus.sys, 'stdin', io.StringIO(request)), \
+                patch.object(dbus.sys, 'stdout', io.StringIO()) as output, \
+                patch.object(dbus.dbus, 'SystemBus'), \
+                patch.object(dbus, 'is_oddjobd_gpupdate_accessible', return_value=True), \
+                patch.object(dbus, '_call_oddjob', side_effect=RuntimeError('fixture failure')), \
+                self.assertLogs(level='ERROR') as captured:
+            self.assertEqual(dbus._run_oddjob_worker(), 1)
+        self.assertEqual(output.getvalue(), '')
+        self.assertEqual(len(captured.records), 1)
+        self.assertIn('core[E0000084]', captured.records[0].getMessage())
+
 
 class OddjobWatchdogTests(unittest.TestCase):
+    def test_coded_server_output_is_forwarded_without_a_second_prefix(self):
+        line = '2026-12-04 00:00:00.000|core[E0000083]| Policy processing failed'
+        with patch('sys.stdout', new_callable=io.StringIO) as output:
+            self.assertEqual(dbus.print_dbus_result([1, '', line]), 1)
+        self.assertEqual(output.getvalue(), line + '\n')
+
     def test_outer_deadline_covers_blocked_worker_startup(self):
         started = time.monotonic()
         with patch.object(dbus, '_ODDJOB_WORKER', 'import time; time.sleep(30)'), \
