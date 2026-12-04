@@ -28,7 +28,7 @@ try:
 except ImportError:
     dbus = None
 
-from .logging import log
+from .logging import configure_cli_logging, log
 from .users import is_root
 
 
@@ -110,6 +110,8 @@ def _call_oddjob(system_bus, username, force, deadline):
 
 
 def _run_oddjob_worker():
+    # Stdout is exclusively the typed reply; diagnostics belong on stderr.
+    configure_cli_logging()
     username, force, deadline, level = json.load(sys.stdin)
     logging.getLogger().setLevel(level)
     try:
@@ -125,7 +127,7 @@ def _run_oddjob_worker():
         print(json.dumps([int(result[0]), *(str(line) if line else '' for line in result[1:])]))
         return 0
     except Exception as exc:
-        logging.error('Oddjob D-Bus request failed: %s', exc)
+        log('E84', {'error': str(exc)})
         if isinstance(exc, TimeoutError) or (
                 dbus is not None and isinstance(exc, dbus.exceptions.DBusException) and
                 exc.get_dbus_name() in ('org.freedesktop.DBus.Error.NoReply',
