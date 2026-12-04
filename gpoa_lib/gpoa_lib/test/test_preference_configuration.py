@@ -45,6 +45,8 @@ class ScopedIniFormattingTests(unittest.TestCase):
         self.addCleanup(self.stack.close)
         directory = self.stack.enter_context(tempfile.TemporaryDirectory())
         self.path = Path(directory) / 'fixture.ini'
+        self.stack.enter_context(patch('pwd.getpwnam', return_value=SimpleNamespace(
+            pw_dir='/home/fixture', pw_uid=12345, pw_gid=12345)))
         state = Mock()
         state.should_skip.return_value = False
         self.stack.enter_context(patch.object(INI, 'GppStateManager', return_value=state))
