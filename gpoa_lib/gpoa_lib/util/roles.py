@@ -17,11 +17,10 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 
-import logging
 import pathlib
 import subprocess
 
-from .logging import slogm
+from .logging import log
 
 
 def get_roles(role_dir):
@@ -36,7 +35,7 @@ def get_roles(role_dir):
                 if role[2] == 'd':
                     directories.append(role[0])
     except FileNotFoundError as exc:
-        logging.warning(slogm('No role directory present (skipping): {}'.format(exc)))
+        log('W62', {'directory': str(role_dir), 'error': str(exc)})
 
     return directories
 
@@ -85,7 +84,7 @@ def create_role(role_name, privilege_list):
         cmd.extend(privilege_list)
         subprocess.check_call(cmd, timeout=30)
     except Exception as exc:
-        logging.error(slogm('Error creating role \'{}\': {}'.format(role_name, exc)))
+        log('E88', {'role': role_name, 'error_type': type(exc).__name__})
 
 def fill_roles():
     '''
@@ -109,4 +108,3 @@ def fill_roles():
         rolegroups = get_rolegroups(role_path)
 
         create_role(rolename, rolegroups)
-
