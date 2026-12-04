@@ -1157,7 +1157,10 @@ inspect the current catalog; a declared entrypoint is not proof of runtime succe
 
 The packaged `certificates` route is Machine-only and requires the complete CA
 branches. Explicit execution forwards the SDK execution context; ordinary GPO
-activation remains opt-in through `Plugins=1` and `PluginsList`.
+activation follows the common plugin settings: `Plugins=1` enables it without
+a list, while a list-valued `PluginsList` must contain `CertificatesApplier`.
+An empty list or `--noplugins` disables it. As with other plugins, a non-list
+`PluginsList` does not restrict execution.
 See [CA policy and migration](doc/certificates.md). The old external
 `certificates_applier` module does not shadow this built-in route.
 

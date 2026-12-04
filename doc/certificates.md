@@ -9,9 +9,17 @@ trust. See [Russian documentation](certificates.ru.md).
 The implementation is shipped with `gpoa-lib`, not a separate plugin RPM.
 It needs `cryptography` 42 or newer and ALT `ca-trust`, which provides
 `/usr/bin/update-ca-trust`.
-Keep `Plugins=1` and explicitly include `CertificatesApplier` in `PluginsList`
-in a persistent Machine GPO. A global plugin switch without that explicit
-allowlist does not activate the packaged CA writer.
+Enable `Plugins=1` in a persistent Machine GPO. Certificates uses the same
+activation rules as other plugins:
+
+- An absent or non-list `PluginsList` does not restrict execution.
+- If `PluginsList` is a list, it must contain `CertificatesApplier`.
+- An empty list, a missing/disabled `Plugins` switch, or `--noplugins` prevents
+  the plugin from running.
+
+There is no additional CA-specific activation requirement. The plugin remains
+Machine-only and runs in `before_packages`. Installing the RPM does not itself
+apply policy; an enabled Machine pass can apply or withdraw managed trust.
 `BaseALTCertificates.admx` and its English/Russian ADML are part of `admx-basealt`.
 
 In **Certificates → Add trusted system CA certificates**, add
@@ -119,9 +127,15 @@ Previously managed trust can be observed, reconciled and safely withdrawn.
 New SDKs ignore the old `/usr/lib/gpoa/plugins/certificates_applier.py` during
 ordinary plugin loading and automatic SDK discovery. It cannot override or
 run alongside the packaged writer. The old Python import paths are retained
-as compatibility shims in the retired external repository. Enable the explicit
-Machine allowlist before upgrading an old configuration that used only
-`Plugins=1`; this is an intentional opt-in change.
+as compatibility shims in the retired external repository.
+
+Earlier packaged builds required explicit `CertificatesApplier` membership in
+`PluginsList`; that additional restriction has been removed. Existing
+`Plugins=1` configurations without a list now run Certificates on the next
+Machine pass. Before refreshing policy, review the configured CA assignments
+and managed trust, or restrict `PluginsList` if this is not intended. Keep other
+required plugins in that list. Windows Root import still separately requires
+`WindowsPoliciesMapping=1`; the native ALT `TrustedCA` policy does not.
 
 Use `ApplierPluginRunner` handler name `certificates` for explicit application
 and read-only status. Explicit administrative application, like other built-in

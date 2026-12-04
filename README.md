@@ -64,8 +64,9 @@ CLI entry points, backends and GPT parsers remain under `gpoa/`.
   User passes do not apply or automatically check Machine Source or Certificates.
   Packages refreshes APT indexes before actions; Source readiness alone proves
   neither network access nor signature acceptance.
-- **Packaged Certificates**: opt-in Machine CA trust and a read-only checker are
-  included in `gpoa-lib`; templates are in `admx-basealt`. Native ALT CA rows and
+- **Packaged Certificates**: Machine CA trust and a read-only checker are
+  included in `gpoa-lib`; activation follows the common plugin settings and
+  templates are in `admx-basealt`. Native ALT CA rows and
   explicitly enabled Windows Machine Root mapping are supported. APT signing
   keys and repository availability are outside this handler's scope.
 - **Configurable secure paths**: trusted `/etc/gpupdate/secure-paths.conf` rules
@@ -105,7 +106,7 @@ CLI entry points, backends and GPT parsers remain under `gpoa/`.
 ### Supported Policy Areas
 - **System Configuration**: Control facilities, systemd units, environment variables, NTP, firewall
 - **Desktop Settings**: GSettings, KDE configuration
-- **Security**: Polkit policies, LAPS (Local Administrator Password Solution), opt-in system CA trust
+- **Security**: Polkit policies, LAPS (Local Administrator Password Solution), managed system CA trust
 - **APT Repositories**: Source lists, signing-vendor definitions and protocol permissions (via the separate Source plugin)
 - **Network**: CIFS/autofs network shares
 - **Applications**: Firefox, Chromium, Thunderbird, Yandex Browser
@@ -506,9 +507,14 @@ See [API_REFERENCE_RU.md](API_REFERENCE_RU.md) for the Russian API reference.
 ## Plugin Development
 
 Certificates is a packaged Machine-only plugin in `gpoa-lib`, running before
-Packages. Ordinary GPO execution requires both `Plugins=1` and explicit
-`CertificatesApplier` membership in `PluginsList`; installing/upgrading the
-SDK alone does not activate trust changes. Its templates are in `admx-basealt`.
+Packages. Ordinary GPO execution uses the common plugin settings: `Plugins=1`
+enables it when `PluginsList` is absent or not a list. A list restricts execution
+to the names it contains, so include `CertificatesApplier` if you use one;
+`[]` and `--noplugins` disable execution. There is no separate CA activation
+requirement. Installing/upgrading the RPM alone does not apply policy, but an
+existing `Plugins=1` configuration without a list now runs Certificates on the
+next Machine pass. Review CA assignments before refreshing policy, or restrict
+`PluginsList` if this is not intended. Its templates are in `admx-basealt`.
 See [CA policy and migration](doc/certificates.md)
 ([Русский](doc/certificates.ru.md)).
 
