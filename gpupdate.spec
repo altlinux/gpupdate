@@ -214,6 +214,7 @@ install -Dm0644 dist/%name-user.timer %buildroot%{_user_unitdir}/%name-user.time
 install -Dm0644 dist/system-policy-%name %buildroot%_sysconfdir/pam.d/system-policy-%name
 install -Dm0644 dist/%name-remote-policy %buildroot%_sysconfdir/pam.d/%name-remote-policy
 install -Dm0644 dist/%name.ini %buildroot%_sysconfdir/%name/%name.ini
+install -Dm0644 dist/secure-paths.conf %buildroot%_sysconfdir/%name/secure-paths.conf
 install -Dm0644 doc/gpoa.1 %buildroot/%_man1dir/gpoa.1
 install -Dm0644 doc/gpupdate.1 %buildroot/%_man1dir/gpupdate.1
 install -Dm0644 completions/gpoa %buildroot/%_datadir/bash-completion/completions/gpoa
@@ -277,6 +278,7 @@ fi
 %_sysconfdir/control.d/facilities/*
 %config(noreplace) %_sysconfdir/%name/environment
 %config(noreplace) %_sysconfdir/%name/%name.ini
+%config(noreplace) %attr(0644,root,root) %_sysconfdir/%name/secure-paths.conf
 %config(noreplace) %_sysconfdir/pam.d/system-policy-%name
 %config(noreplace) %_sysconfdir/pam.d/%name-remote-policy
 %dir %attr(0700, root, root) %_cachedir/%name
