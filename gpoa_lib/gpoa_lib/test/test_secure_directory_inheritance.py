@@ -337,6 +337,7 @@ class SecureDirectoryApplierTests(unittest.TestCase):
                    return_value=SimpleNamespace(pw_uid=uid)), \
                 patch('gpoa_lib.util.secure_paths.grp.getgrnam',
                       return_value=SimpleNamespace(gr_gid=gid)), \
+                patch('os.geteuid', return_value=0), \
                 patch('gpoa_lib.util.secure_paths.os.fchown',
                       side_effect=chown_descriptor) as chown:
             secure_paths.apply_secure_permissions(self.target)
