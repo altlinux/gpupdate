@@ -17,7 +17,7 @@ _gpoa()
             return
             ;;
         *)
-            COMPREPLY=($(compgen -W '--dc --nodomain --noupdate --noplugins --registry-view --list-backends --loglevel --help --force' -- "$cur"))
+            COMPREPLY=($(compgen -W '--dc --nodomain --noupdate --noplugins --registry-view --list-backends --check-secure-paths --loglevel --help --force' -- "$cur"))
             return
             ;;
     esac
