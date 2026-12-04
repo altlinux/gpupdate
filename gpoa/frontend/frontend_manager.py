@@ -16,8 +16,6 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import sys
-
 from storage import registry_factory
 from storage.fs_file_cache import fs_file_cache
 from util.logging import log
@@ -480,7 +478,7 @@ class frontend_manager:
             diagnostics.append('Early plugin prerequisites are not ready; Packages blocked')
             raise ApplicationPreflightError('\n'.join(diagnostics))
         for diagnostic in diagnostics:
-            print('Warning: ' + diagnostic, file=sys.stderr)
+            log('W61', {'reason': diagnostic})
         if self.blocked_appliers or getattr(self, 'preparation_failures', None):
             diagnostics = _early_policy_diagnostics(
                 result for result in self.results if result.metadata.get('blocked') is True)
