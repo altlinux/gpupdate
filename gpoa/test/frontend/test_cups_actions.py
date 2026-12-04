@@ -35,11 +35,14 @@ class FakeCups:
 
     def addPrinter(self, **kwargs):
         self.calls.append(('add', kwargs['name']))
-        self.queues[kwargs['name']] = kwargs
+        name = next((name for name in self.queues if name.lower() == kwargs['name'].lower()),
+                    kwargs['name'])
+        self.queues[name] = kwargs
 
     def deletePrinter(self, name):
         self.calls.append(('delete', name))
-        del self.queues[name]
+        actual = next(key for key in self.queues if key.lower() == name.lower())
+        del self.queues[actual]
 
 
 class CupsPreferenceActionsTests(unittest.TestCase):
@@ -115,3 +118,23 @@ class CupsPreferenceActionsTests(unittest.TestCase):
         result = self.apply([('fixture-legacy', None, False)], connection)
         self.assertEqual(connection.calls, [('add', 'fixture-legacy')])
         self.assertEqual(result.status, 'applied')
+
+    def test_queue_names_match_cups_case_insensitive_identity(self):
+        for username in (None, 'fixture-user'):
+            for action, calls in (
+                    ('C', []), ('D', [('delete', 'Office')]),
+                    ('R', [('delete', 'Office'), ('add', 'office')]),
+                    ('U', [('add', 'Office')])):
+                with self.subTest(username=username, action=action):
+                    connection = FakeCups(['Office', 'unrelated'])
+                    result = self.apply([('office', action, False)], connection, username)
+                    self.assertEqual(result.status, 'applied')
+                    self.assertEqual(connection.calls, calls)
+                    self.assertEqual(connection.queues['unrelated'], {'device': 'old-device'})
+                    if action == 'C':
+                        self.assertEqual(connection.queues['Office'], {'device': 'old-device'})
+                        self.assertEqual(result.skipped_count, 1)
+                    elif action == 'D':
+                        self.assertEqual(set(connection.queues), {'unrelated'})
+                    else:
+                        self.assertEqual(len(connection.queues), 2)
