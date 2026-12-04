@@ -19,7 +19,7 @@
 import importlib.machinery
 import importlib.util
 from pathlib import Path
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import uuid
 from types import SimpleNamespace
@@ -57,13 +57,45 @@ from unittest.mock import patch
 from test.test_exit_propagation import load_script
 module = load_script('gpoa')
 with patch.object(module, 'gpoa_controller') as factory:
-    factory.return_value.run.side_effect = module.ApplicationPreflightError('Packages blocked')
+    factory.return_value.is_machine = sys.argv[1] == 'computer'
+    factory.return_value.username = 'fixture-user'
+    error = getattr(module, sys.argv[2])
+    factory.return_value.run.side_effect = error(sys.argv[3])
     sys.exit(module.main())
 '''
-        result = subprocess.run([sys.executable, '-B', '-c', script],
-                                capture_output=True, text=True, timeout=15)
-        self.assertEqual(1, result.returncode, result.stderr)
-        self.assertEqual('Packages blocked\n', result.stderr)
+        for target, error, message in (
+                ('computer', 'ApplicationPreflightError', 'File preference application failed: files'),
+                ('user', 'ApplicationPreflightError', 'File preference application failed: files_user'),
+                ('computer', 'ApplicationPreflightError', 'Packages blocked'),
+                ('computer', 'BranchFilterError', 'Invalid branch\nRefresh policy')):
+            with self.subTest(target=target, error=error):
+                result = subprocess.run([sys.executable, '-B', '-c', script, target, error, message],
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(1, result.returncode, result.stderr)
+                self.assertRegex(result.stderr, r'^\d{4}-\d\d-\d\d .*\|core\[E0000083\]\|')
+                self.assertIn(repr(message), result.stderr)
+                self.assertIn("'target': " + repr(target), result.stderr)
+                if target == 'user':
+                    self.assertIn("'username': 'fixture-user'", result.stderr)
+                self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+                self.assertNotIn('Traceback', result.stderr)
+                self.assertEqual(result.stdout, '')
+
+    def test_expected_initialization_failure_has_no_fabricated_target(self):
+        module = load_script('gpoa')
+        with patch.object(module, 'gpoa_controller', side_effect=module.ApplicationPreflightError('blocked')), \
+                patch.object(module, 'log') as log:
+            self.assertEqual(module.main(), 1)
+        log.assert_called_once_with('E83', {'reason': 'blocked'})
+
+    def test_expected_failure_respects_log_filter_but_keeps_failure_status(self):
+        module = load_script('gpoa')
+        output = io.StringIO()
+        with patch.object(module, 'gpoa_controller') as factory, \
+                self.assertNoLogs(level='CRITICAL'), redirect_stderr(output):
+            factory.return_value.run.side_effect = module.ApplicationPreflightError('blocked')
+            self.assertEqual(module.main(), 1)
+        self.assertEqual(output.getvalue(), '')
 
     def test_gpoa_cli_does_not_hide_unexpected_failures(self):
         module = load_script('gpoa')
