@@ -75,11 +75,11 @@ def _get_printer_name(prn):
         name = prn.path.partition(' ')[2]
     return name.replace('(', '').replace(')', '')
 
-def connect_printer(connection, prn):
+def connect_printer(connection, prn, *, printer_name=None):
     '''
     Add printer to CUPS via IPP.
     '''
-    printer_name = _get_printer_name(prn)
+    printer_name = _get_printer_name(prn) if printer_name is None else printer_name
     printer_uri = _build_printer_uri(prn)
 
     connection.addPrinter(
@@ -101,13 +101,16 @@ def apply_printer(connection, prn):
         action_name = actions[action]
         if not printer_name:
             raise ValueError('Printer preference has no queue name')
-        exists = printer_name in connection.getPrinters()
+        existing_name = next((name for name in connection.getPrinters()
+                              if name.lower() == printer_name.lower()), None)
+        exists = existing_name is not None
         if (action == 'C' and exists) or (action == 'D' and not exists):
             return ItemStatus(key=printer_name, action='skip', result=RESULT_SKIPPED)
         if action == 'D' or (action == 'R' and exists):
-            connection.deletePrinter(printer_name)
+            connection.deletePrinter(existing_name)
         if action != 'D':
-            connect_printer(connection, prn)
+            connect_printer(connection, prn, printer_name=(existing_name
+                if action == 'U' and exists else printer_name))
         return ItemStatus(key=printer_name, action=action_name, result=RESULT_SUCCESS)
     except Exception as exc:
         log('W20', {'printer': printer_name, 'exc': exc})
