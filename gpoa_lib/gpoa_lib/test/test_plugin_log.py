@@ -143,15 +143,23 @@ class PluginLogCallTestCase(unittest.TestCase):
         self.p('F1', {'reason': 'crash'})
         mock_logging.fatal.assert_called_once()
 
-    @patch('gpoa_lib.plugin.plugin_log.logging')
+    @patch('gpoa_lib.plugin.plugin_log.log')
     def test_call_empty_code(self, mock_logging):
         self.p('')
-        mock_logging.error.assert_called_once()
+        mock_logging.assert_called_once_with('E87', {'plugin': 'TestPlugin', 'code': ''})
 
-    @patch('gpoa_lib.plugin.plugin_log.logging')
+    @patch('gpoa_lib.plugin.plugin_log.log')
     def test_call_invalid_code(self, mock_logging):
         self.p('Xabc')
-        mock_logging.error.assert_called_once()
+        mock_logging.assert_called_once_with('E87', {'plugin': 'TestPlugin', 'code': 'Xabc'})
+
+    def test_invalid_codes_emit_one_bounded_core_error(self):
+        for code in (None, 42, [], 'X1', 'E-1', 'E١', 'E' + '1' * 10000):
+            with self.subTest(code_type=type(code).__name__), self.assertLogs(level='ERROR') as captured:
+                self.p(code)
+            self.assertEqual(len(captured.records), 1)
+            self.assertIn('core[E0000087]', captured.records[0].getMessage())
+            self.assertLessEqual(len(captured.records[0].msg.kwargs['code']), 80)
 
 
 class PluginLogConvenienceMethodsTestCase(unittest.TestCase):
