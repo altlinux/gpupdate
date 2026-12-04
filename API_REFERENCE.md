@@ -289,13 +289,14 @@ StorageAdapter(db_name=None, uid=None, prefix=None, keys=None, data=None,
 | `db_name`  | `str` or `None` | Database filename under `/etc/dconf/db/`. |
 | `uid`      | `int` or `None` | User UID; resolves user-specific dconf path when given. |
 | `prefix`   | `str` or `None` | Registry path prefix; only keys under this prefix are kept. |
-| `keys`     | `list[str]` or `None` | Exact registry key paths to extract. |
+| `keys`     | `list[str]` or `None` | Exact registry key paths to extract; an empty list disables this filter. |
 | `data`     | `dict` or `None`  | Plain dict to use directly (no dconf access). |
 | `db_path`  | `str`, `os.PathLike` or `None` | Absolute path to a binary dconf file; used literally, without a UID suffix. |
 
 `db_path` is keyword-only and cannot be combined with `db_name` or `data`.
 Without it, legacy `data` precedence over `db_name` is preserved. At most one of
-`prefix` or `keys` should be given.
+`prefix` or `keys` should be given. Empty filters and dictionary-valued keys have
+the [legacy filtering limits](#legacy-storageadapter-filtering-limits) described below.
 
 ### Factory Methods
 
@@ -347,8 +348,10 @@ adapter = StorageAdapter.from_dconf_db('policy', uid=1000)
 #### `StorageAdapter.from_dconf_path(db_path, *, prefix=None, keys=None)`
 
 Read an absolute binary database path, optionally filtering by prefix or exact
-keys. Native GVariant types are preserved. A missing, unreadable or corrupt file
-raises an error; it is never replaced by empty data or a system database.
+keys. Unfiltered reads preserve native GVariant values; the optional legacy
+filters have the [dictionary-value limitations below](#legacy-storageadapter-filtering-limits).
+A missing, unreadable or corrupt file raises an error; it is never replaced by
+empty data or a system database.
 Reading does not attach the database to a dconf profile.
 
 ```python
@@ -363,6 +366,8 @@ adapter = StorageAdapter.from_dconf_path('/absolute/private/policy',
 #### `StorageAdapter.from_dconf_db_prefix(db_name, prefix, uid=None)`
 
 Load from a dconf database and keep only keys under the given prefix.
+See the [legacy filtering limits](#legacy-storageadapter-filtering-limits) for
+dictionary-valued keys and empty selections.
 
 ```python
 adapter = StorageAdapter.from_dconf_db_prefix('policy',
@@ -381,7 +386,8 @@ adapter = StorageAdapter.from_dconf_db_prefix('policy',
 
 #### `StorageAdapter.from_dconf_db_keys(db_name, keys, uid=None)`
 
-Load from a dconf database and keep only the listed keys.
+Load from a dconf database and keep only the listed keys when the list is
+nonempty. **An empty list disables this filter; it does not select nothing.**
 
 ```python
 adapter = StorageAdapter.from_dconf_db_keys('policy', [
@@ -393,10 +399,28 @@ adapter = StorageAdapter.from_dconf_db_keys('policy', [
 | Parameter | Type        | Description |
 |----------|-------------|-------------|
 | `db_name` | `str`      | Database filename under `/etc/dconf/db/`. |
-| `keys`    | `list[str]` | Exact registry key paths to extract. |
+| `keys`    | `list[str]` | Exact registry key paths to extract; an empty list leaves the source unfiltered. |
 | `uid`     | `int`      | Optional user UID. |
 
 **Returns:** `StorageAdapter`
+
+---
+
+### Legacy StorageAdapter Filtering Limits
+
+These filters are shared by the constructor and the filtered database/path
+factories. They are not equivalent to the strict value selection performed by
+`ApplierPluginRunner` or explicit-mode `ApplierRunner`.
+
+- Empty or omitted `keys` applies no exact-key filter. With no nonempty `prefix`,
+  the entire source is retained. Reject an empty caller selection before using
+  this API if it is intended to mean no work.
+- Filtering recursively flattens dictionaries. Given
+  `{'Software/Example': {'object': {'key': 'value'}}}`, selecting the exact key
+  `Software/Example/object` returns `{}`; selecting that prefix produces
+  `{'Software/Example/object': {'key': 'value'}}`, not the original object value.
+  Use an unfiltered `get_dict()` when the original dictionary-valued keys must be
+  retained, or use strict runner selection for supported application routes.
 
 ---
 
@@ -684,7 +708,12 @@ can discard other runtime-only sources. Reapplying restores the selected source.
 In both policy and explicit modes, `run()` succeeds only for structured
 `applied` without error or any non-success items; negative structured results
 remain in `Result.data`.
-Constructor/command failures are visible failures, not empty-policy success.
+This validates the handler's report, not every OS command or the resulting OS
+state. In particular, legacy policy-mode NTP ignores nonzero command exit codes
+and can report `applied` after `systemctl` or `chronyc` fails. Explicit-mode NTP
+checks these exit codes (with the documented existing-source exception).
+Errors raised during creation/application become failed `run()` results;
+the policy-mode `create()` exception boundary is described below.
 This changes the former policy-mode invocation-success contract; see the
 compatibility note under `run()`. Policy activation gates are unchanged. Legacy
 `run_auto()` returns a name rather than an outcome and is deliberately rejected in explicit
@@ -732,19 +761,30 @@ Create an applier instance without running it.
 
 ```python
 runner = ApplierRunner(data=my_dict)
-result = runner.create('control')
-if result:
-    applier = result.data
-    applier.apply()
+try:
+    result = runner.create('control')
+except Exception as exc:
+    print('Creation failed:', exc)
+else:
+    if result:
+        print('Created:', type(result.data).__name__)
+    else:
+        print('Could not create:', result.error)
 ```
 
 | Parameter       | Type        | Description |
 |----------------|-------------|-------------|
 | `applier_name` | `str`       | Key in the internal applier map (see table below). |
 | `prefix`       | `str`       | Policy-mode source filter: appends the literal `applier_name` to the normalized prefix. Does not change the handler's registry branch; rejected in explicit mode. |
-| `keys`         | `list[str]` | Specific registry keys to load. |
+| `keys`         | `list[str]` | Policy-mode exact-key filter; `[]` disables key filtering, not application. Explicit mode requires a nonempty selection when supplied. |
 
 **Returns:** `Result` -- `result.data` holds the applier instance on success.
+
+In policy mode an unknown name returns a failed `Result`, but source-read and
+constructor errors can escape as exceptions. Explicit-mode `create()` converts
+those failures to a failed `Result`. `run()` wraps creation and application errors
+in both modes; prefer it when no pre-application inspection is needed. A direct
+`result.data.apply()` does not use that runner error-conversion boundary.
 
 Prefix filtering is case-sensitive. For example, `prefix='Software/MyOrg/Policies'`
 with handler `'control'` selects `Software/MyOrg/Policies/control`, but Control
@@ -761,6 +801,10 @@ Create an applier and call its `apply()` method. In both activation modes,
 `applied`, no report-level error, and only successful items. Partial, failed,
 skipped, unsupported and unstructured outcomes are not success. Creation and
 application errors are returned as a failed `Result`; cancellation still propagates.
+
+In policy mode `keys=[]` means no exact-key filtering, not a no-op. Without a
+prefix filter this can apply all of the handler's configured input. Validate
+empty selections before calling `run()`.
 
 `result.data` retains the complete `ApplierResult` on failure as well as success.
 Read `result.error` for the summary and `result.data.items[*].detail` for every
@@ -1059,8 +1103,10 @@ matching, with component boundaries. Values themselves are not normalized.
 `ApplierPluginRunner.resolve(key)` uses the default installed catalog without
 importing handlers. `runner.resolve(key)` uses that runner's catalog snapshot.
 Packaged routes currently support Machine execution; unsupported User requests
-are rejected rather than invoking a Machine writer. The legacy package helper
-does not honor this API's detached input and returns `not_implemented`.
+are rejected rather than invoking a Machine writer. The unified `package` route
+is explicitly disabled in the catalog and returns `not_implemented`. The
+standalone package applier now consumes supplied storage and dispatches its
+resolved plan, but that does not enable this unified route.
 `keys` is a nonempty list/tuple of **exact value paths**. Missing, duplicate or
 out-of-branch selections fail before construction; `keys=[]` never means all.
 Omitting `keys` selects all configured values in the registered branches, not
@@ -1159,10 +1205,14 @@ returns a detached dictionary of simple values:
 
 For a batch, `plan_ready` follows successful existing preflight and the single
 source capture. Each handler then has one start/finish pair; child runners do
-not create nested operation events. A named call omits `plan_ready` and uses a
-total of 1 once processing of a known supported handler begins. Handler start
-includes construction, not proof that an OS command ran. Routing/preflight
-failure emits operation start/finish without inventing completed handlers.
+not create nested operation events. Batch routing/preflight failure emits only
+operation start/finish, without inventing completed handlers.
+
+A named call omits `plan_ready` and uses a total of 1 once processing of a known
+supported handler begins. Its start/finish pair includes value selection and
+construction, not proof that an OS command ran. A missing selected value therefore
+still finishes one failed attempt (`completed=1`) before a constructor runs.
+An unknown route or an unsupported built-in handler emits only operation events.
 
 Failed, partial and skipped attempts still advance `completed`. Completion is
 not compliance or success: even reported `status='applied'` is not enough without
@@ -1737,7 +1787,7 @@ Mark an element as applied (timestamp is stored).
 
 ---
 
-#### `cleanup_removed(element_type, current, handler)`
+#### `cleanup_removed(element_type, current, handler, *, allow_bypass_errors=True)`
 
 Find and clean up removed elements using the provided handler.
 
@@ -1746,13 +1796,14 @@ Find and clean up removed elements using the provided handler.
 | `element_type` | `str`       | Element type name. |
 | `current`      | `list[dict]`| Current element list. |
 | `handler`      | `callable`  | `handler(element_dict, username)` performing cleanup. |
+| `allow_bypass_errors` | `bool` | Whether an element's `bypass_errors` may suppress cleanup exceptions; defaults to `True`. Files/INI/Folders appliers pass `False` so failures reach frontend reporting. |
 
 ### Module-level Functions
 
 | Function | Description |
 |----------|-------------|
 | `get_previous_elements(element_type, username=None)` | Get previous elements from dconf. |
-| `find_removed_elements(current, previous, key_field='uid')` | Diff current vs previous. |
+| `find_removed_elements(current_elements, previous_elements, key_field='uid')` | Diff current vs previous. |
 | `find_gpo_removed_elements(current_gpos, previous_elements)` | Find elements from unlinked GPOs. |
 | `is_element_applied(element, element_type, username=None)` | Check applyOnce status. |
 | `mark_element_applied(element, element_type, username=None, element_obj=None)` | Mark applied. |
@@ -1962,10 +2013,10 @@ print(f'{t.name}: {t.elapsed:.3f}s')
 | `get_homedir(username)` | `(str) -> str` | Get user's home directory path. |
 | `get_user_info(username)` | `(str) -> pwd.struct_passwd` | Get passwd entry (cached). |
 | `homedir_exists(username)` | `(str) -> bool` | Check home directory exists. |
-| `mk_homedir_path(username, path)` | `(str, str) -> None` | Create the complete relative path below an existing user's home. New directories get the user's UID/GID; existing ownership and permissions are preserved. Absolute paths, `..`, and symlinks below the home are rejected. |
-| `string_to_literal_eval(string_)` | `(str) -> any` | Safely evaluate a string literal. |
-| `get_uid_by_username(username)` | `(str) -> int` | Resolve username to UID. |
-| `runcmd(command_name)` | `(list) -> (int, str)` | Run a command, return (rc, stdout). |
+| `mk_homedir_path(username, homedir_path)` | `(str, str) -> None` | Create the complete relative path below an existing user's home. New directories get the user's UID/GID; existing ownership and permissions are preserved. Absolute paths, `..`, and symlinks below the home are rejected. |
+| `string_to_literal_eval(string)` | `(str) -> any` | Safely evaluate a string literal. |
+| `get_uid_by_username(username)` | `(str) -> Optional[int]` | Resolve username to UID; return `None` when the account is unknown. Other lookup errors can propagate. |
+| `runcmd(command_name)` | `(list) -> Optional[tuple[int, str]]` | Return (rc, stdout), including nonzero exits; return `None` on a caught launch/read/wait exception. Check before unpacking. |
 | `traverse_dir(root_dir)` | `(str) -> list[str]` | Recursively list files. |
 | `utc_to_local(utc_str)` | `(str) -> str` | Convert UTC timestamp to local time. |
 
@@ -2033,7 +2084,7 @@ WindowsVarExpander.clear_cache()
 | `get_dconf_config_file(uid=None)` | `str` | dconf INI file path. |
 | `get_dconf_db_path(db_name)` | `str` | Path to INI directory for an arbitrary database (`/etc/dconf/db/{db_name}.d/`). |
 | `get_dconf_db_file(db_name)` | `str` | Path to INI file for an arbitrary database (`/etc/dconf/db/{db_name}.d/{db_name}.ini`). |
-| `gpupdate_plugins_path()` | `str` | Path to bundled frontend plugins. **Note:** unused by `plugin_manager` since plugins are loaded only from `/usr/lib/gpoa/plugins/`. |
+| `gpupdate_plugins_path()` | `str` | Path to bundled frontend plugins. Unused by `plugin_manager`: external plugins use `/usr/lib/gpoa/plugins/` by default (or explicit `plugin_dirs`), while packaged Certificates/DM are imported separately from `gpoa_lib`. |
 | `get_desktop_files_directory()` | `str` | `/usr/share/applications` |
 
 ### UNCPath

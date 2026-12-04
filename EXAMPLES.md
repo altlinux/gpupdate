@@ -446,13 +446,22 @@ else:
 from gpoa_lib import ApplierRunner
 
 runner = ApplierRunner(data={})
-result = runner.create('control')
-if result:
-    applier = result.data
-    applier.apply()
+try:
+    result = runner.create('control')
+except Exception as exc:
+    print(f'Creation raised: {exc}')
 else:
-    print(f'Could not create: {result.error}')
+    if result:
+        print('Created:', type(result.data).__name__)
+    else:
+        print(f'Could not create: {result.error}')
 ```
+
+Policy-mode `create()` can raise source-read or constructor exceptions; explicit
+creation returns those errors in a failed `Result`. The example does not call
+`apply()`. Use `runner.run('control')` to apply through the runner's error-conversion
+boundary when no pre-application inspection is needed. Construction itself can
+execute trusted code and is not an OS dry-run.
 
 ## Auto-resolve Examples
 
