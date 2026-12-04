@@ -19,10 +19,13 @@
 
 import subprocess
 import argparse
+import logging
 import os
 from pathlib import Path
 import psutil
 import time
+
+from gpoa_lib.util.logging import configure_cli_logging, log
 
 class Scripts_runner:
     '''
@@ -41,20 +44,20 @@ class Scripts_runner:
         elif work_mode and work_mode.upper() == 'USER':
             stack_dir = self.user_runner_fill()
         else:
-            print('Invalid arguments entered')
+            log('E96', {'mode': work_mode})
             self.failed += 1
             return
         if action:
             self.action = action.upper()
         else:
-            print('Action needed')
+            log('E97')
             self.failed += 1
             return
 
         self.find_action(stack_dir)
         for it_cmd in self.list_with_all_commands:
-            print(self.run_cmd_subprocess(it_cmd))
-        print('Scripts completed: {} failed'.format(self.failed))
+            self.run_cmd_subprocess(it_cmd)
+        log('I44', {'failed': self.failed})
 
     def user_runner_fill(self):
         return self.get_stack_dir(self.dir_scripts_users + self.user_name)
@@ -70,7 +73,7 @@ class Scripts_runner:
                 stack_dir.append(str(it_dir))
             return stack_dir
         except Exception as exc:
-            print(exc)
+            log('E90', {'directory': str(path_dir), 'error_type': type(exc).__name__})
             self.failed += 1
             return None
 
@@ -99,7 +102,8 @@ class Scripts_runner:
                 except Exception as exc:
                     self.failed += 1
                     command = self.list_with_all_commands.pop() if self.list_with_all_commands else file_in_task_dir
-                    print('Argument read for {}: {}'.format(command, exc))
+                    script = command[0] if isinstance(command, list) and command else command
+                    log('E91', {'script': script, 'error_type': type(exc).__name__})
             else:
                 cmd = []
                 cmd.append(file_in_task_dir)
@@ -116,10 +120,13 @@ class Scripts_runner:
             result = subprocess.run(cmd)
             if result.returncode:
                 self.failed += 1
+                log('E89', {'script': cmd[0], 'returncode': result.returncode})
                 return 'Script failed (status {}): {}'.format(result.returncode, cmd)
+            log('I45', {'script': cmd[0]})
             return 'Script run: {}'.format(cmd)
         except Exception as exc:
             self.failed += 1
+            log('E89', {'script': cmd[0] if cmd else None, 'error_type': type(exc).__name__})
             return 'Script failed: {}: {}'.format(cmd, exc)
 
 def find_process_by_name_and_script(name, script_path):
@@ -137,21 +144,22 @@ def wait_for_process(name, script_path, check_interval=1):
 
     process = find_process_by_name_and_script(name, script_path)
     if not process:
-        print(f"Process with name {name} and script path {script_path} not found.")
+        log('I46', {'process': name, 'script': script_path})
         return
 
     try:
         # Loop to wait for the process to finish
         while process.is_running():
-            print(f"Waiting for process {name} with PID {process.pid} to finish...")
+            log('I47', {'process': name, 'pid': process.pid})
             time.sleep(check_interval)
-        print(f"Process {name} with PID {process.pid} has finished.")
+        log('I48', {'process': name, 'pid': process.pid})
         return
     except (psutil.NoSuchProcess, psutil.AccessDenied):
-        print(f"Process {name} with PID {process.pid} is no longer accessible.")
+        log('W63', {'process': name, 'pid': process.pid})
         return
 
 def main(argv=None):
+    configure_cli_logging(logging.INFO)
     parser = argparse.ArgumentParser(description='Scripts runner')
     parser.add_argument('--mode', type = str, help = 'MACHINE or USER', nargs = '?', default = None)
     parser.add_argument('--user', type = str, help = 'User name ', nargs = '?', default = None)
@@ -167,7 +175,7 @@ def main(argv=None):
         runner = Scripts_runner(args.mode, args.user, args.action)
         return int(args.fail_on_error and bool(runner.failed))
     except Exception as exc:
-        print(exc)
+        log('E92', {'error_type': type(exc).__name__})
         return int(args.fail_on_error)
 
 
