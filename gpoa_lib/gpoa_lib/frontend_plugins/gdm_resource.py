@@ -1,3 +1,6 @@
+#
+# GPOA - GPO Applier for Linux
+#
 # Copyright (C) 2026 BaseALT Ltd. <info@basealt.ru>
 #
 # This program is free software: you can redistribute it and/or modify
