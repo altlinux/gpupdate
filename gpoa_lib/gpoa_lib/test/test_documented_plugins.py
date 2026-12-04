@@ -31,8 +31,6 @@ MACHINE = ('machine',)
 BOTH = ('machine', 'user')
 EXAMPLE = 'Software/BaseALT/Policies/Example'
 EXPECTED = {
-    'README.md': {
-        'MyPlugin': ('Software/MyOrg/Policies/MyPlugin', MACHINE)},
     'EXAMPLES.md': {
         'MyPlugin': ('Software/MyOrg/Policies/MyPlugin', MACHINE),
         'DualPlugin': ('Software/MyOrg/Policies/Dual', BOTH),
@@ -69,6 +67,13 @@ def python_blocks(text):
 
 
 class DocumentedPluginTests(unittest.TestCase):
+    def test_overview_links_to_the_complete_sdk_and_plugin_guides(self):
+        overview = (ROOT / 'README.md').read_text()
+        self.assertEqual(list(python_blocks(overview)), [])
+        for filename in EXPECTED:
+            with self.subTest(document=filename):
+                self.assertIn('](' + filename + ')', overview)
+
     def test_complete_entrypoints_declare_routes_and_factory_contexts(self):
         for filename, examples in EXPECTED.items():
             seen = set()
