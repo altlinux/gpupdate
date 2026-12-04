@@ -111,6 +111,19 @@ class fs_file_cache:
             if checked:
                 raise
 
+    def copy_to(self, uri, output):
+        '''Stream SMB contents to a caller-owned descriptor without chmod/rename.'''
+        uri_path = UNCPath(uri)
+        source = self.samba_context.open(str(uri_path), os.O_RDONLY)
+        try:
+            while True:
+                data = source.read(self.__read_blocksize)
+                if not data:
+                    break
+                output.write(data)
+        finally:
+            source.close()
+
     def get(self, uri):
         destfile = uri
         try:
