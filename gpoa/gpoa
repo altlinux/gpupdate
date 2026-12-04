@@ -59,6 +59,7 @@ from util.logging import log
 from util.exceptions import geterr
 from util.signals import signal_handler
 from util.config import GPConfig
+from gpoa_lib.util.secure_paths_config import load_secure_path_policy
 
 def parse_arguments():
     arguments = argparse.ArgumentParser(description='Generate configuration out of parsed policies')
@@ -84,7 +85,9 @@ def parse_arguments():
         help='Registry inputs: full profile (default), policy layers only, or legacy')
     arguments.add_argument('--list-backends',
             action='store_true',
-            help='Show list of available backends')
+             help='Show list of available backends')
+    arguments.add_argument('--check-secure-paths', action='store_true',
+        help='Validate the trusted secure-path configuration without applying policies')
     arguments.add_argument('--force',
             action='store_true',
             help='Force GPT download')
@@ -99,6 +102,8 @@ class gpoa_controller:
 
     def __init__(self):
         self.__args = parse_arguments()
+        if self.__args.check_secure_paths:
+            return
         self.registry_view_mode = (self.__args.registry_view if self.__args.registry_view is not None
                                    else GPConfig().get_registry_view())
         self._registry_view = None
@@ -146,6 +151,13 @@ class gpoa_controller:
         '''
         GPOA controller entry point
         '''
+        if self.__args.check_secure_paths:
+            try:
+                policy = load_secure_path_policy()
+            except (OSError, ValueError) as exc:
+                raise ApplicationPreflightError('Secure-path configuration: ' + str(exc)) from exc
+            print('Secure-path configuration valid: {} additional rules'.format(len(policy.rules)))
+            return
         if self.__args.list_backends:
             print('local')
             print('samba')
