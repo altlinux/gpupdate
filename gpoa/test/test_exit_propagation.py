@@ -19,6 +19,9 @@
 import importlib.machinery
 import importlib.util
 from pathlib import Path
+from contextlib import redirect_stdout
+import io
+import uuid
 from types import SimpleNamespace
 import subprocess
 import sys
@@ -36,6 +39,17 @@ def load_script(name):
 
 
 class ExitPropagationTests(unittest.TestCase):
+    def test_secure_paths_check_does_not_initialize_the_policy_backend(self):
+        module = load_script('gpoa')
+        output = io.StringIO()
+        missing = '/etc/gpupdate-secure-check-' + uuid.uuid4().hex
+        with patch.object(sys, 'argv', ['gpoa', '--check-secure-paths']), \
+                patch('gpoa_lib.util.secure_paths_config.CONFIG_PATH', missing), \
+                patch.object(module, 'backend_factory', side_effect=AssertionError('backend invoked')), \
+                redirect_stdout(output):
+            self.assertEqual(module.main(), 0)
+        self.assertIn('0 additional rules', output.getvalue())
+
     def test_gpoa_cli_reports_expected_policy_failure_without_traceback(self):
         script = '''
 import sys
