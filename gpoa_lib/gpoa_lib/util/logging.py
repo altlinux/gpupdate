@@ -17,10 +17,24 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import datetime
+import gettext
 import json
 import logging
+from pathlib import Path
 
 from ..messages import message_with_code
+
+
+def configure_cli_logging(level=None, *, locale_dir=None):
+    """Set CLI defaults without replacing an embedding application's handlers."""
+    logging.basicConfig(level=level, format='%(message)s')
+    if locale_dir is None:
+        root = Path(__file__).resolve().parents[2]
+        locale_dir = root / 'gpoa' / 'locale'
+        if not locale_dir.is_dir():
+            locale_dir = root.parent / 'gpoa' / 'locale'
+    gettext.bindtextdomain('gpoa', str(locale_dir))
+    gettext.textdomain('gpoa')
 
 
 class encoder(json.JSONEncoder):
@@ -105,4 +119,3 @@ def log(message_code, data=None):
         return
 
     logging.error(slogm(message_with_code(message_code), data))
-
