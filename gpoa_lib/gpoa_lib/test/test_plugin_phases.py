@@ -20,6 +20,7 @@
 
 from pathlib import Path
 import os
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -143,6 +144,133 @@ class PluginPhaseTests(unittest.TestCase):
                     manager.run()
                     self.assertFalse(manager.packages_ready)
                     self.assertEqual([result.status for result in manager.results], ['failed'])
+
+    def test_indirect_factories_run_and_gate_packages_without_an_allowlist(self):
+        source = EARLY.replace('def create_machine_applier',
+                               'factory = Early\ndef create_machine_applier').replace(
+                                   'return Early(data, username, fs_file_cache)',
+                                   'return factory(data, username, fs_file_cache)')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for context in ('machine', 'user'):
+                for outcome in ('applied', 'failed'):
+                    with self.subTest(context=context, outcome=outcome):
+                        (root / 'indirect.py').write_text(source.replace(
+                            'create_machine_applier', 'create_' + context + '_applier').replace(
+                            'ApplierResult.applied(self.plugin_name)',
+                            f'ApplierResult(self.plugin_name, {outcome!r})'))
+                        manager = self.manager(root) if context == 'machine' else self.user_manager(root)
+                        with patch('gpoa_lib.plugin.plugin_manager.os.getuid', return_value=1001), \
+                                patch('gpoa_lib.plugin.plugin_manager.get_uid_by_username', return_value=1001):
+                            manager.run()
+                        self.assertEqual([result.name for result in manager.results], ['Early'])
+                        self.assertEqual([result.status for result in manager.results], [outcome])
+                        self.assertIs(manager.packages_ready, outcome == 'applied')
+
+    def test_reexported_early_factory_is_executed_without_static_class_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            support = root / 'early_reexport_fixture.py'
+            support.write_text(EARLY.replace("execution_phase = 'before_packages'", ''))
+            (root / 'entry.py').write_text(
+                "registry_branches = ('Software/Example/Early',)\n"
+                "execution_phase = 'before_packages'\n"
+                'from early_reexport_fixture import create_machine_applier\n')
+            self.addCleanup(sys.modules.pop, 'early_reexport_fixture', None)
+            with patch.object(sys, 'path', [str(root), *sys.path]):
+                manager = self.manager(root)
+                manager.run()
+            self.assertEqual([result.name for result in manager.results], ['Early'])
+            self.assertTrue(manager.packages_ready)
+
+    def test_opaque_factory_allowlist_is_fail_closed_without_importing_the_module(self):
+        source = EARLY.replace('return Early(data, username, fs_file_cache)',
+                               'return factory(data, username, fs_file_cache)')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker = root / 'imported'
+            (root / 'indirect.py').write_text(
+                f'from pathlib import Path\nPath({str(marker)!r}).touch()\n' + source)
+            for allowlist, ready, statuses in (([], True, []), (['Early'], False, ['failed']),
+                                               (['Other'], False, ['failed'])):
+                with self.subTest(allowlist=allowlist):
+                    manager = self.manager(root, {'Plugins': 1, 'PluginsList': allowlist})
+                    manager.run()
+                    self.assertFalse(marker.exists())
+                    self.assertIs(manager.packages_ready, ready)
+                    self.assertEqual([result.status for result in manager.results], statuses)
+
+    def test_known_disabled_early_class_is_not_imported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'disabled.py').write_text("raise AssertionError('disabled imported')\n" + EARLY)
+            for allowlist in ([], ['Other']):
+                with self.subTest(allowlist=allowlist):
+                    manager = self.manager(root, {'Plugins': 1, 'PluginsList': allowlist})
+                    manager.run()
+                    self.assertTrue(manager.packages_ready)
+                    self.assertEqual(manager.results, [])
+
+    def test_partially_opaque_factory_cannot_import_with_a_class_allowlist(self):
+        source = EARLY.replace('def create_machine_applier',
+            'class Disabled(Early):\n    pass\nfactory = Disabled\ndef create_machine_applier').replace(
+            '    return Early(data, username, fs_file_cache)',
+            "    if data.get('use_early'):\n        return Early(data, username, fs_file_cache)\n"
+            '    return factory(data, username, fs_file_cache)')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker = root / 'imported'
+            (root / 'mixed.py').write_text(
+                f'from pathlib import Path\nPath({str(marker)!r}).touch()\n' + source)
+            for allowlist in (['Early'], ['Disabled']):
+                with self.subTest(allowlist=allowlist):
+                    marker.unlink(missing_ok=True)
+                    manager = self.manager(root, {'Plugins': 1, 'PluginsList': allowlist})
+                    manager.run()
+                    self.assertFalse(marker.exists())
+                    self.assertFalse(manager.packages_ready)
+                    self.assertEqual([result.status for result in manager.results], ['failed'])
+
+    def test_noop_user_factory_does_not_import_a_machine_application(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'machine.py').write_text("raise AssertionError('Machine imported in User pass')\n" +
+                EARLY + "\ncontexts = ('machine', 'user')\n"
+                'def create_user_applier(data, username=None, fs_file_cache=None):\n    return None\n')
+            manager = self.user_manager(root)
+            manager.run()
+            self.assertTrue(manager.packages_ready)
+            self.assertEqual(manager.results, [])
+
+    def test_opaque_exception_fallback_cannot_bypass_the_class_allowlist(self):
+        source = EARLY.replace('def create_machine_applier',
+            'class Disabled(Early):\n    pass\nfactory = Disabled\ndef create_machine_applier').replace(
+            '    return Early(data, username, fs_file_cache)',
+            "    try:\n        if data.get('use_early'):\n"
+            '            return Early(data, username, fs_file_cache)\n'
+            '        raise ValueError()\n    except ValueError:\n'
+            '        return factory(data, username, fs_file_cache)')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker = root / 'imported'
+            (root / 'fallback.py').write_text(
+                f'from pathlib import Path\nPath({str(marker)!r}).touch()\n' + source)
+            manager = self.manager(root, {'Plugins': 1, 'PluginsList': ['Early']})
+            manager.run()
+            self.assertFalse(marker.exists())
+            self.assertFalse(manager.packages_ready)
+            self.assertEqual([result.status for result in manager.results], ['failed'])
+
+    def test_empty_allowlist_disables_uninspectable_early_modules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'disabled.py').write_text(EARLY.replace(
+                "registry_branches = ('Software/Example/Early',)",
+                'registry_branches = dynamic_branches()'))
+            manager = self.manager(root, {'Plugins': 1, 'PluginsList': []})
+            manager.run()
+            self.assertTrue(manager.packages_ready)
+            self.assertEqual(manager.results, [])
 
     def test_early_phase_runs_once_per_manager(self):
         from gpoa_lib import ApplierResult
