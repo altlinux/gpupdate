@@ -298,22 +298,33 @@ def load_secure_path_policy(path=None):
     return SecurePathPolicy.from_text(text or '')
 
 
-def is_control_path(path, config_path=None):
-    '''Recognize reserved destinations even if a preference spells them with .. .'''
+def _local_destination(path):
+    '''Compare local Linux destinations without following filesystem links.'''
     value = str(path)
-    return value.startswith('/') and os.path.normpath(value) == str(
+    if not value.startswith('/'):
+        return None
+    # normpath intentionally preserves //, but these are local destinations,
+    # not SMB source URIs. Linux resolves all leading separators to the root.
+    return '/' + os.path.normpath(value).lstrip('/')
+
+
+def is_control_path(path, config_path=None):
+    '''Recognize reserved destinations even with redundant separators or .. .'''
+    value = _local_destination(path)
+    return value is not None and value == _local_destination(
         CONFIG_PATH if config_path is None else config_path)
 
 
 def is_reserved_path(path):
-    value = str(path)
+    value = _local_destination(path)
     lock = str(Path(CONFIG_PATH).with_name('.' + Path(CONFIG_PATH).name + '.lock'))
-    return is_control_path(value) or (value.startswith('/') and os.path.normpath(value) == lock)
+    return value is not None and (is_control_path(value) or value == _local_destination(lock))
 
 
 def contains_control_file(path):
-    value = os.path.normpath(str(path))
-    return is_reserved_path(value) or CONFIG_PATH.startswith(value.rstrip('/') + '/')
+    value = _local_destination(path)
+    return value is not None and (is_reserved_path(value) or
+        _local_destination(CONFIG_PATH).startswith(value.rstrip('/') + '/'))
 
 
 def _configuration_path(path):
