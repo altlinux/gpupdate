@@ -173,7 +173,8 @@ class plugin_manager:
         plugins = []
 
         if (getattr(self, 'phase', 'after_appliers') == 'before_packages' and
-                (self.plugins_disabled or not self.plugins_enable)):
+                (self.plugins_disabled or not self.plugins_enable or
+                 isinstance(self.plugins_list, list) and not self.plugins_list)):
             return plugins
         plugin_dirs = getattr(self, 'plugin_dirs', (Path('/usr/lib/gpoa/plugins'),))
 
@@ -275,11 +276,19 @@ class plugin_manager:
             context = 'machine' if self.is_machine else 'user'
             if description is None:
                 return None
-            if context not in description.registration.contexts:
+            if (context not in description.registration.contexts or
+                    context not in description.factories):
                 return None
             names = description.entities.get(context, ())
-            if not names or not all(self.check_enabled_plugin(name) for name in names):
+            if names and not all(self.check_enabled_plugin(name) for name in names):
                 return None
+            if not names and isinstance(self.plugins_list, list):
+                if not self.plugins_list:
+                    return None  # An empty allowlist disables every plugin.
+                # Do not import an opaque factory just to discover whether its
+                # runtime class is allowed. Nor may uncertainty permit Packages.
+                raise ValueError('Early plugin with PluginsList requires '
+                                 'statically identifiable factory classes')
             trusted_file(file_path.parent, directory=True)
             trusted_file(file_path)
             if description.registration.file_cache and self.file_cache is None:

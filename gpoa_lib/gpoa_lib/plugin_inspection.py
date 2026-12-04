@@ -34,11 +34,10 @@ def _returns(body):
         if isinstance(node, ast.Return):
             yield node.value
         elif not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
-                                   ast.ClassDef, ast.Lambda)):
-            for _field, value in ast.iter_fields(node):
-                if isinstance(value, list):
-                    yield from _returns([item for item in value
-                                         if isinstance(item, ast.stmt)])
+                                    ast.ClassDef, ast.Lambda)):
+            # ExceptHandler and match_case also contain statements but are
+            # not ast.stmt themselves. Visit them without entering new scopes.
+            yield from _returns(ast.iter_child_nodes(node))
 
 
 def _targets(function, classes):
@@ -69,6 +68,11 @@ def _targets(function, classes):
               writes.get(node.id) == 1 and len(returns) == 1 and
               isinstance(function.body[-1], ast.Return)):
             targets.append(local[node.id])
+        else:
+            # A known branch cannot prove the identity of another, opaque
+            # return. Such factories need module declarations and must not
+            # pass a class-name allowlist using only the recognizable subset.
+            return (), True
     return tuple(dict.fromkeys(targets)), bool(returns)
 
 
