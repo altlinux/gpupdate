@@ -225,15 +225,14 @@ class PluginLog:
             message_code (str): Message code in format 'W1', 'E2', etc.
             data (dict): Additional data for message formatting
         """
-        if not message_code or len(message_code) < 2:
-            logging.error(slogm("Invalid message code format", {"code": message_code}))
+        if (not isinstance(message_code, str) or not 2 <= len(message_code) <= 80 or
+                message_code[0].lower() not in 'iewdf' or not message_code[1:].isascii() or
+                not message_code[1:].isdigit()):
+            code = message_code[:80] if isinstance(message_code, str) else type(message_code).__name__
+            log('E87', {'plugin': self.plugin_name, 'code': code})
             return
         level_char = message_code[0].lower()
-        try:
-            code_num = int(message_code[1:])
-        except ValueError:
-            logging.error(slogm("Invalid message code number", {"code": message_code}))
-            return
+        code_num = int(message_code[1:])
 
         # Get the formatted message
         message = self._format_message(level_char, code_num, data)
