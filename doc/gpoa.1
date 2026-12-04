@@ -35,8 +35,9 @@ If a user name is given, gpoa applies user policies for that domain account.
 Show help.
 .TP
 \fB--dc \fIDC\fP
-Specify domain controller hostname FQDN to replicate GPTs from. May be
-useful in case of default DC problems.
+Prefer this domain controller FQDN instead of configured Samba candidates for
+this invocation. The configured \fBdc-fallback\fP still applies; this option
+does not by itself disable automatic discovery. See \fBgpupdate.ini\fP(5).
 .TP
 \fB--list-backends\fP
 Print \fBlocal\fP and \fBsamba\fP.
@@ -93,6 +94,149 @@ even when filtered out. Nonfatal early-plugin warnings obey this level too.
 .TP
 \fB--force\fP
 Force GPT download.
+.
+.SH CONFIGURATION
+The two configuration files have different purposes:
+\fB/etc/gpupdate/gpupdate.ini\fP selects policy sources and registry inputs;
+\fB/etc/gpupdate/secure-paths.conf\fP adds sensitive-path permission rules.
+Editing a file does not run policy application.
+.SS "Backend and registry inputs"
+The shipped \fBgpupdate.ini\fP selects local policy and the modern profile view:
+.PP
+.nf
+[gpoa]
+backend = local
+local-policy = default
+registry-view = profile
+.fi
+.PP
+Supported settings are:
+.TP
+.B [gpoa] backend
+\fBlocal\fP, \fBsamba\fP (Active Directory), or \fBfreeipa\fP. The shipped value
+is \fBlocal\fP, but an absent or unsupported option falls back to \fBsamba\fP.
+FreeIPA requires its client configuration and dependencies.
+.TP
+.B [gpoa] local-policy
+A template name under \fB/usr/share/local-policy/\fP or an existing template
+path. The shipped name is \fBdefault\fP. If omitted, the preferred name is
+\fBad-domain-controller\fP, \fBserver\fP or \fBworkstation\fP according to
+the machine's role and distribution. An unavailable selection falls back to
+\fB/usr/share/local-policy/default\fP. \fB/etc/local-policy\fP supplies separate
+custom policy input.
+.TP
+.B [gpoa] registry-view
+\fBprofile\fP (default), \fBpolicy\fP or \fBlegacy\fP.
+\fBprofile\fP reads effective values through the target's dconf profile;
+\fBpolicy\fP reads only policy layers; \fBlegacy\fP uses legacy inputs.
+\fB--registry-view=MODE\fP overrides the INI value. See REGISTRY PROFILE MODE
+and ORIGINAL SETTINGS for trust, restoration and mode-switching constraints.
+.TP
+.B [samba] dc-list
+An ordered list of 1 to 32 preferred DC DNS FQDNs, separated by whitespace,
+commas or indented continuation lines.
+.TP
+.B [samba] dc
+An older single preferred DC hostname. Do not combine with \fBdc-list\fP.
+.TP
+.B [samba] dc-fallback
+\fBauto\fP (default) permits automatic discovery after configured servers fail.
+\fBnone\fP restricts selection to configured servers and requires a nonempty
+\fBdc\fP or \fBdc-list\fP. These controller settings apply to Samba, not FreeIPA.
+.PP
+For Active Directory, select \fBbackend = samba\fP in \fB[gpoa]\fP.
+Optionally add preferred controllers:
+.PP
+.nf
+[samba]
+dc-list =
+    dc01.example.org
+    dc02.example.org
+dc-fallback = auto
+.fi
+.PP
+Do not put plugin activation, \fBWindowsPoliciesMapping\fP or
+\fBSecurePermissionsDisabled\fP in this file: those are policy registry settings.
+Use \fB--loglevel\fP for verbosity, not an INI key. See \fBgpupdate.ini\fP(5)
+for complete option semantics, defaults, syntax and controller-selection limits.
+.SS "Adding sensitive paths"
+For a service directory and a private token in the target user's home, add
+sections to \fB/etc/gpupdate/secure-paths.conf\fP such as:
+.PP
+.nf
+[directory:/etc/myservice/private]
+profile = group-readable
+owner = root
+group = myservice
+
+[file:~/.config/myapp/token]
+profile = private
+.fi
+.PP
+\fB[file:PATH]\fP protects one file, without changing its parents.
+\fB[directory:PATH]\fP protects the named directory and managed descendants.
+Absolute additions must be below \fB/etc/\fP and require an \fBowner\fP account
+name and a \fBgroup\fP name. Home additions start with \fB~/\fP and use the
+target account's NSS home and ownership, not the invoking process's \fB$HOME\fP.
+They must not specify \fBowner\fP. An explicit \fBgroup\fP is required if the
+file mode grants group access, or, for a directory rule, if either mode does.
+Otherwise the target's primary GID is used.
+Names must resolve when used; the example service group must exist.
+.PP
+Every rule requires one of these fixed profiles (octal modes):
+.PP
+.nf
+Profile                          File  Directory
+private                          0600  0700
+group-readable                   0640  0750
+private-readonly                 0400  0700
+group-readonly                   0440  0750
+private-traverse                 0600  0710
+group-readable-traverse          0640  0710
+private-readonly-traverse        0400  0710
+group-readonly-traverse          0440  0710
+private-public-dir               0600  0755
+group-readable-public-dir        0640  0755
+private-readonly-public-dir      0400  0755
+group-readonly-public-dir        0440  0755
+public-readable                  0644  0755
+public-readonly                  0444  0755
+.fi
+.PP
+A file rule uses only the File column; a directory rule uses both.
+\fBtraverse\fP permits group traversal without directory listing;
+\fBpublic-dir\fP exposes directory names but keeps the selected file mode.
+\fBpublic-readable\fP and \fBpublic-readonly\fP are for non-secret content only.
+\fBreadonly\fP is not filesystem immutability. Check access through parents;
+rules do not automatically open an entire path for a service.
+.PP
+Built-in protection always wins. Among additions, an exact file rule wins
+over a directory rule; otherwise the nearest directory rule is used.
+Wildcards, environment variables and \fB.\fP or \fB..\fP path components
+are not allowed. The configuration cannot change itself or its ancestors.
+.PP
+Keep the file regular, root-owned, singly linked and not group/world writable;
+all parents must be root-owned, non-group/world-writable directories without
+symlinks. The shipped inactive example is \fB0644 root:root\fP. A missing or
+empty file retains built-ins. An invalid file blocks Files, INI and Folders
+instead of falling back to ordinary permissions.
+.PP
+Check the installed file without retrieving or applying policy:
+.PP
+.nf
+gpoa \-\-check-secure-paths
+.fi
+.PP
+This validates trust, syntax, profiles and path boundaries, not NSS account
+availability or all destination permissions. Only objects reached by active
+preferences are processed; no recursive chmod is run. Removing a rule does
+not roll back existing metadata. See \fBsecure-paths.conf\fP(5) for complete
+syntax, precedence, Computer-policy deployment, limits and ACL restrictions.
+.PP
+Use \fBman 5 secure-paths.conf\fP for the reference and
+\fBless /etc/gpupdate/secure-paths.conf\fP to inspect the actual INI file.
+Passing that configuration path to \fBman\fP treats it as manual-page markup,
+not as INI, and loses its layout.
 .
 .SH "REGISTRY PROFILE MODE"
 Profile mode is the default. It may also be stated explicitly:
@@ -254,10 +398,11 @@ fixed permission profiles and explicit service ownership. Computer Files/INI
 updates are validated and published before other file preferences. Invalid
 configuration blocks Files, INI and Folders without ordinary-permission fallback.
 .PP
-\fB/etc/gpupdate/gpupdate.ini\fR selects the backend, local-policy template and
-optional registry view.
-The default template is \fB/usr/share/local-policy/default\fR; configured
-templates and \fB/etc/local-policy\fR provide local policy settings.
+\fB/etc/gpupdate/gpupdate.ini\fR selects the backend, local-policy template,
+registry view and optional Samba controller preferences. See
+\fBgpupdate.ini\fP(5). The shipped template selection and final fallback are
+\fB/usr/share/local-policy/default\fR; configured templates and
+\fB/etc/local-policy\fR provide local policy settings.
 .
 Policy caches are kept under \fB/var/cache/gpupdate\fR. Downloaded file payloads
 use \fB/var/cache/gpupdate_file_cache\fR or the target user's
@@ -271,4 +416,6 @@ cached application reads these databases. "Local Policy" settings
 read from \fB/usr/share/local-policy/\fR are converted
 into GPT and stored as \fB/var/cache/gpupdate/local-policy\fR.
 .SH "SEE ALSO"
-gpupdate(1)
+.BR gpupdate (1),
+.BR gpupdate.ini (5),
+.BR secure-paths.conf (5)

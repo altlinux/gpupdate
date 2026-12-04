@@ -1,0 +1,220 @@
+.\" Copyright (C) 2026 BaseALT Ltd.
+.\" SPDX-License-Identifier: GPL-3.0-or-later
+.TH SECURE-PATHS.CONF 5 "" "gpupdate" "File Formats"
+.SH NAME
+secure-paths.conf \- additional sensitive-path protection for gpupdate
+.SH SYNOPSIS
+.B /etc/gpupdate/secure-paths.conf
+.SH DESCRIPTION
+This optional INI file adds sensitive-file and sensitive-directory rules to
+the built-in protection used by the Files, INI files and Folders preference
+handlers. A rule selects a fixed permission profile and ownership for objects
+reached by active preference operations. It does not create files by itself
+or recursively change every existing object in a directory.
+.PP
+An absent, empty or comment-only file means built-in protection only.
+The shipped example has no active additions. Additions cannot replace or
+weaken built-in rules. An invalid existing configuration is an error, not
+permission to apply ordinary, potentially less restrictive file modes.
+.SH SYNTAX
+Each section describes one path. Section names and keys are case-sensitive.
+Use the following section forms:
+.TP
+.BI [file: PATH ]
+Protect exactly one regular file. Only the profile's file mode is used;
+this rule does not change its parent directories.
+.TP
+.BI [directory: PATH ]
+Protect the named directory and managed descendants at any depth.
+Files use the profile's file mode; directories use its directory mode.
+Sibling names outside that directory do not match.
+.PP
+Only the following keys are accepted:
+.TP
+.B profile
+Required. One of the names in PROFILES below. Arbitrary numeric modes,
+executable-file modes, directory group write and special bits are not supported.
+.TP
+.B owner
+Required for absolute system paths. An account name to resolve through NSS.
+Forbidden for home rules: their owner is always the target user.
+.TP
+.B group
+Required for absolute system paths. A group name to resolve through NSS.
+For home rules it is required whenever the selected profile grants group
+access: consider the file mode for a file rule, and both modes for a directory
+rule. Otherwise the target user's primary numeric GID is used.
+.PP
+Comments may start with \fB#\fP or \fB;\fP. Single or double quotes can enclose
+section names and scalar values. Quote account and group names containing
+commas or comment markers. Interpolation and nested sections are not supported.
+Duplicate sections or keys, duplicate normalized paths, lists, unknown keys,
+empty values and unknown profiles are errors.
+.SH PATHS AND OWNERSHIP
+Absolute additions must be descendants of \fB/etc/\fP. Home additions must
+start with \fB~/\fP and name a descendant of the target user's home directory.
+Neither the whole \fB/etc\fP directory nor the whole home is a valid target.
+Built-in rules outside these locations still apply but cannot be extended
+through this file.
+.PP
+Home paths use the target account's NSS home, never the invoking process's
+\fB$HOME\fP. Without a target user, home additions do not expand; there is no
+implicit expansion to \fB/root\fP. Names are resolved only when a matching rule
+is used. A missing account or group is an error before content changes, not
+a reason to guess ownership. User-context execution gains no extra privileges
+to assign an otherwise unavailable UID or GID.
+.PP
+Paths cannot contain \fB.\fP or \fB..\fP components, wildcards, environment
+variables, backslashes, control characters or \fB~otheruser\fP notation.
+Redundant slash separators are normalized before duplicate checks.
+The configuration file, its lock file and the configuration's ancestors
+cannot be rule targets. Rules conflicting with built-in protected paths are
+rejected; system directory additions that could contain built-in protected
+files are conservatively rejected too.
+.SH PROFILES
+Modes are octal. A file rule uses only the File column. A directory rule uses
+both columns for the corresponding managed object types.
+.PP
+.nf
+Profile                          File  Directory
+private                          0600  0700
+group-readable                   0640  0750
+private-readonly                 0400  0700
+group-readonly                   0440  0750
+private-traverse                 0600  0710
+group-readable-traverse          0640  0710
+private-readonly-traverse        0400  0710
+group-readonly-traverse          0440  0710
+private-public-dir               0600  0755
+group-readable-public-dir        0640  0755
+private-readonly-public-dir      0400  0755
+group-readonly-public-dir        0440  0755
+public-readable                  0644  0755
+public-readonly                  0444  0755
+.fi
+.PP
+The \fBtraverse\fP variants permit group directory traversal without listing
+names. The \fBpublic-dir\fP variants make directory names visible to everyone
+but do not make private file contents readable. The \fBpublic-readable\fP and
+\fBpublic-readonly\fP profiles make file contents public and are suitable only
+for non-secret data.
+.PP
+The word \fBreadonly\fP describes file permission bits, not immutability.
+An owner can change a file's mode or replace it through a writable parent.
+Parent access is not automatically opened for a service; check the complete
+path when deciding whether a service can read a protected file.
+.SH RULE PRECEDENCE
+The complete built-in lookup takes precedence over all additions. A local
+exact-file rule cannot override a built-in file pattern or protected directory.
+Among additions, an exact file rule takes precedence for that file; otherwise
+the nearest matching directory rule is used. Section order does not change
+this priority. A file/directory type mismatch is an error.
+.SH TRUST AND LIMITS
+The configuration must be a regular, root-owned file with a single hard link,
+not writable by group or others. Every parent directory must also be root-owned
+and not group/world writable. Symlinks in the configuration path are rejected.
+The package example is installed as \fB0644 root:root\fP.
+.PP
+The file must be UTF-8. Limits are 1 MiB and 1024 rule sections. An unsafe source,
+invalid syntax or a file changing while it is read is rejected.
+.SH EXAMPLES
+For a service's credentials and a separate group-readable directory:
+.PP
+.nf
+[file:/etc/myservice/credentials]
+profile = private
+owner = myservice
+group = myservice
+
+[directory:/etc/myservice/private]
+profile = group-readable
+owner = root
+group = myservice
+.fi
+.PP
+The service account and group in this example must exist when the rules are
+used. The first rule selects \fB0600 myservice:myservice\fP for one file.
+The second selects \fB0640 root:myservice\fP for managed files and
+\fB0750 root:myservice\fP for managed directories under the named root.
+.PP
+For a private token and explicit group sharing in the target user's home:
+.PP
+.nf
+[file:~/.config/myapp/token]
+profile = private
+
+[directory:~/.config/myapp/shared]
+profile = group-readable
+group = myapp-readers
+.fi
+.PP
+Do not add \fBowner\fP to home rules. The explicit group in the second rule
+avoids sharing with a potentially broad domain primary group.
+.SH VALIDATION
+After editing the installed configuration, validate it without retrieving or
+applying any policy:
+.PP
+.nf
+gpoa \-\-check-secure-paths
+.fi
+.PP
+Success returns zero and reports the number of additional rules. Invalid or
+untrusted input returns a nonzero status. This checks trust, syntax, profiles
+and path boundaries. It does not resolve account or group names, inspect all
+destination objects, or prove that a service can access them. It does not
+validate \fBgpupdate.ini\fP.
+.SH GROUP POLICY UPDATES
+Computer Files or INI preferences can manage the fixed configuration path.
+For INI preferences, use a section name such as
+\fBfile:~/.config/myapp/token\fP without surrounding brackets.
+User preferences, including their privileged Files phase, cannot update this
+administrative input. Folders cannot remove or replace its control tree.
+.PP
+Before other file operations, the CLI prepares active Computer Files edits
+followed by INI edits, validates the whole candidate and publishes it atomically
+as \fB0644 root:root\fP under a lock. All three preference handlers use the
+resulting snapshot, so new rules protect files deployed in the same pass.
+Invalid candidates leave the prior file and new apply-once receipts unchanged.
+An explicit Computer Files Replace can repair syntactically invalid but trusted
+input; root must repair unsafe ownership or parent directories separately.
+.PP
+Configuration failure blocks Files, INI and Folders, including their cleanup;
+independent handlers may still finish, but the CLI reports failure. Protection
+failures remain errors in legacy registry mode and are not suppressed by
+\fBbypassErrors\fP.
+.SH APPLICATION BOUNDARIES
+Only objects reached by active preference operations are processed. Existing
+Files Create targets and matching INI values can have their permissions
+corrected without replacing content. Skipped or disabled preferences do not
+repair a tree. Removing a preference or a local rule does not roll back modes
+or ownership.
+.PP
+Protected writes reject destination symlinks, shared regular-file inodes and
+extended POSIX access/default ACLs. Profiles do not configure SELinux labels,
+AppArmor rules or filesystem immutability. They do not validate application
+contents, restart services, scan unmanaged files or sandbox arbitrary Group
+Policy execution.
+.PP
+The \fBSecurePermissionsDisabled\fP machine registry setting under
+\fBSoftware/BaseALT/Policies/GroupPolicies/Files\fP disables this protection
+for Files, INI files and Folders. It is a policy
+setting, not a key in this file or in \fBgpupdate.ini\fP. It does not disable
+SSSD's own configuration validation.
+.SH NOTES
+Read this manual with \fBman 5 secure-paths.conf\fP. To inspect the active INI
+file, use \fBless /etc/gpupdate/secure-paths.conf\fP. Passing the configuration
+path itself to \fBman\fP treats INI data as manual-page markup and does not
+preserve its layout.
+.SH FILES
+.TP
+.B /etc/gpupdate/secure-paths.conf
+Administrative additions.
+.TP
+.B /etc/gpupdate/.secure-paths.conf.lock
+Control-file publication lock, not a rule target.
+.SH SEE ALSO
+.BR gpoa (1),
+.BR gpupdate (1),
+.BR gpupdate.ini (5),
+.BR chmod (1),
+.BR chown (1)

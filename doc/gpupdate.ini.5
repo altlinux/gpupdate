@@ -1,0 +1,201 @@
+.\" Copyright (C) 2026 BaseALT Ltd.
+.\" SPDX-License-Identifier: GPL-3.0-or-later
+.TH GPUPDATE.INI 5 "" "gpupdate" "File Formats"
+.SH NAME
+gpupdate.ini \- backend and registry-input configuration for gpupdate
+.SH SYNOPSIS
+.B /etc/gpupdate/gpupdate.ini
+.SH DESCRIPTION
+This INI file selects the policy backend, local-policy template, registry-input
+mode and optional preferred Samba domain controllers. It is read on a new
+invocation; editing it does not apply policies by itself.
+.PP
+These are local program settings, not the registry values delivered by Group
+Policy. Keep the file owned by root and not writable by untrusted users.
+.SH SYNTAX
+Settings use \fBkey = value\fP lines within named sections. Use the lowercase
+section names \fB[gpoa]\fP and \fB[samba]\fP. Key names are case-insensitive;
+backend, mode and fallback values below must use the shown lowercase spelling.
+.PP
+Put comments on separate lines starting with \fB#\fP or \fB;\fP. Do not append
+comments to a value or quote the example values: inline comments and quoting
+are not stripped by this file's parser. Indented continuation lines can extend
+a value, as shown for \fBdc-list\fP below. Duplicate sections or keys are errors.
+.PP
+Values are not shell expressions: \fB~\fP and environment variables are not
+expanded. The parser supports percent-style INI interpolation; use \fB%%\fP
+for a literal percent in ordinary values. The \fBdc-list\fP value is read
+without interpolation. Unknown keys are not supported settings and may be
+silently ignored; a misspelled key need not produce a diagnostic.
+.SH "[gpoa] SETTINGS"
+.TP
+.B backend
+One of \fBlocal\fP, \fBsamba\fP or \fBfreeipa\fP.
+\fBlocal\fP uses local policy without a domain controller; \fBsamba\fP retrieves
+Active Directory group policies; \fBfreeipa\fP uses the FreeIPA backend and
+requires its client configuration and dependencies.
+.PP
+The shipped file explicitly selects \fBlocal\fP. If the file, section or option
+is absent, the implementation falls back to \fBsamba\fP. An unsupported backend
+value also falls back to \fBsamba\fP; it is not a request for local-only mode.
+The \fBgpoa \-\-nodomain\fP option selects local-only execution for that run,
+but is not equivalent to changing the configured backend for ownership and
+withdrawal purposes. See \fBgpoa\fP(1).
+.TP
+.B local-policy
+Local-policy template name or an existing template path. Names select entries
+under \fB/usr/share/local-policy/\fP. Use an absolute path for a custom template
+outside that directory. If no selected path exists, resolution falls back to
+\fB/usr/share/local-policy/default\fP.
+.PP
+The shipped value is \fBdefault\fP. If the option is absent, the preferred name
+is \fBad-domain-controller\fP on a Samba AD domain controller, \fBserver\fP
+when \fB/etc/altlinux-release\fP identifies a server, and \fBworkstation\fP
+otherwise. Available templates depend on installed packages.
+\fB/etc/local-policy\fP is a separate custom-policy directory, not the value
+implicitly assigned to this option.
+.TP
+.B registry-view
+One of \fBprofile\fP, \fBpolicy\fP or \fBlegacy\fP. The default, including the
+shipped value, is \fBprofile\fP. An unsupported value is an error unless
+overridden by the command line.
+.RS
+.TP
+.B profile
+Read effective registry values through the target's dconf profile, using native
+layer priorities and locks. Machine parameters use
+\fB/etc/dconf/profile/system\fP; User parameters use
+\fB/run/dconf/user/<UID>\fP.
+.TP
+.B policy
+Use only the policy registry layer for Machine, and policy plus policy<UID>
+for User. Exclude user, local, distribution and default layers as value sources.
+.TP
+.B legacy
+Use legacy registry inputs. This mode is rejected while the target has private
+original records or pending captures. Complete their restoration and
+acknowledgement in a modern mode; do not delete state to bypass the guard.
+.RE
+.IP
+\fBgpoa \-\-registry-view=MODE\fP overrides the configured value for that run.
+Both modern modes restrict work to accepted assignments and support restoration
+of withdrawn resources for supported handlers. Preferences are not merged as
+registry values. See \fBgpoa\fP(1) for profile trust, original-state lifecycle
+and cached-execution requirements. Explicit SDK data sources are not changed
+by this CLI setting.
+.SH "[samba] SETTINGS"
+These controller-selection options apply to the Samba backend. They do not
+configure FreeIPA server discovery or local policy. Without a preferred server
+setting, automatic Samba discovery is used.
+.TP
+.B dc
+Older single preferred domain-controller hostname. Prefer a fully qualified
+DNS name. This is a preference, not a strict pin while \fBdc-fallback = auto\fP
+is in effect. Do not specify \fBdc\fP and \fBdc-list\fP together.
+.TP
+.B dc-list
+Ordered preferred fully qualified DNS host names, separated by whitespace,
+commas or indented continuation lines. Between 1 and 32 entries are accepted.
+Names are lowercased, a final DNS root dot is removed, and duplicates are
+removed while preserving order. Do not use LDAP URLs, UNC paths or port suffixes.
+An explicitly empty or malformed list is an error, not automatic discovery.
+.TP
+.B dc-fallback
+\fBauto\fP (the default) tries configured servers first, then automatic Samba
+discovery with its AD-site preference. Without configured servers, discovery
+starts immediately.
+.PP
+\fBnone\fP restricts source-controller selection to \fBdc\fP or \fBdc-list\fP.
+At least one must be configured; otherwise this is an error. If no configured
+controller works, retrieval fails rather than publishing an empty successful
+policy selection. Automatic site/domain/PDC alternatives are not used in this
+mode.
+.PP
+\fBgpoa \-\-dc HOST\fP replaces the configured preferred server candidates for
+one invocation. It does not change \fBdc-fallback\fP or validate the INI file:
+keep its settings valid, including the configured-server requirement for
+\fBdc-fallback = none\fP.
+.PP
+An available preferred controller is reused within the backend instance.
+If GPO-list or SYSVOL retrieval fails, another eligible controller can be tried
+with a fresh GPO-list read; policy application itself is not retried this way.
+.PP
+Discovery has a 60-second total budget and up to 7 seconds per explicitly
+configured controller, subject to the remaining budget. This is not a timeout
+for the entire update: LDAP authentication, Kerberos and file retrieval have
+their own limits. The list restricts GPO source selection in the machine's
+domain, not all network traffic; trusted domains, KDC selection, file servers
+and SMB/DFS referrals are separate mechanisms.
+.SH EXAMPLES
+The shipped local-policy configuration:
+.PP
+.nf
+[gpoa]
+backend = local
+local-policy = default
+registry-view = profile
+.fi
+.PP
+Active Directory with two preferred controllers and automatic fallback:
+.PP
+.nf
+[gpoa]
+backend = samba
+local-policy = default
+registry-view = profile
+
+[samba]
+dc-list =
+    dc01.example.org
+    dc02.example.org
+dc-fallback = auto
+.fi
+.PP
+To restrict selection to a list, use this \fB[samba]\fP section with
+\fBbackend = samba\fP in \fB[gpoa]\fP:
+.PP
+.nf
+[samba]
+dc-list = dc01.example.org, dc02.example.org
+dc-fallback = none
+.fi
+.PP
+For compatibility with an existing single-server configuration, use this
+instead of \fBdc-list\fP:
+.PP
+.nf
+[samba]
+dc = dc01.example.org
+dc-fallback = auto
+.fi
+.SH "WHAT DOES NOT BELONG HERE"
+Plugin activation and applier controls such as \fBPlugins\fP, \fBPluginsList\fP
+and \fBWindowsPoliciesMapping\fP are policy registry settings, not supported
+\fBgpupdate.ini\fP keys. The same applies to \fBSecurePermissionsDisabled\fP.
+Additional protected paths belong in \fBsecure-paths.conf\fP(5), not in this
+file. Log verbosity is selected with \fBgpoa \-\-loglevel\fP, not an INI key.
+.SH VALIDATION
+There is no dedicated check-only command for this file. Syntax is parsed on
+load and individual options are checked when used. Samba-specific checks are
+not a general validation of every invocation. \fBgpoa \-\-check-secure-paths\fP
+checks only the separate secure-path configuration and does not read this file.
+.PP
+Neither a normal update nor \fBgpoa \-\-noupdate\fP is a configuration dry-run;
+both can change system or user settings.
+.SH FILES
+.TP
+.B /etc/gpupdate/gpupdate.ini
+Local program configuration.
+.TP
+.B /usr/share/local-policy/
+Packaged local-policy templates, including the fallback \fBdefault\fP template.
+.TP
+.B /etc/local-policy
+Separate administrator custom-policy input.
+.TP
+.B /etc/gpupdate/secure-paths.conf
+Additional sensitive-path protection rules.
+.SH SEE ALSO
+.BR gpoa (1),
+.BR gpupdate (1),
+.BR secure-paths.conf (5)
