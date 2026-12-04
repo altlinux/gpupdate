@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from gpoa_lib.frontend.appliers.file_cp import Files_cp
+from gpoa_lib.util.secure_paths_config import SecurePathPolicy
 
 
 class FileCopySafetyTests(unittest.TestCase):
@@ -16,6 +17,7 @@ class FileCopySafetyTests(unittest.TestCase):
             item.fromPathFiles = [item.fromPath]
             item.username = 'alice'
             item.secure_permissions = True
+            item.secure_path_policy = SecurePathPolicy()
             item.file_obj = SimpleNamespace()
             item.managed_targets = []
             item.pw = SimpleNamespace(pw_gid=1000)
@@ -23,6 +25,8 @@ class FileCopySafetyTests(unittest.TestCase):
             item.copy_target_file = Mock()
             item.set_mod_file = Mock()
             with patch('gpoa_lib.frontend.appliers.file_cp.shutil.chown') as chown, \
+                    patch('pwd.getpwnam', return_value=SimpleNamespace(
+                          pw_dir='/home/alice', pw_uid=1000, pw_gid=1000)), \
                     patch('gpoa_lib.frontend.appliers.file_cp.grp.getgrgid',
                           return_value=SimpleNamespace(gr_name='domain users')), \
                     patch('gpoa_lib.frontend.appliers.file_cp.get_homedir', return_value='/home/alice'):
