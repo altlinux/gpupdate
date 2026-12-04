@@ -147,9 +147,14 @@ class OriginalPreflightTests(TestCase):
         manager.machine_appliers = {'package': packages}
         output = io.StringIO()
         with patch('frontend.frontend_manager.plugin_manager', return_value=early), \
-                patch('frontend.frontend_manager.is_root', return_value=True), redirect_stderr(output):
+                patch('frontend.frontend_manager.is_root', return_value=True), \
+                self.assertLogs(level='WARNING') as captured, redirect_stderr(output):
             manager.apply_parameters()
-        self.assertEqual(output.getvalue(), 'Warning: CertificatesApplier: CA row 1: invalid name\n')
+        self.assertEqual(output.getvalue(), '')
+        self.assertEqual(len(captured.records), 1)
+        self.assertIn('core[W0000061]', captured.records[0].getMessage())
+        self.assertEqual(captured.records[0].msg.kwargs,
+                         {'reason': 'CertificatesApplier: CA row 1: invalid name'})
         packages.apply.assert_called_once_with()
 
     def test_early_rejection_shows_only_explicitly_safe_diagnostics(self):
