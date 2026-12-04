@@ -86,6 +86,10 @@ See REGISTRY PROFILE MODE below for scope and safety constraints.
 .TP
 \fB--loglevel \fILOGLEVEL\fP
 Set logging verbosity from 0 to 5. The default is 4.
+Levels 0 and 1 select DEBUG, 2 INFO, 3 WARNING, 4 ERROR and 5 FATAL;
+each level also includes more severe messages. Expected processing failures
+use coded diagnostics without a traceback and retain a nonzero exit status
+even when filtered out. Nonfatal early-plugin warnings obey this level too.
 .TP
 \fB--force\fP
 Force GPT download.

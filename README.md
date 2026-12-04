@@ -343,6 +343,27 @@ for cache, fallback and identity-matching details.
 Plugins are automatically discovered from:
 - `/usr/lib/gpoa/plugins/` (system-wide plugins)
 
+### Diagnostics and Log Levels
+
+Core diagnostics use `timestamp|core[code]| translated message|context`;
+plugins retain their own named prefixes. Expected policy-processing failures
+use `E83` with the available Computer/User target and reason, without a Python
+traceback. Unexpected programming exceptions are not silently converted to
+successful results. Error details in structured context stay on one log line;
+an error's nonzero exit status does not depend on whether its log level is shown.
+
+For direct `gpoa` execution, `--loglevel 0`/`1` selects DEBUG, `2` INFO,
+`3` WARNING, `4` ERROR (the default), and `5` FATAL. Each level includes more
+severe messages. Nonfatal early-plugin diagnostics also use WARNING (`W61`)
+instead of unconditional plain-text output; use level `2` or `3` to see them.
+
+Direct CLI diagnostics go to stderr. D-Bus server output is forwarded unchanged
+by `gpupdate`, without a second timestamp or code. JSON worker replies, CLI
+query results such as `enabled` or backend names, and output of external tools
+or policy scripts are not rewritten as core logs. Standalone helpers initialize
+the core message catalog and stderr format at their CLI boundaries; importing
+the SDK does not reconfigure a consumer's logging handlers.
+
 ## External API (gpoa-lib)
 
 `gpoa-lib` provides a public API for applying policies without the full gpupdate stack.

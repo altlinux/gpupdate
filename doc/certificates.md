@@ -109,6 +109,11 @@ Application events use the `CertificatesApplier` prefix and the
 - WARNING `W00010`: invalid rows skipped and managed CA removals deferred.
 - ERROR `E00020` / `E00021`: policy validation / trust update failed.
 
+Warnings and the frontend's coded `W61` summary obey the configured log level;
+use direct `gpoa --loglevel 2` (INFO) or `3` (WARNING) to see them. They are no
+longer repeated as unconditional plain-text `Warning:` lines. Optional row
+rejections still do not block Packages.
+
 `desired_count` counts requested policy anchors, not all CAs trusted by the
 system. Partial results include the total `skipped_count`, whether managed
 trust changed, and a safe diagnostic for the first skipped row. Failure logs

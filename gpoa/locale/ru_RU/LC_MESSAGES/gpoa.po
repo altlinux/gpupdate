@@ -1471,3 +1471,91 @@ msgstr "Не удалось получить GPT для пользователя
 
 msgid "Unknown fatal code"
 msgstr "Неизвестный код фатальной ошибки"
+
+# Coded CLI, helper and transport diagnostics
+msgid "Policy processing failed"
+msgstr "Не удалось обработать групповые политики"
+
+msgid "Oddjob D-Bus request failed"
+msgstr "Не удалось выполнить запрос к oddjob через D-Bus"
+
+msgid "Group Policy setup failed"
+msgstr "Не удалось настроить подсистему групповых политик"
+
+msgid "Windows policy mapping to GSettings failed"
+msgstr "Не удалось отобразить политику Windows в GSettings"
+
+msgid "Invalid plugin message code"
+msgstr "Некорректный код сообщения плагина"
+
+msgid "Role creation failed"
+msgstr "Не удалось создать роль"
+
+msgid "Script execution failed"
+msgstr "Не удалось выполнить скрипт"
+
+msgid "Cannot read policy script directory"
+msgstr "Не удалось прочитать каталог скриптов групповой политики"
+
+msgid "Cannot read policy script arguments"
+msgstr "Не удалось прочитать аргументы скрипта групповой политики"
+
+msgid "Policy script runner failed"
+msgstr "Ошибка средства запуска скриптов групповой политики"
+
+msgid "Machine policy runner requires root privileges"
+msgstr "Средство запуска машинной политики требует прав root"
+
+msgid "Machine policy runner failed"
+msgstr "Ошибка средства запуска машинной политики"
+
+msgid "FreeIPA Group Policy server check failed"
+msgstr "Не удалось проверить сервер групповых политик FreeIPA"
+
+msgid "Invalid policy script runner mode"
+msgstr "Некорректный режим запуска скриптов групповой политики"
+
+msgid "Policy script action is required"
+msgstr "Не указано действие для скриптов групповой политики"
+
+msgid "Script execution summary"
+msgstr "Сводка выполнения скриптов"
+
+msgid "Script completed"
+msgstr "Скрипт выполнен"
+
+msgid "Policy process is not running"
+msgstr "Процесс применения групповых политик не запущен"
+
+msgid "Waiting for policy process"
+msgstr "Ожидание процесса применения групповых политик"
+
+msgid "Policy process finished"
+msgstr "Процесс применения групповых политик завершён"
+
+msgid "Received signal; exiting gracefully"
+msgstr "Получен сигнал; завершение работы"
+
+msgid "FreeIPA client is already configured; checking CIFS credentials"
+msgstr "Клиент FreeIPA уже настроен; проверка учётных данных CIFS"
+
+msgid "Early policy plugin reported a diagnostic"
+msgstr "Диагностика раннего плагина групповой политики"
+
+msgid "Role directory is missing; skipping roles"
+msgstr "Каталог ролей отсутствует; роли пропущены"
+
+msgid "Policy process is no longer accessible"
+msgstr "Процесс применения групповых политик больше недоступен"
+
+msgid "Using the legacy oddjob D-Bus service"
+msgstr "Используется прежнее имя службы oddjob в D-Bus"
+
+msgid "Failed to enumerate local source files"
+msgstr "Не удалось получить список локальных исходных файлов"
+
+msgid "Failed to enumerate SMB source files"
+msgstr "Не удалось получить список исходных файлов SMB"
+
+msgid "Checking oddjob D-Bus service"
+msgstr "Проверка службы oddjob в D-Bus"
