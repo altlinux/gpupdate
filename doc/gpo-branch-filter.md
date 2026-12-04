@@ -24,9 +24,9 @@ rpm -q --qf '%{NAME} %{ARCH} %{DISTTAG}\n' rpm
 ```
 
 The client does not use the network, product version or APT repositories
-to determine the branch. An invalid branch field, inconclusive RPM data
-when required, or an invalid enabled filter prevents publication of the
-new policy snapshot.
+to determine the branch. Disabled and Not Configured skip OS branch detection.
+For an enabled filter, an invalid branch field, inconclusive RPM data when
+required, or an invalid filter prevents publication of the new policy snapshot.
 
 A branch mismatch keeps the GPT in its normal cache, but excludes that part
 of the GPO from the active snapshot: registry settings, preferences and
