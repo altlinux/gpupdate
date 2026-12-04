@@ -64,6 +64,13 @@ _INFO_MESSAGES = {
     41: 'Applier timing summary',
     42: 'Per-phase timing',
     43: 'Total GPOA run time',
+    44: 'Script execution summary',
+    45: 'Script completed',
+    46: 'Policy process is not running',
+    47: 'Waiting for policy process',
+    48: 'Policy process finished',
+    49: 'Received signal; exiting gracefully',
+    50: 'FreeIPA client is already configured; checking CIFS credentials',
 }
 
 _ERROR_MESSAGES = {
@@ -148,6 +155,21 @@ _ERROR_MESSAGES = {
     80: 'FreeIPA API error',
     81: 'Error setting trust attribute for shortcut',
     82: 'Applier failed',
+    83: 'Policy processing failed',
+    84: 'Oddjob D-Bus request failed',
+    85: 'Group Policy setup failed',
+    86: 'Windows policy mapping to GSettings failed',
+    87: 'Invalid plugin message code',
+    88: 'Role creation failed',
+    89: 'Script execution failed',
+    90: 'Cannot read policy script directory',
+    91: 'Cannot read policy script arguments',
+    92: 'Policy script runner failed',
+    93: 'Machine policy runner requires root privileges',
+    94: 'Machine policy runner failed',
+    95: 'FreeIPA Group Policy server check failed',
+    96: 'Invalid policy script runner mode',
+    97: 'Policy script action is required',
 }
 
 _DEBUG_MESSAGES = {
@@ -463,6 +485,7 @@ _DEBUG_MESSAGES = {
     335: 'Domain controller selected',
     336: 'Domain controller candidate is unavailable',
     337: 'Starting automatic domain controller discovery',
+    900: 'Checking oddjob D-Bus service',
 }
 
 _WARNING_MESSAGES = {
@@ -529,6 +552,12 @@ _WARNING_MESSAGES = {
     58: 'Skipped invalid dconf section',
     59: 'Skipped invalid dconf key',
     60: 'Unsupported preference family skipped',
+    61: 'Early policy plugin reported a diagnostic',
+    62: 'Role directory is missing; skipping roles',
+    63: 'Policy process is no longer accessible',
+    902: 'Using the legacy oddjob D-Bus service',
+    3316: 'Failed to enumerate local source files',
+    3317: 'Failed to enumerate SMB source files',
 }
 
 _FATAL_MESSAGES = {
