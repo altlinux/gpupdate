@@ -163,6 +163,9 @@ the surrounding brackets. User preferences cannot modify this administrative
 input, including the User Files handler's root phase. Direct low-level writes
 to the control file are rejected; the CLI frontend owns its preparation.
 Folders cannot remove or replace the administrative control tree.
+Local destination checks treat redundant leading separators (including `//`)
+and normalized `.`/`..` spellings as the same control path. This comparison does
+not follow symlinks or change how UNC/SMB source addresses are interpreted.
 
 Before other preference operations, the frontend collects configuration
 withdrawals and active Files/INI edits, preserving Files-before-INI order.
@@ -179,6 +182,9 @@ The ordinary handlers do not apply the control edits a second time. Configuratio
 failure blocks these three handlers, including their cleanup, while independent
 handlers may finish; the CLI reports failure. Protection failures are also errors
 in legacy registry mode, and `bypassErrors` does not convert them to success.
+Files, INI and Folders also propagate withdrawal errors instead of suppressing
+them through `bypassErrors`; an absent target remains a normal no-op. Other
+preference families retain their existing cleanup error policy.
 New otherwise-unprotected home intermediates created by the privileged User
 Files phase receive the target user's numeric ownership. Existing parents and
 the home directory itself are not transferred or chmodded by that operation.

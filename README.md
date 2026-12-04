@@ -68,6 +68,15 @@ CLI entry points, backends and GPT parsers remain under `gpoa/`.
   included in `gpoa-lib`; templates are in `admx-basealt`. Native ALT CA rows and
   explicitly enabled Windows Machine Root mapping are supported. APT signing
   keys and repository availability are outside this handler's scope.
+- **Configurable secure paths**: trusted `/etc/gpupdate/secure-paths.conf` rules
+  extend built-in protection with named permission profiles and NSS ownership.
+  Computer Files/INI configuration edits are validated before other writes in the
+  same pass. Alternate local spellings such as `//etc/gpupdate/secure-paths.conf`
+  cannot bypass preflight or User restrictions; failed filesystem withdrawals
+  remain errors even with `bypassErrors`. See [secure paths](doc/secure-paths.md).
+- **Review fixes**: indirect and re-exported early factories no longer silently
+  permit Packages without running; ambiguous class allowlists fail closed before
+  import. CUPS actions match existing queue names without regard to case.
 - **Domain retrieval and speed**: preferred Samba DCs, bounded discovery,
   SID-based qualified names, failover on LDAP/SYSVOL version skew, complete
   trusted-domain lists and verified Samba/FreeIPA snapshots. Local path macros
@@ -159,8 +168,10 @@ match. A direct `rpmbuild -ba gpupdate.spec` requires the matching
 - D-Bus
 
 The SDK's `requires-python` metadata declares `>=3.9`, matching the Python 3.9
-APIs and runtime annotations used by the code. Distribution package dependencies
-and Certificates requirements are specified by `gpupdate.spec`.
+APIs and runtime annotations used by the code. SDK Python dependencies include
+`cryptography>=42`. Certificates additionally requires the system `ca-trust`
+package providing `/usr/bin/update-ca-trust`; pip does not install that helper.
+Distribution package dependencies are specified by `gpupdate.spec`.
 
 ## Usage
 
