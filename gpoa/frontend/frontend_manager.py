@@ -31,6 +31,8 @@ from util.users import (
 from gpoa_lib.applier_result import ApplierResult, ItemStatus
 from gpoa_lib.util.timing import TimedExecution
 from gpoa_lib.plugin.plugin_manager import plugin_manager
+from gpoa_lib.util.secure_paths_config import SecurePathPolicy
+from gpoa_lib.frontend.secure_paths_preflight import prepare_secure_paths
 
 from .chromium_applier import chromium_applier
 from .cifs_applier import cifs_applier, cifs_applier_user
@@ -180,6 +182,9 @@ class frontend_manager:
         self.file_cache = fs_file_cache('file_cache', self.username)
         self.results = []
         self.resource_results = []
+        # Constructors must not consume a half-updated control file. Preflight
+        # replaces this placeholder before any preference or cleanup executes.
+        self.secure_path_policy = SecurePathPolicy()
 
         self.machine_appliers = dict()
         self.user_appliers = dict()
@@ -199,14 +204,14 @@ class frontend_manager:
             elif not is_machine:
                 settings.original_resets = tuple(gsettings_resets)
 
-    def _construct(self, name, factory, *arguments):
+    def _construct(self, name, factory, *arguments, **options):
         if name in self.blocked_appliers:
             return _BlockedApplier(name, self.blocked_appliers[name])
         try:
             required = getattr(self.storage, 'handler_required', None)
             if required is not None and required(name) is False:
                 return _UnmanagedApplier(name)
-            return factory(*arguments)
+            return factory(*arguments, **options)
         except Exception as exc:
             if self._registry_view is None:
                 raise
@@ -232,13 +237,16 @@ class frontend_manager:
             log('E24', logdata)
         self.machine_appliers['cups'] = self._construct('cups', cups_applier, self.storage)
         self.machine_appliers['firewall'] = self._construct('firewall', firewall_applier, self.storage)
-        self.machine_appliers['folders'] = self._construct('folders', folder_applier, self.storage)
+        self.machine_appliers['folders'] = self._construct('folders', folder_applier, self.storage,
+                                                        secure_path_policy=self.secure_path_policy)
         self.machine_appliers['ntp'] = self._construct('ntp', ntp_applier, self.storage)
         self.machine_appliers['envvar'] = self._construct('envvar', envvar_applier, self.storage)
         self.machine_appliers['networkshare'] = self._construct('networkshare', networkshare_applier, self.storage)
         self.machine_appliers['scripts'] = self._construct('scripts', scripts_applier, self.storage)
-        self.machine_appliers['files'] = self._construct('files', file_applier, self.storage, self.file_cache)
-        self.machine_appliers['ini'] = self._construct('ini', ini_applier, self.storage)
+        self.machine_appliers['files'] = self._construct('files', file_applier, self.storage, self.file_cache,
+                                                      secure_path_policy=self.secure_path_policy)
+        self.machine_appliers['ini'] = self._construct('ini', ini_applier, self.storage,
+                                                    secure_path_policy=self.secure_path_policy)
         self.machine_appliers['kde'] = self._construct('kde', kde_applier, self.storage)
         self.machine_appliers['package'] = self._construct('package', package_applier, self.storage)
 
@@ -246,7 +254,8 @@ class frontend_manager:
         # User appliers are expected to work with user-writable
         # files and settings, mostly in $HOME.
         self.user_appliers['shortcuts'] = self._construct('shortcuts', shortcut_applier_user, self.storage, self.username)
-        self.user_appliers['folders'] = self._construct('folders', folder_applier_user, self.storage, self.username)
+        self.user_appliers['folders'] = self._construct('folders', folder_applier_user, self.storage, self.username,
+                                                     secure_path_policy=self.secure_path_policy)
         self.user_appliers['gsettings'] = self._construct('gsettings', gsettings_applier_user, self.storage, self.file_cache, self.username)
         try:
             self.user_appliers['cifs'] = self._construct('cifs', cifs_applier_user, self.storage, self.username)
@@ -257,8 +266,10 @@ class frontend_manager:
         self.user_appliers['envvar'] = self._construct('envvar', envvar_applier_user, self.storage, self.username)
         self.user_appliers['networkshare'] = self._construct('networkshare', networkshare_applier, self.storage, self.username)
         self.user_appliers['scripts'] = self._construct('scripts', scripts_applier_user, self.storage, self.username)
-        self.user_appliers['files'] = self._construct('files', file_applier_user, self.storage, self.file_cache, self.username)
-        self.user_appliers['ini'] = self._construct('ini', ini_applier_user, self.storage, self.username)
+        self.user_appliers['files'] = self._construct('files', file_applier_user, self.storage, self.file_cache, self.username,
+                                                   secure_path_policy=self.secure_path_policy)
+        self.user_appliers['ini'] = self._construct('ini', ini_applier_user, self.storage, self.username,
+                                                 secure_path_policy=self.secure_path_policy)
         self.user_appliers['kde'] = self._construct('kde', kde_applier_user, self.storage, self.username, self.file_cache)
         self.user_appliers['package'] = self._construct('package', package_applier_user, self.storage, self.username)
         self.user_appliers['cups'] = self._construct('cups', cups_applier_user, self.storage, self.username)
@@ -334,6 +345,8 @@ class frontend_manager:
                     self._collect_result(applier_name, ApplierResult.failed('package', 'Packages failed'))
                 elif applier_name == 'gsettings':
                     self._collect_result(applier_name, ApplierResult.failed('gsettings', 'Machine GSettings failed'))
+                elif applier_name in ('files', 'ini', 'folders'):
+                    self._collect_result(applier_name, ApplierResult.failed(applier_name, 'File preference failed'))
                 elif getattr(self, '_registry_view', None) is not None:
                     self._collect_result(applier_name, ApplierResult.failed(applier_name, 'Policy handler failed'))
         self._log_summary()
@@ -362,6 +375,8 @@ class frontend_manager:
                     log('E19', logdata)
                     if applier_name == 'package':
                         self._collect_result(applier_name, ApplierResult.failed('package_user', 'Packages failed'))
+                    elif applier_name in ('files', 'ini', 'folders'):
+                        self._collect_result(applier_name, ApplierResult.failed(applier_name + '_user', 'File preference failed'))
                     elif getattr(self, '_registry_view', None) is not None:
                         self._collect_result(applier_name, ApplierResult.failed(applier_name, 'Policy handler failed'))
 
@@ -411,7 +426,9 @@ class frontend_manager:
                     logdata = {'applier_name': applier_name, 'message': (
                         type(exc).__name__ if getattr(self, '_registry_view', None) is not None else str(exc))}
                     log('E11', logdata)
-                    if getattr(self, '_registry_view', None) is not None:
+                    if applier_name in ('files', 'ini', 'folders'):
+                        self._collect_result(applier_name, ApplierResult.failed(applier_name + '_user', 'File preference failed'))
+                    elif getattr(self, '_registry_view', None) is not None:
                         self._collect_result(applier_name, ApplierResult.failed(applier_name, 'Policy handler failed'))
         self._log_summary()
 
@@ -424,6 +441,21 @@ class frontend_manager:
         '''
         Decide which appliers to run.
         '''
+        appliers = self.machine_appliers if self.is_machine else self.user_appliers
+        if any(getattr(applier, 'secure_config_family', None) in ('Files', 'Inifiles', 'Folders')
+               for applier in appliers.values()):
+            try:
+                self.secure_path_policy = prepare_secure_paths(
+                    appliers, is_machine=self.is_machine,
+                    username=None if self.is_machine else self.username)
+            except Exception as exc:
+                detail = 'Secure-path configuration preparation failed: ' + type(exc).__name__
+                if not hasattr(self, 'preparation_failures'):
+                    self.preparation_failures = {}
+                self.preparation_failures['secure_paths'] = detail
+                for name in ('files', 'ini', 'folders'):
+                    if name in appliers:
+                        appliers[name] = _BlockedApplier(name, detail)
         early_results = ()
         try:
             options = ({'registry_view': self._registry_view}
@@ -463,6 +495,12 @@ class frontend_manager:
             raise ApplicationPreflightError('Packages failed')
         if any(result.name == 'user_context' and result.status == 'failed' for result in self.results):
             raise ApplicationPreflightError('User context did not return complete results')
+        file_failures = sorted({result.name for result in self.results
+                                if result.name in ('files', 'files_user', 'ini', 'ini_user',
+                                                   'folders', 'folders_user')
+                                and (result.status in ('failed', 'partial') or result.failed_count)})
+        if file_failures:
+            raise ApplicationPreflightError('File preference application failed: ' + ', '.join(file_failures))
         if getattr(self, '_registry_view', None) is not None:
             failed = sorted({result.name for result in self.results
                              if result.name in ('control', 'firefox', 'thunderbird', 'chromium',

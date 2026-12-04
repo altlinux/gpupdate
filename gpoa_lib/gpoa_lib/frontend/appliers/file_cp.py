@@ -28,6 +28,8 @@ from ...util.secure_paths import (
     , ensure_secure_directory
     , get_secure_settings
 )
+from ...util.secure_paths_config import load_secure_path_policy, is_reserved_path, SecurePathsError
+from ...util.secure_paths_io import write_secure_file, remove_secure_file
 import shutil
 from pathlib import Path
 from ...util.windows_vars import expand_windows_var
@@ -41,13 +43,16 @@ import os
 import tempfile
 
 class Files_cp:
-    def __init__(self, file_obj, file_cache, exe_check, username=None, secure_permissions=True):
+    def __init__(self, file_obj, file_cache, exe_check, username=None, secure_permissions=True,
+                 *, secure_path_policy=None):
         self.file_cache = file_cache
         self.file_obj = file_obj
         self.managed_targets = list(getattr(file_obj, 'managed_targets', []))
         file_obj.managed_targets = list(self.managed_targets)
         self.exe_check = exe_check
         self.secure_permissions = secure_permissions
+        self.secure_path_policy = (load_secure_path_policy() if secure_path_policy is None
+                                   else secure_path_policy)
         targetPath = expand_windows_var(file_obj.targetPath, username).replace('\\', '/')
         self.targetPath = check_target_path(targetPath, username)
         if not self.targetPath:
@@ -78,12 +83,15 @@ class Files_cp:
             if fromFile:
                 fromFileName = Path(fromFile).name
                 if self.isTargetPathDirectory:
-                    self._ensure_directory(targetPath)
+                    destination = hidden_target(targetPath / fromFileName, self.hidden)
                 else:
-                    self._ensure_directory(targetPath.parent)
-                    targetPath = targetPath.parent
-                    fromFileName = self.targetPath.name
-                return hidden_target(targetPath / fromFileName, self.hidden)
+                    destination = hidden_target(targetPath, self.hidden)
+                if is_reserved_path(destination):
+                    raise SecurePathsError('Secure-path configuration requires computer preflight')
+                # Resolve file identities before creating or modifying parents.
+                self._secure_file_settings(destination)
+                self._ensure_directory(destination.parent)
+                return destination
 
             else:
                 return hidden_target(targetPath, self.hidden)
@@ -112,6 +120,17 @@ class Files_cp:
             log('W15', logdata)
             raise
 
+    def _copy_protected(self, target, source, settings, *, create=False):
+        def copy_to_stream(output):
+            try:
+                UNCPath(source)
+            except NotUNCPathError:
+                with open(source, 'rb') as stream:
+                    shutil.copyfileobj(stream, output)
+            else:
+                self.file_cache.copy_to(source, output)
+        return write_secure_file(target, copy_to_stream, settings, create=create)
+
     def set_exe_file(self, targetFile, fromFile):
         if self.executable:
             return True
@@ -126,9 +145,7 @@ class Files_cp:
         if not targetFile.is_file():
             return
         if self.secure_permissions:
-            settings = secure_settings or get_secure_settings(
-                targetFile, self.username
-            )
+            settings = secure_settings or self._secure_file_settings(targetFile)
             if settings is not None:
                 apply_secure_permissions(
                     targetFile, self.username, settings=settings
@@ -147,12 +164,14 @@ class Files_cp:
 
     def _ensure_directory(self, dirpath):
         ensure_secure_directory(
-            dirpath, self.username, enabled=self.secure_permissions
+            dirpath, self.username, enabled=self.secure_permissions,
+            policy=self.secure_path_policy,
         )
 
     def _secure_file_settings(self, path):
         return (
-            get_secure_settings(path, self.username)
+            get_secure_settings(path, self.username, **(
+                {'policy': self.secure_path_policy} if self.secure_path_policy.rules else {}))
             if self.secure_permissions else None
         )
 
@@ -164,11 +183,14 @@ class Files_cp:
             try:
                 targetFile = self.get_target_file(self.targetPath, fromFile)
                 settings = self._secure_file_settings(targetFile)
+                if settings is not None:
+                    if self._copy_protected(targetFile, fromFile, settings, create=True):
+                        self._record_target(targetFile)
+                    continue
                 if targetFile and not targetFile.exists():
                     self.copy_target_file(targetFile, fromFile)
-                    if self.username:
-                        group_name = grp.getgrgid(self.pw.pw_gid).gr_name
-                        chown_home_path(targetFile, username=self.username, group=group_name)
+                    if self.username and settings is None:
+                        chown_home_path(targetFile, username=self.username, group=self.pw.pw_gid)
                     self.set_mod_file(targetFile, fromFile, settings)
                     self._record_target(targetFile)
                     logdata['File'] = targetFile
@@ -195,6 +217,11 @@ class Files_cp:
         for targetFile in list_target:
             targetFile = self.targetPath.parent.joinpath(targetFile)
             try:
+                if is_reserved_path(targetFile):
+                    raise SecurePathsError('Secure-path configuration requires computer preflight')
+                if self._secure_file_settings(targetFile) is not None:
+                    remove_secure_file(targetFile)
+                    continue
                 if targetFile.exists():
                     targetFile.unlink()
                     logdata['File'] = targetFile
@@ -213,14 +240,17 @@ class Files_cp:
             targetFile = self.get_target_file(self.targetPath, fromFile)
             settings = self._secure_file_settings(targetFile)
             try:
+                if settings is not None:
+                    self._copy_protected(targetFile, fromFile, settings)
+                    self._record_target(targetFile)
+                    continue
                 self.copy_target_file(targetFile, fromFile)
-                if self.username:
+                if self.username and settings is None:
                     # A user preference may legitimately target a system directory.
                     # Only home descendants are transferred by chown_home_path.
                     if not self.targetPath.is_dir():
                         shutil.chown(targetFile, self.username)
-                    group_name = grp.getgrgid(self.pw.pw_gid).gr_name
-                    chown_home_path(targetFile, username=self.username, group=group_name)
+                    chown_home_path(targetFile, username=self.username, group=self.pw.pw_gid)
                 self.set_mod_file(targetFile, fromFile, settings)
                 self._record_target(targetFile)
                 logdata['File'] = targetFile
@@ -248,15 +278,18 @@ class Files_cp:
         for source in self.fromPathFiles:
             target = self.get_target_file(self.targetPath, source)
             settings = self._secure_file_settings(target)
+            if settings is not None:
+                self._copy_protected(target, source, settings)
+                self._record_target(target)
+                continue
             fd, name = tempfile.mkstemp(prefix='.gpupdate-', dir=target.parent)
             os.close(fd)
             staged = Path(name)
             try:
                 self.copy_target_file(staged, source)
                 os.replace(staged, target)
-                if self.username:
-                    group = grp.getgrgid(self.pw.pw_gid).gr_name
-                    chown_home_path(target, self.username, group)
+                if self.username and settings is None:
+                    chown_home_path(target, self.username, self.pw.pw_gid)
                 self.set_mod_file(target, source, settings)
                 self._record_target(target)
             finally:

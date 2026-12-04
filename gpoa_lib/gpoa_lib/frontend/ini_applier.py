@@ -21,6 +21,8 @@ from functools import partial
 
 from ..util.logging import log
 from ..util.secure_paths import is_secure_permissions_enabled
+from ..util.secure_paths_config import CONFIG_PATH, load_secure_path_policy, is_control_path
+from ..util.windows_vars import expand_windows_var
 from .applier_frontend import applier_frontend, DualContextApplier, check_enabled
 from .appliers.ini_file import Ini_file
 from ..storage.gpp_state import GppStateManager, get_element_type_name, cleanup_inifile
@@ -66,16 +68,35 @@ def _formatting_flags_changed(storage, allow_unquoted, allow_special, write_empt
 
 
 class ini_applier(applier_frontend):
+    secure_config_family = 'Inifiles'
     __module_name = 'InifilesApplier'
     __module_experimental = False
     __module_enabled = True
 
-    def __init__(self, storage):
+    def __init__(self, storage, *, secure_path_policy=None):
         self.storage = storage
         self.inifiles_info = self.storage.get_ini()
         self.__module_enabled = check_enabled(self.storage, self.__module_name, self.__module_experimental)
         self.state_manager = GppStateManager()
         self.secure_permissions = is_secure_permissions_enabled(storage)
+        self.secure_path_policy = (load_secure_path_policy() if secure_path_policy is None
+                                   else secure_path_policy)
+        self.prepared_config_items = {}
+        self.secure_config_prepared = False
+        self.secure_config_path = CONFIG_PATH
+
+    @property
+    def enabled(self):
+        return self.__module_enabled
+
+    def _cleanup_ini(self, entry, username=None, **options):
+        path = expand_windows_var(entry.get('path', ''), username).replace('\\', '/')
+        if is_control_path(path, self.secure_config_path):
+            if not self.secure_config_prepared:
+                raise ValueError('Secure-path configuration requires computer preflight')
+            return
+        return cleanup_inifile(entry, username, secure_path_policy=self.secure_path_policy,
+                               secure_permissions=self.secure_permissions, **options)
 
     def run(self):
         items = []
@@ -89,10 +110,13 @@ class ini_applier(applier_frontend):
         # Withdrawal and active writes must use the same formatting policy.
         current_elements = [dict(ini) for ini in self.inifiles_info if not ini.disabled]
         self.state_manager.cleanup_removed('Inifiles', current_elements, partial(
-            cleanup_inifile, allow_unquoted_commas=allow_unquoted,
+            self._cleanup_ini, allow_unquoted_commas=allow_unquoted,
             allow_special_chars=allow_special, write_empty_values=write_empty_values))
         for inifile in self.inifiles_info:
             if inifile.disabled:
+                continue
+            if id(inifile) in self.prepared_config_items:
+                items.append(self.prepared_config_items[id(inifile)])
                 continue
             element_type = get_element_type_name(inifile)
             ini_dict = dict(inifile)
@@ -114,6 +138,7 @@ class ini_applier(applier_frontend):
                     skip_if_matches=not apply_once and not formatting_changed,
                     secure_permissions=self.secure_permissions,
                     write_empty_values=write_empty_values,
+                    secure_path_policy=self.secure_path_policy,
                 )
                 if apply_once and ini_file_obj and ini_file_obj.modified:
                     self.state_manager.mark_applied(ini_dict, element_type, element_obj=inifile)
@@ -142,11 +167,12 @@ class ini_applier(applier_frontend):
 
 
 class ini_applier_user(DualContextApplier):
+    secure_config_family = 'Inifiles'
     __module_name = 'InifilesApplierUser'
     __module_experimental = False
     __module_enabled = True
 
-    def __init__(self, storage, username):
+    def __init__(self, storage, username, *, secure_path_policy=None):
         self.username = username
         self.storage = storage
         self.inifiles_info = self.storage.get_ini(self.username)
@@ -157,6 +183,17 @@ class ini_applier_user(DualContextApplier):
         )
         self.state_manager = GppStateManager(username)
         self.secure_permissions = is_secure_permissions_enabled(storage)
+        self.secure_path_policy = (load_secure_path_policy() if secure_path_policy is None
+                                   else secure_path_policy)
+        self.prepared_config_items = {}
+        self.secure_config_prepared = False
+        self.secure_config_path = CONFIG_PATH
+
+    @property
+    def enabled(self):
+        return self.__module_enabled
+
+    _cleanup_ini = ini_applier._cleanup_ini
 
     def run(self):
         items = []
@@ -169,10 +206,13 @@ class ini_applier_user(DualContextApplier):
         )
         current_elements = [dict(ini) for ini in self.inifiles_info if not ini.disabled]
         self.state_manager.cleanup_removed('Inifiles', current_elements, partial(
-            cleanup_inifile, allow_unquoted_commas=allow_unquoted,
+            self._cleanup_ini, allow_unquoted_commas=allow_unquoted,
             allow_special_chars=allow_special, write_empty_values=write_empty_values))
         for inifile in self.inifiles_info:
             if inifile.disabled:
+                continue
+            if id(inifile) in self.prepared_config_items:
+                items.append(self.prepared_config_items[id(inifile)])
                 continue
             element_type = get_element_type_name(inifile)
             ini_dict = dict(inifile)
@@ -195,6 +235,7 @@ class ini_applier_user(DualContextApplier):
                     skip_if_matches=not apply_once and not formatting_changed,
                     secure_permissions=self.secure_permissions,
                     write_empty_values=write_empty_values,
+                    secure_path_policy=self.secure_path_policy,
                 )
                 if apply_once and ini_file_obj and ini_file_obj.modified:
                     self.state_manager.mark_applied(ini_dict, element_type, element_obj=inifile)

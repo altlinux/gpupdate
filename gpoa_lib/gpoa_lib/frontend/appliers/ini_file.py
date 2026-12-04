@@ -26,7 +26,9 @@ from pathlib import Path
 from ...util.windows_vars import expand_windows_var
 from ...util.util import get_homedir
 from ...util.gpoa_ini_parsing import GpoaConfigObj
-from ...util.secure_paths import apply_secure_permissions, get_secure_settings
+from ...util.secure_paths import apply_secure_permissions, get_secure_settings, resolve_secure_settings
+from ...util.secure_paths_config import load_secure_path_policy, is_reserved_path, SecurePathsError
+from ...util.secure_paths_io import read_secure_file, write_secure_file, remove_secure_file
 
 
 class Ini_file:
@@ -40,9 +42,15 @@ class Ini_file:
         skip_if_matches=False,
         secure_permissions=True,
         write_empty_values=False,
+        *,
+        secure_path_policy=None,
     ):
         path = expand_windows_var(ini_obj.path, username).replace('\\', '/')
+        if is_reserved_path(path):
+            raise SecurePathsError('Secure-path configuration requires computer preflight')
         self.path = check_path(path, username)
+        if self.path and is_reserved_path(self.path):
+            raise SecurePathsError('Secure-path configuration requires computer preflight')
         self.modified = False
         self._valid = False
         if not self.path:
@@ -60,21 +68,30 @@ class Ini_file:
         self.skip_if_matches = skip_if_matches
         self.username = username
         self.secure_permissions = secure_permissions
+        self.secure_path_policy = (load_secure_path_policy() if secure_path_policy is None
+                                   else secure_path_policy)
         self.secure_settings = (
-            get_secure_settings(self.path, username)
+            get_secure_settings(self.path, username, policy=self.secure_path_policy)
             if secure_permissions else None
         )
+        if self.secure_settings is not None:
+            self.secure_settings = resolve_secure_settings(self.secure_settings)
         try:
+            source = (read_secure_file(self.path) if self.secure_settings is not None else None)
             self.config = GpoaConfigObj(
-                str(self.path),
+                ((source or b'').splitlines(True) if self.secure_settings is not None
+                 else str(self.path)),
                 unrepr=False,
                 allow_unquoted_commas=allow_unquoted_commas,
                 allow_special_chars=allow_special_chars,
                 write_empty_values=write_empty_values,
+                **({'interpolation': False} if self.secure_settings is not None else {}),
             )
         except Exception as exc:
             logdata = {'exc': exc}
             log('D176', logdata)
+            if self.secure_settings is not None:
+                raise
             return
 
         self._valid = True
@@ -87,6 +104,19 @@ class Ini_file:
         if not self.section:
             return True
         return self.section.strip('"\'') == ''
+
+    def _write_config(self):
+        if self.secure_settings is None:
+            self.config.write()
+        else:
+            write_secure_file(self.path, lambda stream: self.config.write(outfile=stream),
+                              self.secure_settings)
+
+    def _remove_file(self):
+        if self.secure_settings is None:
+            self.path.unlink()
+        else:
+            remove_secure_file(self.path)
 
     def _value_already_matches(self):
         if self.allow_empty_sections and self._is_empty_section():
@@ -108,7 +138,7 @@ class Ini_file:
                 if (self.write_empty_values and self.value == '' and
                         self.config.empty_value_needs_normalization(section, self.key)):
                     # Normalize matching legacy entries without discarding comments.
-                    self.config.write()
+                    self._write_config()
                     self.modified = True
                 else:
                     logdata = {'path': str(self.path), 'section': self.section, 'key': self.key}
@@ -126,7 +156,7 @@ class Ini_file:
             if hasattr(self.config[self.section], 'inline_comments'):
                 self.config[self.section].inline_comments[self.key] = ''
 
-        self.config.write()
+        self._write_config()
         self.modified = True
 
     def _delete_action(self):
@@ -137,15 +167,15 @@ class Ini_file:
             if self.key:
                 if self.key in self.config:
                     self.config.pop(self.key)
-                    self.config.write()
+                    self._write_config()
                     self.modified = True
             else:
-                self.path.unlink()
+                self._remove_file()
                 self.modified = True
             return
 
         if not self.section:
-            self.path.unlink()
+            self._remove_file()
             self.modified = True
             return
         if self.section in self.config:
@@ -153,7 +183,7 @@ class Ini_file:
                 self.config.pop(self.section)
             elif self.key in self.config[self.section]:
                 self.config[self.section].pop(self.key)
-        self.config.write()
+        self._write_config()
         self.modified = True
 
     def act(self):

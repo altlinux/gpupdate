@@ -39,6 +39,9 @@ from ..util.windows_vars import expand_windows_var
 from ..util.gpoa_ini_parsing import GpoaConfigObj
 from ..util.safe_file import open_regular_file
 from ..util.preference_paths import folder_target, hidden_target, shortcut_target
+from ..util.secure_paths import get_secure_settings, resolve_secure_settings
+from ..util.secure_paths_config import is_reserved_path
+from ..util.secure_paths_io import read_secure_file, write_secure_file, remove_secure_file
 
 
 # Actions that should be skipped during cleanup
@@ -395,7 +398,8 @@ def get_element_type_name(element) -> str:
     return ELEMENT_TYPE_MAP.get(class_name, class_name)
 
 
-def cleanup_file(element: Dict, username: str = None) -> None:
+def cleanup_file(element: Dict, username: str = None, *, secure_path_policy=None,
+                 secure_permissions=True) -> None:
     target_dir = element.get('targetPath') or element.get('target')
     if not target_dir:
         return
@@ -404,6 +408,16 @@ def cleanup_file(element: Dict, username: str = None) -> None:
     target_dir = target_dir.replace('\\', '/')
 
     target_path = Path(target_dir)
+
+    def remove(path):
+        if is_reserved_path(path):
+            raise ValueError('Secure-path configuration requires computer preflight')
+        settings = (get_secure_settings(path, username, policy=secure_path_policy)
+                    if secure_permissions else None)
+        if settings is not None:
+            remove_secure_file(path)
+        else:
+            path.unlink()
 
     managed = element.get('managed_targets')
     if managed is not None:
@@ -419,7 +433,7 @@ def cleanup_file(element: Dict, username: str = None) -> None:
             if not path.is_absolute() or (path.parent != target_path if directory else path != effective):
                 raise ValueError('Managed file is outside the preference target')
             if path.is_file() or path.is_symlink():
-                path.unlink()
+                remove(path)
         return
 
     from ..frontend.appliers.folder import str2bool
@@ -436,11 +450,11 @@ def cleanup_file(element: Dict, username: str = None) -> None:
         pattern = hidden_target(Path(basename), str2bool(element.get('hidden'))).name
         for file_path in target_path.iterdir():
             if fnmatch.fnmatch(file_path.name, pattern) and (file_path.is_file() or file_path.is_symlink()):
-                file_path.unlink()
+                remove(file_path)
     else:
         target_path = hidden_target(target_path, str2bool(element.get('hidden')))
         if target_path.is_file() or target_path.is_symlink():
-            target_path.unlink()
+            remove(target_path)
 
 
 def cleanup_shortcut(element: Dict, username: str = None, *, protected=()) -> None:
@@ -519,9 +533,12 @@ def cleanup_envvar(element: Dict, username: str = None) -> None:
 
 def cleanup_inifile(element: Dict, username: str = None, *,
                     allow_unquoted_commas=False, allow_special_chars=False,
-                    write_empty_values=False) -> None:
+                    write_empty_values=False, secure_path_policy=None,
+                    secure_permissions=True) -> None:
     path = expand_windows_var(element.get('path', ''), username)
     path = Path(path.replace('\\', '/'))
+    if is_reserved_path(path):
+        raise ValueError('Secure-path configuration requires computer preflight')
 
     if not path.exists() or path.is_dir():
         return
@@ -529,8 +546,17 @@ def cleanup_inifile(element: Dict, username: str = None, *,
     section = element.get('section')
     prop = element.get('property')
 
+    settings = (get_secure_settings(path, username, policy=secure_path_policy)
+                if secure_permissions else None)
+    if settings is not None:
+        settings = resolve_secure_settings(settings)
+        source = read_secure_file(path)
+        if source is None:
+            return
+
     config = GpoaConfigObj(
-        str(path), allow_unquoted_commas=allow_unquoted_commas,
+        source.splitlines(True) if settings is not None else str(path),
+        allow_unquoted_commas=allow_unquoted_commas,
         allow_special_chars=allow_special_chars,
         write_empty_values=write_empty_values)
 
@@ -539,4 +565,7 @@ def cleanup_inifile(element: Dict, username: str = None, *,
             del config[section][prop]
             if not config[section]:
                 del config[section]
-            config.write()
+            if settings is None:
+                config.write()
+            else:
+                write_secure_file(path, lambda output: config.write(outfile=output), settings)

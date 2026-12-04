@@ -22,6 +22,7 @@ import re
 from ..util.logging import log
 from ..util.windows_vars import expand_windows_var
 from ..util.secure_paths import is_secure_permissions_enabled
+from ..util.secure_paths_config import load_secure_path_policy
 
 from .applier_frontend import applier_frontend, DualContextApplier, check_enabled
 from .appliers.folder import Folder
@@ -30,16 +31,19 @@ from ..applier_result import ApplierResult, ItemStatus, STATUS_APPLIED, STATUS_P
 
 
 class folder_applier(applier_frontend):
+    secure_config_family = 'Folders'
     __module_name = 'FoldersApplier'
     __module_experimental = False
     __module_enabled = True
 
-    def __init__(self, storage):
+    def __init__(self, storage, *, secure_path_policy=None):
         self.storage = storage
         self.folders = self.storage.get_folders()
         self.__module_enabled = check_enabled(self.storage, self.__module_name, self.__module_experimental)
         self.state_manager = GppStateManager()
         self.secure_permissions = is_secure_permissions_enabled(storage)
+        self.secure_path_policy = (load_secure_path_policy() if secure_path_policy is None
+                                   else secure_path_policy)
 
     def apply(self):
         if self.__module_enabled:
@@ -73,6 +77,7 @@ class folder_applier(applier_frontend):
                     fld = Folder(
                         directory_obj,
                         secure_permissions=self.secure_permissions,
+                        secure_path_policy=self.secure_path_policy,
                     )
                     fld.act()
                     if apply_once:
@@ -92,11 +97,12 @@ class folder_applier(applier_frontend):
             return ApplierResult.skipped('folders')
 
 class folder_applier_user(DualContextApplier):
+    secure_config_family = 'Folders'
     __module_name = 'FoldersApplierUser'
     __module_experimental = False
     __module_enabled = True
 
-    def __init__(self, storage, username):
+    def __init__(self, storage, username, *, secure_path_policy=None):
         self.storage = storage
         self.username = username
         self.folders = self.storage.get_folders(self.username)
@@ -107,6 +113,8 @@ class folder_applier_user(DualContextApplier):
         )
         self.state_manager = GppStateManager(username)
         self.secure_permissions = is_secure_permissions_enabled(storage)
+        self.secure_path_policy = (load_secure_path_policy() if secure_path_policy is None
+                                   else secure_path_policy)
 
     def run(self):
         items = []
@@ -139,6 +147,7 @@ class folder_applier_user(DualContextApplier):
                     directory_obj,
                     self.username,
                     secure_permissions=self.secure_permissions,
+                    secure_path_policy=self.secure_path_policy,
                 )
                 fld.act()
                 if apply_once:
