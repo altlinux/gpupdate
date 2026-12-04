@@ -26,6 +26,7 @@ import grp
 import pwd
 from pathlib import Path
 import stat
+import errno
 
 from .logging import log
 
@@ -138,17 +139,17 @@ SECURE_OWNERSHIP = {
 }
 
 
-def get_secure_ownership(filepath, username=None):
+def get_secure_ownership(filepath, username=None, *, policy=None):
     '''Return explicit or inherited ownership, including protected roots.'''
-    settings = get_secure_settings(filepath, username)
+    settings = get_secure_settings(filepath, username, policy=policy)
     if settings is None:
-        settings = get_secure_settings(filepath, username, directory=True)
+        settings = get_secure_settings(filepath, username, directory=True, policy=policy)
     return settings[1] if settings is not None else None
 
 
-def get_secure_dir_ownership(dirpath, username=None):
+def get_secure_dir_ownership(dirpath, username=None, *, policy=None):
     '''Return ownership from the nearest protected directory, never a file.'''
-    settings = get_secure_settings(dirpath, username, directory=True)
+    settings = get_secure_settings(dirpath, username, directory=True, policy=policy)
     return settings[1] if settings is not None else None
 
 
@@ -159,16 +160,17 @@ def _resolve_user_group(username):
         username: Username for resolution. Falls back to 'root' if None.
 
     Returns:
-        Tuple (user, group) as strings.
+        Tuple (user, group name), or the numeric primary GID when its name
+        cannot be resolved. Missing users are errors, never guessed groups.
     '''
     if username is None:
         return ('root', 'root')
+    pwent = pwd.getpwnam(username)
     try:
-        pwent = pwd.getpwnam(username)
         grent = grp.getgrgid(pwent.pw_gid)
         return (username, grent.gr_name)
     except (KeyError, OSError):
-        return (username, username)
+        return (username, pwent.pw_gid)
 
 
 SECURE_PERMISSIONS = {
@@ -257,15 +259,15 @@ GLOB_PATTERNS = {k: v for k, v in SECURE_PERMISSIONS.items() if '*' in k}
 EXACT_PATHS = {k: v for k, v in SECURE_PERMISSIONS.items() if '*' not in k}
 
 
-def get_secure_permission(filepath, username=None):
+def get_secure_permission(filepath, username=None, *, policy=None):
     '''Return the explicit file mode or the nearest directory's file mode.'''
-    settings = get_secure_settings(filepath, username)
+    settings = get_secure_settings(filepath, username, policy=policy)
     return settings[0] if settings is not None else None
 
 
-def get_secure_dir_permission(dirpath, username=None):
+def get_secure_dir_permission(dirpath, username=None, *, policy=None):
     '''Return the nearest directory mode, without consulting file patterns.'''
-    settings = get_secure_settings(dirpath, username, directory=True)
+    settings = get_secure_settings(dirpath, username, directory=True, policy=policy)
     return settings[0] if settings is not None else None
 
 
@@ -302,7 +304,15 @@ def _directory_rule(path, username):
     return None
 
 
-def get_secure_settings(path, username=None, *, directory=False):
+def get_secure_settings(path, username=None, *, directory=False, policy=None):
+    '''Prefer every built-in rule over administrative additions.'''
+    settings = _get_builtin_settings(path, username, directory=directory)
+    if settings is not None or policy is None or not path:
+        return settings
+    return policy.resolve(path, username, directory=directory)
+
+
+def _get_builtin_settings(path, username=None, *, directory=False):
     '''Resolve mode and ownership together, without inspecting descendants.
 
     File precedence is exact path, file pattern, then nearest protected
@@ -347,7 +357,7 @@ def get_secure_settings(path, username=None, *, directory=False):
 
 
 def apply_secure_permissions(
-    path, username=None, *, directory=False, settings=None
+    path, username=None, *, directory=False, settings=None, policy=None
 ):
     '''Apply one built-in rule to one managed object; return whether it changed.
 
@@ -356,7 +366,7 @@ def apply_secure_permissions(
     Errors propagate to the applier instead of reporting successful protection.
     '''
     if settings is None:
-        settings = get_secure_settings(path, username, directory=directory)
+        settings = get_secure_settings(path, username, directory=directory, policy=policy)
     if settings is None:
         return False
     path = _protected_path(path, username)
@@ -381,8 +391,8 @@ def _protect_descriptor(fd, path, settings, *, directory=False):
         raise ValueError(
             'Protected path must be an unshared regular file or directory: {}'.format(path)
         )
-    uid = pwd.getpwnam(user).pw_uid
-    gid = grp.getgrnam(group).gr_gid
+    reject_extended_acl(fd)
+    mode, (uid, gid) = resolve_secure_settings(settings)
     changed = False
     if info.st_uid != uid or info.st_gid != gid:
         os.fchown(fd, uid, gid)
@@ -395,6 +405,32 @@ def _protect_descriptor(fd, path, settings, *, directory=False):
     return changed
 
 
+def resolve_secure_settings(settings):
+    '''Resolve identity before writing; numeric NSS primary GIDs need no name.'''
+    mode, (user, group) = settings
+    uid = user if type(user) is int else pwd.getpwnam(user).pw_uid
+    gid = group if type(group) is int else grp.getgrnam(group).gr_gid
+    if (type(mode) is not int or not 0 <= mode <= 0o777 or
+            type(uid) is not int or uid < 0 or type(gid) is not int or gid < 0):
+        raise ValueError('Protected metadata requires ordinary modes and valid UID/GID')
+    if os.geteuid() != 0 and (uid != os.geteuid() or
+            gid not in set(os.getgroups()) | {os.getegid()}):
+        raise PermissionError('Current user cannot assign protected ownership')
+    return mode, (uid, gid)
+
+
+def reject_extended_acl(fd):
+    '''DAC profiles do not silently retain named ACL grants or default ACLs.'''
+    try:
+        attributes = os.listxattr(fd)
+    except OSError as exc:
+        if exc.errno in (errno.ENOTSUP, errno.EOPNOTSUPP):
+            return
+        raise
+    if any(name in attributes for name in ('system.posix_acl_access', 'system.posix_acl_default')):
+        raise ValueError('Extended POSIX ACLs are not supported by secure-path profiles')
+
+
 def _protected_path(path, username=None):
     path = Path(_expand_user_path(str(path), username))
     if not path.is_absolute() or '..' in path.parts:
@@ -403,7 +439,7 @@ def _protected_path(path, username=None):
 
 
 @contextmanager
-def _directory_descriptor(path, username=None, *, create=False):
+def _directory_descriptor(path, username=None, *, create=False, policy=None):
     path = _protected_path(path, username)
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     fd = os.open(path.anchor, flags)
@@ -418,7 +454,7 @@ def _directory_descriptor(path, username=None, *, create=False):
             except FileNotFoundError:
                 if not create:
                     raise
-                settings = get_secure_settings(current, username, directory=True)
+                settings = get_secure_settings(current, username, directory=True, policy=policy)
                 try:
                     os.mkdir(component, settings[0] if settings else 0o777,
                              dir_fd=fd)
@@ -428,9 +464,20 @@ def _directory_descriptor(path, username=None, *, create=False):
                 child = os.open(component, flags, dir_fd=fd)
             os.close(fd)
             fd = child
+            if create and created and settings is None and username and os.geteuid() == 0:
+                # The privileged User Files phase may create an unprotected
+                # intermediate .config-like directory before the protected
+                # root. Give only that new home descendant to the target user;
+                # never chown existing ancestors or the home itself.
+                account = policy.account(username) if policy is not None else pwd.getpwnam(username)
+                home = Path(account.pw_dir)
+                if home.is_absolute():
+                    home = Path('/' + '/'.join(part for part in account.pw_dir.split('/') if part))
+                if home.is_absolute() and home != Path('/') and home in current.parents:
+                    os.fchown(fd, account.pw_uid, account.pw_gid)
             if create and (created or current == path):
                 settings = settings or get_secure_settings(
-                    current, username, directory=True)
+                    current, username, directory=True, policy=policy)
                 if settings is not None:
                     _protect_descriptor(fd, current, settings, directory=True)
         yield fd
@@ -438,12 +485,12 @@ def _directory_descriptor(path, username=None, *, create=False):
         os.close(fd)
 
 
-def ensure_secure_directory(path, username=None, *, enabled=True):
+def ensure_secure_directory(path, username=None, *, enabled=True, policy=None):
     '''Create parents and protect only new directories and the target itself.'''
     if not enabled:
         Path(path).mkdir(parents=True, exist_ok=True)
         return
-    with _directory_descriptor(path, username, create=True):
+    with _directory_descriptor(path, username, create=True, policy=policy):
         pass
 
 
@@ -481,16 +528,13 @@ def _expand_user_path(path, username=None):
         Expanded path. Relative paths stay relative; symlinks and parent
         components are not resolved.
     '''
-    if '~' in path:
+    if path == '~' or path.startswith('~/'):
         if username:
-            try:
-                pwent = pwd.getpwnam(username)
-                home = pwent.pw_dir
-            except KeyError:
-                home = f'/home/{username}'
+            pwent = pwd.getpwnam(username)
+            home = pwent.pw_dir
         else:
             home = '/root'
-        path = path.replace('~', home, 1)
+        path = home + path[1:]
 
     # normpath preserves a leading //, whose dirname is itself. These are
     # local paths, not SMB source URIs; compare all redundant slashes as /.
