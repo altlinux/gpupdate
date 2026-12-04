@@ -331,13 +331,15 @@ class GppStateManager:
         })
 
     def cleanup_removed(self, element_type: str, current: List[Dict],
-                        handler) -> None:
+                        handler, *, allow_bypass_errors=True) -> None:
         '''
         Find and cleanup removed elements for a type.
 
         :param element_type: Type of element ('Files', 'Shortcuts', etc.)
         :param current: List of current element dicts (from dict(obj))
         :param handler: Callable(element_dict, username) performing cleanup
+        :param allow_bypass_errors: False when cleanup failures must reach the
+            caller, including safety checks for filesystem preferences
         '''
         removed = self.find_removed(element_type, current)
 
@@ -349,7 +351,7 @@ class GppStateManager:
                 handler(element, self.username)
             except Exception as exc:
                 uid = element.get('uid', 'unknown')
-                if element.get('bypass_errors'):
+                if allow_bypass_errors and element.get('bypass_errors'):
                     log('W47', {'uid': uid, 'exc': str(exc)})
                 else:
                     raise

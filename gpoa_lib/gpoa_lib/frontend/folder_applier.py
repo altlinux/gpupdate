@@ -50,7 +50,8 @@ class folder_applier(applier_frontend):
             log('I31')
             items = []
             current_elements = [dict(f) for f in self.folders if not f.disabled]
-            self.state_manager.cleanup_removed('Folders', current_elements, cleanup_folder)
+            self.state_manager.cleanup_removed('Folders', current_elements, cleanup_folder,
+                                               allow_bypass_errors=False)
 
             for directory_obj in self.folders:
                 if directory_obj.disabled:
@@ -119,7 +120,8 @@ class folder_applier_user(DualContextApplier):
     def run(self):
         items = []
         current_elements = [dict(f) for f in self.folders if not f.disabled]
-        self.state_manager.cleanup_removed('Folders', current_elements, cleanup_folder)
+        self.state_manager.cleanup_removed('Folders', current_elements, cleanup_folder,
+                                           allow_bypass_errors=False)
 
         for directory_obj in self.folders:
             if directory_obj.disabled:

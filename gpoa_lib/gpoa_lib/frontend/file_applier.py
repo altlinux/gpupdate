@@ -64,7 +64,8 @@ class file_applier(applier_frontend):
     def run(self):
         items = []
         current_elements = [dict(f) for f in self.files if not f.disabled]
-        self.state_manager.cleanup_removed('Files', current_elements, self._cleanup_file)
+        self.state_manager.cleanup_removed('Files', current_elements, self._cleanup_file,
+                                           allow_bypass_errors=False)
 
         for file in self.files:
             if file.disabled:
@@ -143,7 +144,8 @@ class file_applier_user(DualContextApplier):
     def run(self):
         items = []
         current_elements = [dict(f) for f in self.files if not f.disabled]
-        self.state_manager.cleanup_removed('Files', current_elements, self._cleanup_file)
+        self.state_manager.cleanup_removed('Files', current_elements, self._cleanup_file,
+                                           allow_bypass_errors=False)
 
         for file in self.files:
             if file.disabled:

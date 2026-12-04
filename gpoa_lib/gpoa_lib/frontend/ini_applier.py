@@ -111,7 +111,8 @@ class ini_applier(applier_frontend):
         current_elements = [dict(ini) for ini in self.inifiles_info if not ini.disabled]
         self.state_manager.cleanup_removed('Inifiles', current_elements, partial(
             self._cleanup_ini, allow_unquoted_commas=allow_unquoted,
-            allow_special_chars=allow_special, write_empty_values=write_empty_values))
+            allow_special_chars=allow_special, write_empty_values=write_empty_values),
+            allow_bypass_errors=False)
         for inifile in self.inifiles_info:
             if inifile.disabled:
                 continue
@@ -207,7 +208,8 @@ class ini_applier_user(DualContextApplier):
         current_elements = [dict(ini) for ini in self.inifiles_info if not ini.disabled]
         self.state_manager.cleanup_removed('Inifiles', current_elements, partial(
             self._cleanup_ini, allow_unquoted_commas=allow_unquoted,
-            allow_special_chars=allow_special, write_empty_values=write_empty_values))
+            allow_special_chars=allow_special, write_empty_values=write_empty_values),
+            allow_bypass_errors=False)
         for inifile in self.inifiles_info:
             if inifile.disabled:
                 continue
