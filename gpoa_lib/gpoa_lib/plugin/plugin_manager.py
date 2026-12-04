@@ -202,10 +202,8 @@ class plugin_manager:
         return plugins
 
     def _load_packaged_certificates(self, plugins):
-        # Packaging code with the SDK must not turn Plugins=1 into CA consent.
-        if (not self.is_machine or not self.check_enabled_plugin('CertificatesApplier') or
-                not isinstance(self.plugins_list, list) or
-                'CertificatesApplier' not in self.plugins_list):
+        # Use the same activation settings as other plugins, in Machine only.
+        if not self.is_machine or not self.check_enabled_plugin('CertificatesApplier'):
             return
         from ..handler_catalog import builtin_handlers
         spec = builtin_handlers()['certificates']
