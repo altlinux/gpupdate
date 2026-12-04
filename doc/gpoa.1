@@ -41,6 +41,12 @@ useful in case of default DC problems.
 \fB--list-backends\fP
 Show a list of available backends for applying policies.
 .TP
+\fB--check-secure-paths\fP
+Validate the trust, syntax, profiles and path boundaries of
+\fB/etc/gpupdate/secure-paths.conf\fP without retrieving or applying policy.
+An absent file means built-in protection only. Account and group names are
+resolved when their rules are used, not by this syntax check.
+.TP
 \fB--nodomain\fP
 Operate without a domain controller. Apply only local policy.
 With a domain backend this provides only partial local authority; a refresh
@@ -237,6 +243,11 @@ five-second lock wait. Different targets use separate locks. A D-Bus client
 timeout does not cancel server execution or release its lock.
 .
 .SH FILES
+\fB/etc/gpupdate/secure-paths.conf\fR extends built-in sensitive-path rules with
+fixed permission profiles and explicit service ownership. Computer Files/INI
+updates are validated and published before other file preferences. Invalid
+configuration blocks Files, INI and Folders without ordinary-permission fallback.
+.PP
 \fB/etc/gpupdate/gpupdate.ini\fR selects the backend, local-policy template and
 optional registry view.
 The default template is \fB/usr/share/local-policy/default\fR; configured
