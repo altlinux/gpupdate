@@ -110,6 +110,50 @@ class SecurePathsPreparationTests(unittest.TestCase):
                                  username='root', config_path=self.config)
         self.assertFalse(self.config.exists())
 
+    def test_file_aliases_publish_only_through_the_computer_transaction(self):
+        source = self.root / 'config-source'
+        source.write_text('[file:/etc/myservice/credentials]\nprofile=private\nowner=root\ngroup=root\n')
+        for prefix in ('/', '//', '///'):
+            with self.subTest(prefix=prefix):
+                entry = DynamicAttributes(targetPath=prefix + str(self.config).lstrip('/'),
+                    fromPath=str(source), action='R', readOnly=False, archive=False,
+                    hidden=False, suppress=False, executable=False, disabled=False,
+                    uid='config-file', apply_once=True, bypass_errors=True,
+                    policy_guid='fixture', remove_policy=False)
+                self.storage.get_files.return_value = [entry]
+                files = file_applier(self.storage, None, secure_path_policy=SecurePathPolicy())
+                before = self.config.read_bytes() if self.config.exists() else None
+                with self.assertRaises(ValueError):
+                    prepare_secure_paths({'files': files}, is_machine=False,
+                        username='root', config_path=self.config)
+                self.assertEqual(self.config.read_bytes() if self.config.exists() else None, before)
+                self.assertFalse(getattr(entry, 'applied', None))
+                policy = prepare_secure_paths({'files': files}, is_machine=True,
+                                              config_path=self.config)
+                self.assertEqual(policy.resolve('/etc/myservice/credentials'), (0o600, (0, 0)))
+                self.assertEqual(files.apply().status, 'applied')
+                self.assertTrue(entry.applied)
+
+    def test_control_aliases_keep_computer_transaction_and_user_authority(self):
+        for prefix in ('/', '//', '///'):
+            with self.subTest(prefix=prefix):
+                self.entries.clear()
+                self.add_rule()
+                for entry in self.entries:
+                    entry.path = prefix + str(self.config).lstrip('/')
+                applier = ini_applier(self.storage, secure_path_policy=SecurePathPolicy())
+                before = self.config.read_bytes() if self.config.exists() else None
+                with self.assertRaises(ValueError):
+                    prepare_secure_paths({'ini': applier}, is_machine=False,
+                        username='root', config_path=self.config)
+                self.assertEqual(self.config.read_bytes() if self.config.exists() else None, before)
+                policy = prepare_secure_paths({'ini': applier}, is_machine=True,
+                                              config_path=self.config)
+                self.assertEqual(policy.resolve('/etc/myservice/credentials'), (0o600, (0, 0)))
+                self.assertEqual(len(applier.prepared_config_items), 3)
+                self.assertEqual(applier.apply().failed_count, 0)
+                self.assertEqual(self.config.stat().st_mode & 0o7777, 0o644)
+
     def manager(self, appliers):
         manager = frontend_manager.__new__(frontend_manager)
         manager.is_machine, manager.username = True, 'fixture-host'

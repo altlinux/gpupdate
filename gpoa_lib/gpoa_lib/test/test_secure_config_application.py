@@ -130,6 +130,55 @@ profile=private
                             Ini_file(item, self.username, secure_path_policy=self.policy)
                     self.assertEqual(self.target.read_bytes(), b'[service]\ntoken=original\n')
 
+    def test_control_path_spellings_cannot_bypass_file_or_ini_guards(self):
+        self.target.parent.mkdir(parents=True)
+        original = b'[service]\ntoken=original\n'
+        spellings = (
+            str(self.target),
+            '//' + str(self.target).lstrip('/'),
+            '///' + str(self.target).lstrip('/'),
+            str(self.target.parent) + '//./' + self.target.name,
+            str(self.target.parent / '..' / self.target.parent.name / self.target.name),
+        )
+        check = SimpleNamespace(get_list_markers=lambda: [], get_list_paths=lambda: [])
+        with patch('gpoa_lib.util.secure_paths_config.CONFIG_PATH', str(self.target)):
+            for path in spellings:
+                for action in ('C', 'U', 'R', 'D'):
+                    for family in ('Files', 'INI'):
+                        with self.subTest(path=path, action=action, family=family):
+                            self.target.write_bytes(original)
+                            with self.assertRaises(ValueError):
+                                if family == 'Files':
+                                    entry = DynamicAttributes(fromPath=str(self.source),
+                                        targetPath=path, action=action, readOnly=False,
+                                        archive=False, hidden=False, suppress=False, executable=False)
+                                    Files_cp(entry, None, check, self.username,
+                                             secure_path_policy=self.policy)
+                                else:
+                                    entry = DynamicAttributes(path=path, action=action,
+                                        section='service', property='token', value='changed')
+                                    Ini_file(entry, self.username, secure_path_policy=self.policy)
+                            self.assertEqual(self.target.read_bytes(), original)
+
+    def test_control_lock_aliases_cannot_be_written_as_ordinary_preferences(self):
+        self.target.parent.mkdir(parents=True)
+        lock = self.target.with_name('.' + self.target.name + '.lock')
+        check = SimpleNamespace(get_list_markers=lambda: [], get_list_paths=lambda: [])
+        with patch('gpoa_lib.util.secure_paths_config.CONFIG_PATH', str(self.target)):
+            for prefix in ('/', '//', '///'):
+                path = prefix + str(lock).lstrip('/')
+                with self.subTest(path=path):
+                    entry = DynamicAttributes(fromPath=str(self.source), targetPath=path,
+                        action='U', readOnly=False, archive=False, hidden=False,
+                        suppress=False, executable=False)
+                    with self.assertRaises(ValueError):
+                        Files_cp(entry, None, check, self.username, secure_path_policy=self.policy)
+                    with self.assertRaises(ValueError):
+                        Ini_file(DynamicAttributes(path=path, action='U', section='lock',
+                            property='key', value='value'), self.username,
+                            secure_path_policy=self.policy)
+                    self.assertFalse(lock.exists())
+
     def test_ini_withdrawal_uses_protected_io_and_keeps_permissions(self):
         self.target.parent.mkdir(parents=True)
         self.target.write_bytes(b'[service]\ntoken=original\nkeep=yes\n')
@@ -143,13 +192,15 @@ profile=private
     def test_folder_replace_cannot_remove_the_administrative_control_tree(self):
         self.target.parent.mkdir(parents=True)
         self.target.write_bytes(b'control configuration')
-        folder = DynamicAttributes(path=str(self.target.parent), action='R',
-            delete_files=False, delete_folder=False, delete_sub_folders=False,
-            hidden_folder=False)
         with patch('gpoa_lib.util.secure_paths_config.CONFIG_PATH', str(self.target)):
-            with self.assertRaises(ValueError):
-                Folder(folder, self.username, secure_path_policy=self.policy).act()
-        self.assertEqual(self.target.read_bytes(), b'control configuration')
+            for prefix in ('/', '//', '///', '////'):
+                with self.subTest(prefix=prefix):
+                    folder = DynamicAttributes(path=prefix + str(self.target.parent).lstrip('/'),
+                        action='R', delete_files=False, delete_folder=False,
+                        delete_sub_folders=False, hidden_folder=False)
+                    with self.assertRaises(ValueError):
+                        Folder(folder, self.username, secure_path_policy=self.policy).act()
+                    self.assertEqual(self.target.read_bytes(), b'control configuration')
 
     def test_create_does_not_overwrite_a_concurrent_creator(self):
         target = self.target
