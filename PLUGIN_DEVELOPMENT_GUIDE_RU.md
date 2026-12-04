@@ -221,6 +221,11 @@ Reference проверяет только метаданные файлов; pro
 from gpoa_lib import ApplierResult, FrontendPlugin
 
 
+def N_(message):
+    """Отметить сообщение для извлечения, не переводя его заранее."""
+    return message
+
+
 class ExampleApplier(FrontendPlugin):
     """
     Пример простого плагина с логированием и работой с реестром.
@@ -247,14 +252,14 @@ class ExampleApplier(FrontendPlugin):
         self._init_plugin_log(
             message_dict={
                 'i': {  # Информационные сообщения
-                    1: "Example Applier initialized",
-                    2: "Configuration loaded"
+                    1: N_("Example Applier initialized"),
+                    2: N_("Configuration loaded")
                 },
                 'w': {  # Предупреждения
-                    10: "No configuration found in registry"
+                    10: N_("No configuration found in registry")
                 },
                 'e': {  # Ошибки
-                    20: "Failed to apply configuration"
+                    20: N_("Failed to apply configuration")
                 }
             },
             domain="example_applier"
@@ -328,20 +333,23 @@ def create_user_applier(dict_dconf_db, username=None, fs_file_cache=None, regist
 
 ### 1. Регистрация логов
 
-Плагины используют систему логирования с кодами сообщений:
+Плагины используют систему логирования с кодами сообщений. `N_()` — определённый
+выше локальный маркер модуля: он возвращает исходный идентификатор сообщения
+без перевода для последующей обработки логгером и позволяет извлечь его
+командой `xgettext --keyword=N_`.
 
 ```python
 self._init_plugin_log(
     message_dict={
         'i': {  # Информационные сообщения
-            1: "Example Applier initialized",
-            2: "Configuration loaded"
+            1: N_("Example Applier initialized"),
+            2: N_("Configuration loaded")
         },
         'w': {  # Предупреждения
-            10: "No configuration found in registry"
+            10: N_("No configuration found in registry")
         },
         'e': {  # Ошибки
-            20: "Failed to apply configuration"
+            20: N_("Failed to apply configuration")
         }
     },
     domain="example_applier"
@@ -425,14 +433,19 @@ class MyPlugin(FrontendPlugin):
 
 2. **Инициализация логгера с поддержкой переводов**:
 ```python
+def N_(message):
+    """Отметить сообщение для извлечения; логгер переводит его при выводе."""
+    return message
+
+
 self._init_plugin_log(
     message_dict={
         'i': {
-            1: "Plugin initialized",
-            2: "Configuration loaded"
+            1: N_("Plugin initialized"),
+            2: N_("Configuration loaded")
         },
         'e': {
-            10: "Configuration error"
+            10: N_("Configuration error")
         }
     },
     domain="my_plugin"  # Домен для поиска файлов перевода
@@ -447,13 +460,19 @@ self.log("I1")  # Будет показано на языке системы
 
 ### Создание файлов перевода
 
+Оставьте определение `N_()` и отмеченные шаблоны в модуле плагина. Обычные
+строковые значения словаря по умолчанию не извлекаются, а более поздний вызов
+`gettext(template)` в логгере не раскрывает эти идентификаторы для `xgettext`.
+Не переводите шаблоны внутри `N_()`: логгер выбирает перевод при выводе сообщения.
+
 1. **Извлечение строк для перевода**:
 ```bash
-# Извлечь строки из кода плагина
-xgettext -d my_plugin -o my_plugin.po my_plugin_applier.py
+# Извлечь отмеченные шаблоны без импорта или запуска плагина
+xgettext --language=Python --from-code=UTF-8 --keyword=N_ \
+    -d my_plugin -o my_plugin.po my_plugin_applier.py
 ```
 
-2. **Создание файла перевода**:
+2. **Заполнение `msgstr` в полученном каталоге** (фрагмент для русского языка):
 ```po
 # my_plugin.po
 msgid "Plugin initialized"
@@ -461,6 +480,9 @@ msgstr "Плагин инициализирован"
 
 msgid "Configuration loaded"
 msgstr "Конфигурация прочитана"
+
+msgid "Configuration error"
+msgstr "Ошибка конфигурации"
 ```
 
 3. **Компиляция переводов**:

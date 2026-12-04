@@ -216,6 +216,11 @@ explicit observation contract and checker, not an implicit claim of support.
 from gpoa_lib import ApplierResult, FrontendPlugin
 
 
+def N_(message):
+    """Mark a message for extraction without translating it yet."""
+    return message
+
+
 class ExampleApplier(FrontendPlugin):
     """
     Example simple plugin with logging and registry access.
@@ -242,14 +247,14 @@ class ExampleApplier(FrontendPlugin):
         self._init_plugin_log(
             message_dict={
                 'i': {  # Informational messages
-                    1: "Example Applier initialized",
-                    2: "Configuration loaded"
+                    1: N_("Example Applier initialized"),
+                    2: N_("Configuration loaded")
                 },
                 'w': {  # Warnings
-                    10: "No configuration found in registry"
+                    10: N_("No configuration found in registry")
                 },
                 'e': {  # Errors
-                    20: "Failed to apply configuration"
+                    20: N_("Failed to apply configuration")
                 }
             },
             domain="example_applier"
@@ -323,20 +328,22 @@ branch with validated application and a truthful structured result.
 
 ### 1. Log Registration
 
-Plugins use a logging system with message codes:
+Plugins use a logging system with message codes. `N_()` is the module-local
+identity marker defined above: it preserves the original message ID for later
+translation by the logger and lets `xgettext --keyword=N_` extract it.
 
 ```python
 self._init_plugin_log(
     message_dict={
         'i': {  # Informational messages
-            1: "Example Applier initialized",
-            2: "Configuration loaded"
+            1: N_("Example Applier initialized"),
+            2: N_("Configuration loaded")
         },
         'w': {  # Warnings
-            10: "No configuration found in registry"
+            10: N_("No configuration found in registry")
         },
         'e': {  # Errors
-            20: "Failed to apply configuration"
+            20: N_("Failed to apply configuration")
         }
     },
     domain="example_applier"
@@ -421,14 +428,19 @@ class MyPlugin(FrontendPlugin):
 
 2. **Initialize logger with translation support**:
 ```python
+def N_(message):
+    """Mark a message for extraction; the logger translates it at runtime."""
+    return message
+
+
 self._init_plugin_log(
     message_dict={
         'i': {
-            1: "Plugin initialized",
-            2: "Configuration loaded"
+            1: N_("Plugin initialized"),
+            2: N_("Configuration loaded")
         },
         'e': {
-            10: "Configuration error"
+            10: N_("Configuration error")
         }
     },
     domain="my_plugin"  # Domain for translation file lookup
@@ -443,20 +455,30 @@ self.log("I1")  # Will be displayed in system language
 
 ### Creating Translation Files
 
+Keep the `N_()` definition and marked templates in the plugin module. Plain
+dictionary literals are not extracted by default, and the logger's later
+`gettext(template)` call cannot expose those message IDs to `xgettext`.
+Do not translate templates inside `N_()`; the logger selects the translation
+when a message is emitted.
+
 1. **Extract strings for translation**:
 ```bash
-# Extract strings from plugin code
-xgettext -d my_plugin -o my_plugin.po my_plugin_applier.py
+# Extract marked templates without importing or running the plugin
+xgettext --language=Python --from-code=UTF-8 --keyword=N_ \
+    -d my_plugin -o my_plugin.po my_plugin_applier.py
 ```
 
-2. **Create translation file**:
+2. **Fill in `msgstr` values in the generated catalog** (fragment for Russian):
 ```po
 # my_plugin.po
 msgid "Plugin initialized"
-msgstr ""
+msgstr "Плагин инициализирован"
 
 msgid "Configuration loaded"
-msgstr ""
+msgstr "Конфигурация прочитана"
+
+msgid "Configuration error"
+msgstr "Ошибка конфигурации"
 ```
 
 3. **Compile translations**:
