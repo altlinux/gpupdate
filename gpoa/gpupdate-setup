@@ -21,6 +21,7 @@
 import os
 import sys
 import argparse
+import logging
 import pwd
 import re
 import subprocess
@@ -45,6 +46,7 @@ from util.paths import get_custom_policy_dir
 from frontend.appliers.ini_file import Ini_file
 from gpt.inifiles import inifile
 from gpoa_lib.util.ipa import ipaopts
+from gpoa_lib.util.logging import configure_cli_logging, log
 
 
 class Runner:
@@ -390,7 +392,7 @@ def _enable_gp(policy_name, backend_type, bootstrap, config):
             if "already configured" not in output.lower() or "already exists" in output.lower():
                 raise RuntimeError('ipa-client-samba failed ({}): {}'.format(
                     code, output.strip()))
-            print('FreeIPA client reports already configured; checking CIFS credentials')
+            log('I50')
         verify_freeipa_cifs()
 
     custom_policy_dir = get_custom_policy_dir()
@@ -520,7 +522,7 @@ def act_default_policy():
     '''
     print(get_default_policy_name())
 
-def main():
+def _run_main():
     arguments = parse_arguments()
 
     action = {
@@ -551,9 +553,15 @@ def main():
     else:
         action[arguments.action]()
 
-if __name__ == '__main__':
+def main():
+    configure_cli_logging(logging.INFO)
     try:
-        main()
+        _run_main()
     except Exception as exc:
-        print('gpupdate-setup: {}'.format(exc), file=sys.stderr)
-        sys.exit(1)
+        log('E85', {'error': str(exc)})
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
