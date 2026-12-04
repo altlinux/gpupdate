@@ -33,6 +33,14 @@ result may explicitly set `metadata['packages_ready']=False` to block Packages.
 Configuration-only plugins may instead report `configuration_ready`; neither
 field exempts Packages from refreshing authenticated APT indexes before actions.
 
+With no `PluginsList`, valid indirect and re-exported apply factories are executed
+using their module-level declarations even when inspection cannot identify a
+class name. An empty `PluginsList` disables all external early plugins. A nonempty
+class-name allowlist requires statically identifiable factory classes: an opaque
+factory fails the early phase without importing its module, rather than running a
+possibly disabled plugin or silently allowing Packages. Use a directly bound
+factory when deployment relies on `PluginsList`.
+
 An early plugin can reject individual rows without blocking Packages:
 return `status='partial'`, no `error`, no failed items, at least one skipped item
 and literal `metadata['optional_policy_skips']=True`, with no `packages_ready`

@@ -85,7 +85,8 @@ class ApplierResult:
         not include raw policy values or exception text from backends.
         ``optional_policy_skips=True`` marks a partial result containing only
         successful operations and rejected input rows, never execution errors.
-        Such a result still blocks Packages when that plugin is required.
+        This permits Packages only without an explicit ``packages_ready`` field;
+        failed operations and explicit negative readiness still block Packages.
     '''
     name: str
     status: str

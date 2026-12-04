@@ -1595,6 +1595,12 @@ The ordinary controller runs a separate `phase='before_packages'` manager
 before Packages and an `after_appliers` manager later. The default constructor
 alone does not execute early plugins such as Certificates.
 
+Without `PluginsList`, early indirect/re-exported factories use module-level
+declarations and run even without a statically identifiable class name. With a
+nonempty class allowlist, opaque factories fail the early phase before import;
+an empty allowlist disables external early plugins. See the
+[early factory contract](PLUGIN_DEVELOPMENT_GUIDE.md#execution-phases-and-packages-prerequisites).
+
 ### Methods
 
 #### `run()`
