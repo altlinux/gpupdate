@@ -22,10 +22,11 @@ import signal
 
 from .arguments import ExitCodeUpdater
 from .kerberos import destroy_owned_machine_caches
+from .logging import log
 
 
 def signal_handler(sig_number, frame):
-    print('Received signal, exiting gracefully')
+    log('I49', {'signal': sig_number})
     # Ignore extra signals
     signal.signal(sig_number, signal.SIG_IGN)
 
