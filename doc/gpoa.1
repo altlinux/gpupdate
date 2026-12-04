@@ -39,7 +39,9 @@ Specify domain controller hostname FQDN to replicate GPTs from. May be
 useful in case of default DC problems.
 .TP
 \fB--list-backends\fP
-Show a list of available backends for applying policies.
+Print \fBlocal\fP and \fBsamba\fP.
+Known limitation: this list is incomplete; the supported \fBfreeipa\fP backend
+is omitted from this output.
 .TP
 \fB--check-secure-paths\fP
 Validate the trust, syntax, profiles and path boundaries of
