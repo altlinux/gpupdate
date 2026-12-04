@@ -13,12 +13,12 @@ import os
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 import time
 
 from .config import GPConfig
 from .kerberos import machine_kinit, forget_machine_cache
+from .logging import configure_cli_logging, log
 
 
 def _destroy_cache(cache_path):
@@ -167,13 +167,14 @@ def run(command, backend, config_dir='/run'):
 
 def main(argv=None):
     args = _parse_arguments(argv)
+    configure_cli_logging()
     if os.geteuid() != 0:
-        print('gpupdate-machine-run must be executed as root', file=sys.stderr)
+        log('E93')
         return 1
 
-    config = GPConfig(args.config)
     try:
+        config = GPConfig(args.config)
         return run(args.command, config.get_backend())
     except Exception as exc:
-        print('gpupdate-machine-run: {}'.format(exc), file=sys.stderr)
+        log('E94', {'error': str(exc)})
         return 1
