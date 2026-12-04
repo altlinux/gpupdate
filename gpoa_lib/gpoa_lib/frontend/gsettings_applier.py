@@ -262,7 +262,9 @@ class gsettings_applier_user(DualContextApplier):
                 try:
                     self.gsettings.append(mapping.gsettings_schema, mapping.gsettings_key, value.data)
                 except Exception as exc:
-                    print(exc)
+                    log('E86', {'schema': mapping.gsettings_schema,
+                                'key': mapping.gsettings_key,
+                                'error_type': type(exc).__name__})
 
     def uri_fetch_helper(self, schema, path, value):
         return uri_fetch(schema, path, value, self.file_cache)
