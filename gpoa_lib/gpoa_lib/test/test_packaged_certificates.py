@@ -16,7 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-"""Packaged CA trust stays explicit, early, Machine-only and single-owner."""
+"""Packaged CA trust uses common plugin flags, stays early and Machine-only."""
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -61,7 +61,7 @@ class PackagedCertificatesTests(unittest.TestCase):
         self.assertTrue(created, created.error)
         self.assertEqual(created.data.applier.dict_dconf_db, data)
 
-    def test_old_external_entrypoint_is_not_imported_even_without_an_allowlist(self):
+    def test_old_external_entrypoint_is_not_imported_when_packaged_plugin_is_disabled(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'certificates_applier.py').write_text(
@@ -73,7 +73,7 @@ class PackagedCertificatesTests(unittest.TestCase):
                 "def create_machine_applier(*args):\n"
                 "    return CertificatesApplier(*args)\n")
             for flags, disabled in (
-                    ({'Plugins': 1}, False),
+                    ({}, False),
                     ({'Plugins': 1, 'PluginsList': []}, False),
                     ({'Plugins': 1, 'PluginsList': ['OtherPlugin']}, False),
                     ({'Plugins': 0, 'PluginsList': ['CertificatesApplier']}, False),
@@ -86,23 +86,53 @@ class PackagedCertificatesTests(unittest.TestCase):
                     self.assertTrue(manager.packages_ready)
 
     def test_enabled_packaged_factory_load_failure_blocks_packages(self):
-        flags = {'Plugins': 1, 'PluginsList': ['CertificatesApplier']}
-        with tempfile.TemporaryDirectory() as directory, \
-                patch('gpoa_lib.plugin.plugin_manager.importlib.import_module',
-                      side_effect=ImportError('missing dependency')):
-            manager = self.manager(Path(directory), flags)
-            manager.run()
-            self.assertEqual(manager.plugins, [])
-            self.assertEqual([result.status for result in manager.results], ['failed'])
-            self.assertFalse(manager.packages_ready)
+        for flags in ({'Plugins': 1},
+                      {'Plugins': 1, 'PluginsList': ['CertificatesApplier']}):
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as directory, \
+                    patch('gpoa_lib.plugin.plugin_manager.importlib.import_module',
+                          side_effect=ImportError('missing dependency')):
+                manager = self.manager(Path(directory), flags)
+                manager.run()
+                self.assertEqual(manager.plugins, [])
+                self.assertEqual([result.status for result in manager.results], ['failed'])
+                self.assertFalse(manager.packages_ready)
 
-    def test_missing_allowlist_does_not_import_packaged_dependencies(self):
-        with tempfile.TemporaryDirectory() as directory, \
-                patch('gpoa_lib.plugin.plugin_manager.importlib.import_module') as load:
-            manager = self.manager(Path(directory), {'Plugins': 1})
-            manager.run()
-            load.assert_not_called()
-            self.assertTrue(manager.packages_ready)
+    def test_packaged_activation_follows_common_plugin_settings(self):
+        for flags, disabled, machine, enabled in (
+                ({}, False, True, False),
+                ({'Plugins': 0}, False, True, False),
+                ({'Plugins': '0'}, False, True, False),
+                ({'Plugins': 1}, False, True, True),
+                ({'Plugins': '1'}, False, True, True),
+                ({'Plugins': 1, 'PluginsList': None}, False, True, True),
+                ({'Plugins': 1, 'PluginsList': 'not-a-list'}, False, True, True),
+                ({'Plugins': 1, 'PluginsList': ('OtherPlugin',)}, False, True, True),
+                ({'Plugins': 1, 'PluginsList': []}, False, True, False),
+                ({'Plugins': 1, 'PluginsList': '[]'}, False, True, False),
+                ({'Plugins': 1, 'PluginsList': ['OtherPlugin']}, False, True, False),
+                ({'Plugins': 1, 'PluginsList': ['CertificatesApplier']}, False, True, True),
+                ({'Plugins': 1}, True, True, False),
+                ({'Plugins': 1, 'PluginsList': ['CertificatesApplier']}, True, True, False),
+                ({'Plugins': 1}, False, False, False),
+                ({'Plugins': 1, 'PluginsList': ['CertificatesApplier']}, False, False, False)):
+            with self.subTest(flags=flags, disabled=disabled, machine=machine), \
+                    tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                module = SimpleNamespace(__file__=str(root / 'packaged.py'))
+                instance = object()
+                with patch('gpoa_lib.plugin.plugin_manager.importlib.import_module',
+                           return_value=module) as load, \
+                        patch.object(plugin_manager, '_instantiate_plugin',
+                                     return_value=instance) as create:
+                    manager = self.manager(root, flags, machine=machine, disabled=disabled)
+                self.assertEqual(manager.plugins, [instance] if enabled else [])
+                self.assertEqual(manager.results, [])
+                if enabled:
+                    load.assert_called_once_with('gpoa_lib.frontend_plugins.certificates_applier')
+                    create.assert_called_once_with(module, 'certificates_applier', Path(module.__file__))
+                else:
+                    load.assert_not_called()
+                    create.assert_not_called()
 
     def test_user_phase_does_not_load_or_check_packaged_machine_ca(self):
         flags = {'Plugins': 1, 'PluginsList': ['CertificatesApplier']}
@@ -150,7 +180,7 @@ class PackagedCertificatesTests(unittest.TestCase):
             return factory(data, username, fs_file_cache, anchors=fixture.store,
                            state_store=fixture.state, execution_context=execution_context)
 
-        flags = {'Plugins': 1, 'PluginsList': ['CertificatesApplier']}
+        flags = {'Plugins': 1}
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(module, 'create_machine_applier', private_factory):
             root = Path(directory)

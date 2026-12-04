@@ -57,7 +57,7 @@ root = Path('/var/lib/ca-fixture'); root.mkdir()
 bundle = root / 'bundle'; bundle.write_bytes(b'')
 anchors = AnchorStore(root / 'anchors', root / 'lock', bundle,
     lambda: bundle.write_bytes(b''.join(p.read_bytes() for p in (root / 'anchors').glob('*.crt'))))
-flags = {'Plugins': 1, 'PluginsList': ['CertificatesApplier']}
+flags = {'Plugins': 1}
 data = {'Software/BaseALT/Policies/GPUpdate': flags, BRANCH: dict([certificate('Native CA')])}
 for complete, rows in ((True, data), (False, {'Software/BaseALT/Policies/GPUpdate': flags}), (True, {'Software/BaseALT/Policies/GPUpdate': flags})):
     accepted = with_assignment_manifest(rows, source='domain' if complete else 'local', complete=complete)

@@ -129,8 +129,7 @@ class CertificatesLoggingTests(unittest.TestCase):
         from gpoa_lib.plugin.plugin_manager import plugin_manager
 
         data = {BRANCH: dict([fixtures.certificate('Machine CA')]),
-                'Software/BaseALT/Policies/GPUpdate': {
-                    'Plugins': 1, 'PluginsList': ['CertificatesApplier']}}
+                'Software/BaseALT/Policies/GPUpdate': {'Plugins': 1}}
         factory = module.create_machine_applier
 
         def private_factory(data, username=None, fs_file_cache=None):
@@ -144,9 +143,37 @@ class CertificatesLoggingTests(unittest.TestCase):
             manager.run()
         self.assertTrue(manager.packages_ready)
         text = '\n'.join(captured.output)
+        self.assertIn('CertificatesApplier[I00001]', text)
         self.assertIn('CertificatesApplier[I00002]', text)
         self.assertIn('System CA trust updated', text)
         self.assertNotIn('Unknown message', text)
+
+    def test_machine_manager_logs_skip_without_a_policy_or_allowlist(self):
+        from gpoa_lib.frontend_plugins import certificates_applier as module
+        from gpoa_lib.plugin.plugin_manager import plugin_manager
+
+        data = {'Software/BaseALT/Policies/GPUpdate': {'Plugins': 1}}
+        factory = module.create_machine_applier
+
+        def private_factory(data, username=None, fs_file_cache=None):
+            return factory(data, username, fs_file_cache, anchors=self.fixture.store,
+                           state_store=self.fixture.state)
+
+        with patch.object(module, 'create_machine_applier', private_factory), \
+                self.assertLogs(level='INFO') as captured:
+            manager = plugin_manager(True, None, phase='before_packages', plugin_dirs=[],
+                registry_view=SimpleNamespace(uid=None, get_policy_data=lambda uid=None: data))
+            manager.run()
+        self.assertTrue(manager.packages_ready)
+        self.assertEqual([(result.name, result.status) for result in manager.results],
+                         [('CertificatesApplier', 'skipped')])
+        text = '\n'.join(captured.output)
+        self.assertIn('CertificatesApplier[I00001]', text)
+        self.assertIn('CertificatesApplier[I00004]', text)
+        self.assertIn('core[I0000039]', text)
+        self.assertEqual(self.fixture.extract_count, 0)
+        self.assertFalse(self.fixture.state.path.exists())
+        self.assertEqual(list(self.fixture.anchors.iterdir()), [])
 
     def test_read_only_status_emits_no_application_logs_or_state_changes(self):
         data = {BRANCH: dict([fixtures.certificate('Read-only CA')])}

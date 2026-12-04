@@ -84,7 +84,9 @@ class PluginPhaseTests(unittest.TestCase):
         storage = Mock()
         storage.get_dictionary_from_dconf_file_db.return_value = {
             'Software/BaseALT/Policies/GPUpdate': flags or {'Plugins': 1}}
-        with patch('gpoa_lib.plugin.plugin_manager.registry_factory', return_value=storage):
+        # These fixtures exercise external discovery, not the packaged CA writer.
+        with patch('gpoa_lib.plugin.plugin_manager.registry_factory', return_value=storage), \
+                patch.object(plugin_manager, '_load_packaged_certificates'):
             return plugin_manager(True, None, phase='before_packages', plugin_dirs=(root,),
                                   plugins_disabled=disabled)
 
