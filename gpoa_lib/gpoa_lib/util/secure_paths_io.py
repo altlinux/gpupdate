@@ -1,0 +1,120 @@
+# Copyright (C) 2026 BaseALT Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Descriptor-anchored content operations for protected preference targets."""
+
+import errno
+import os
+from pathlib import Path
+import secrets
+import stat
+
+from .secure_paths import (_directory_descriptor, _protect_descriptor,
+                           resolve_secure_settings, reject_extended_acl)
+
+
+def _open_existing(parent, name):
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK |
+                     os.O_CLOEXEC, dir_fd=parent)
+    except FileNotFoundError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError('Protected destination must be an unshared regular file')
+        reject_extended_acl(fd)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def read_secure_file(path):
+    """Return checked contents, or None for an absent leaf; never follow links."""
+    path = Path(path)
+    with _directory_descriptor(path.parent) as parent:
+        fd = _open_existing(parent, path.name)
+        if fd is None:
+            return None
+        with os.fdopen(fd, 'rb') as stream:
+            return stream.read()
+
+
+def remove_secure_file(path):
+    path = Path(path)
+    try:
+        with _directory_descriptor(path.parent) as parent:
+            fd = _open_existing(parent, path.name)
+            if fd is None:
+                return False
+            try:
+                os.unlink(path.name, dir_fd=parent)
+            finally:
+                os.close(fd)
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def write_secure_file(path, writer, settings, *, create=False):
+    """Write privately, assign final metadata, then publish in the opened parent.
+
+    ``writer`` receives a binary stream, never a pathname that it could reopen
+    with weaker permissions. Create uses an exclusive link, not an overwriting
+    rename, and leaves existing content alone even if another creator wins.
+    """
+    path = Path(path)
+    settings = resolve_secure_settings(settings)
+    with _directory_descriptor(path.parent) as parent:
+        existing = _open_existing(parent, path.name)
+        label = None
+        if existing is not None:
+            try:
+                if create:
+                    _protect_descriptor(existing, path, settings)
+                    return False
+                try:
+                    label = os.getxattr(existing, 'security.selinux')
+                except OSError as exc:
+                    if exc.errno not in (errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP):
+                        raise
+            finally:
+                os.close(existing)
+        name = '.gpupdate-' + secrets.token_hex(16)
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
+                     os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=parent)
+        try:
+            with os.fdopen(fd, 'wb') as stream:
+                reject_extended_acl(stream.fileno())
+                # Do not let the caller's umask change our staging contract.
+                os.fchmod(stream.fileno(), 0o600)
+                writer(stream)
+                stream.flush()
+                if label is not None:
+                    os.setxattr(stream.fileno(), 'security.selinux', label)
+                _protect_descriptor(stream.fileno(), path, settings)
+                os.fsync(stream.fileno())
+            if create:
+                try:
+                    os.link(name, path.name, src_dir_fd=parent,
+                            dst_dir_fd=parent, follow_symlinks=False)
+                except FileExistsError:
+                    existing = _open_existing(parent, path.name)
+                    if existing is None:
+                        raise FileNotFoundError('Concurrent creator removed protected destination')
+                    try:
+                        _protect_descriptor(existing, path, settings)
+                    finally:
+                        os.close(existing)
+                    return False
+            else:
+                # This rename cannot dereference a swapped destination symlink.
+                os.replace(name, path.name, src_dir_fd=parent, dst_dir_fd=parent)
+            os.fsync(parent)
+            return True
+        finally:
+            try:
+                os.unlink(name, dir_fd=parent)
+            except FileNotFoundError:
+                pass
