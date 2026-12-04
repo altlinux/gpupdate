@@ -78,7 +78,7 @@ for section, values in (
     ('directory:~/.myapp/private', dict(profile='private')),
 ):
     for key, value in values.items():
-        entries.append(item(path=str(config), section=section, property=key,
+        entries.append(item(path='//' + str(config).lstrip('/'), section=section, property=key,
                             value=value, uid=section + ':' + key))
 files = [item(fromPath=str(source), targetPath=str(base / 'private/token')),
          item(fromPath=str(source), targetPath=str(base / 'zabbix-token'))]
@@ -96,7 +96,7 @@ assert (base / 'private').stat().st_mode & 0o7777 == 0o750
 info = (base / 'zabbix-token').stat()
 assert (info.st_uid, info.st_gid, info.st_mode & 0o7777) == (24001, 24002, 0o600), info
 assert (config.stat().st_uid, config.stat().st_gid, config.stat().st_mode & 0o7777) == (0, 0, 0o644)
-print('PASS first-pass Computer INI rules protect Files before the ordinary INI phase')
+print('PASS first-pass Computer INI // aliases protect Files before the ordinary INI phase')
 
 reader = r"""
 from pathlib import Path
@@ -216,8 +216,37 @@ if acl_tool:
 else:
     print('SKIP native ACL creation: setfacl is unavailable')
 
+history = 'Previous/Software/BaseALT/Policies/Preferences/Machine'
+for family, factory in (('Files', lambda: file_applier(Preferences(), None,
+                        secure_path_policy=policy)),
+                        ('Inifiles', lambda: ini_applier(Preferences(), secure_path_policy=policy))):
+    for link_kind in ('symlink', 'hardlink'):
+        target.unlink()
+        target.symlink_to(victim) if link_kind == 'symlink' else os.link(victim, target)
+        Dconf_registry.global_registry_dict[history] = {family: [dict(
+            uid='withdrawn', action='U', remove_policy=True, bypass_errors=True,
+            targetPath=str(target), path=str(target), section='service', property='token')]}
+        handler = factory()
+        try:
+            handler.apply()
+        except (OSError, ValueError):
+            pass
+        else:
+            raise AssertionError('bypassErrors hid protected withdrawal: ' + family + '/' + link_kind)
+        assert victim.read_bytes() == b'untouched'
+        target.unlink()
+        target.write_bytes(b'[service]\ntoken=managed\nkeep=yes\n')
+        assert handler.apply().failed_count == 0
+        if family == 'Files':
+            assert not target.exists()
+            target.write_bytes(b'recreated for next fixture')
+        else:
+            assert b'token' not in target.read_bytes() and b'keep' in target.read_bytes()
+Dconf_registry.global_registry_dict.pop(history)
+print('PASS real protected Files/INI withdrawal rejects links despite bypassErrors and retries')
+
 old = config.read_bytes()
-bad = Preferences(ini=[item(path=str(config), section='file:/etc/gpoa-secure-native/new',
+bad = Preferences(ini=[item(path='//' + str(config).lstrip('/'), section='file:/etc/gpoa-secure-native/new',
     property='profile', value='invalid-profile', apply_once=True, uid='invalid')])
 bad_handler = ini_applier(bad, secure_path_policy=policy)
 try:
