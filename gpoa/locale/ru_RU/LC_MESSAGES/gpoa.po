@@ -1562,3 +1562,6 @@ msgstr "Проверка службы oddjob в D-Bus"
 
 msgid "ALT cron ignores this target name; file deployment does not activate a job"
 msgstr "ALT cron игнорирует это имя; размещение файла не активирует задание"
+
+msgid "Files, INI and Folders skipped: secure-paths.conf validation or preparation failed"
+msgstr "Обработчики Files, INI и Folders пропущены: ошибка проверки или подготовки secure-paths.conf"

@@ -29,7 +29,7 @@ from util.users import (
 from gpoa_lib.applier_result import ApplierResult, ItemStatus
 from gpoa_lib.util.timing import TimedExecution
 from gpoa_lib.plugin.plugin_manager import plugin_manager
-from gpoa_lib.util.secure_paths_config import SecurePathPolicy
+from gpoa_lib.util.secure_paths_config import CONFIG_PATH, SecurePathPolicy
 from gpoa_lib.frontend.secure_paths_preflight import prepare_secure_paths
 
 from .chromium_applier import chromium_applier
@@ -447,7 +447,13 @@ class frontend_manager:
                     appliers, is_machine=self.is_machine,
                     username=None if self.is_machine else self.username)
             except Exception as exc:
-                detail = 'Secure-path configuration preparation failed: ' + type(exc).__name__
+                detail = ('Files, INI and Folders skipped: could not validate or prepare '
+                          + CONFIG_PATH + ': ' + type(exc).__name__)
+                log('E98', {
+                    'path': CONFIG_PATH,
+                    'context': 'computer' if self.is_machine else 'user',
+                    'error_type': type(exc).__name__,
+                })
                 if not hasattr(self, 'preparation_failures'):
                     self.preparation_failures = {}
                 self.preparation_failures['secure_paths'] = detail

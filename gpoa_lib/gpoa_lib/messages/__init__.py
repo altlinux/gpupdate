@@ -170,6 +170,7 @@ _ERROR_MESSAGES = {
     95: 'FreeIPA Group Policy server check failed',
     96: 'Invalid policy script runner mode',
     97: 'Policy script action is required',
+    98: 'Files, INI and Folders skipped: secure-paths.conf validation or preparation failed',
 }
 
 _DEBUG_MESSAGES = {
