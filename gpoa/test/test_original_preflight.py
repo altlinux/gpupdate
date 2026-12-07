@@ -27,9 +27,100 @@ from unittest.mock import Mock, patch
 
 from frontend.frontend_manager import ApplicationPreflightError, frontend_manager
 from gpoa_lib.applier_result import ApplierResult, ItemStatus
+from gpoa_lib.util.secure_paths_config import CONFIG_PATH, SecurePathPolicy, SecurePathsError
 
 
 class OriginalPreflightTests(TestCase):
+    def test_secure_path_failure_logs_skipped_handlers_in_every_context(self):
+        for machine, root in ((True, True), (False, True), (False, False)):
+            for error in (SecurePathsError('private-config-content'),
+                          PermissionError('private-config-path'),
+                          OSError('private-source-detail')):
+                with self.subTest(machine=machine, root=root, error=type(error).__name__):
+                    handlers = {name: Mock(secure_config_family=family) for name, family in (
+                        ('files', 'Files'), ('ini', 'Inifiles'), ('folders', 'Folders'))}
+                    independent = Mock()
+                    independent.apply.return_value = ApplierResult.applied('independent')
+                    independent.admin_context_apply.return_value = None
+                    independent.user_context_apply.return_value = ApplierResult.applied('independent_user')
+                    independent.state_manager.applied_markers = []
+                    manager = frontend_manager.__new__(frontend_manager)
+                    manager.is_machine, manager.username = machine, 'fixture'
+                    manager.results, manager.blocked_appliers = [], {}
+                    manager.secure_path_policy = SecurePathPolicy()
+                    original_policy = manager.secure_path_policy
+                    manager.machine_appliers = manager.user_appliers = {
+                        **handlers, 'independent': independent}
+                    with patch('frontend.frontend_manager.prepare_secure_paths', side_effect=error), \
+                            patch('frontend.frontend_manager.plugin_manager',
+                                  return_value=Mock(packages_ready=True, results=[])), \
+                            patch('frontend.frontend_manager.is_root', return_value=root), \
+                            patch('frontend.frontend_manager.with_privileges',
+                                  side_effect=lambda user, callback: callback()), \
+                            self.assertLogs(level='ERROR') as captured:
+                        with self.assertRaises(ApplicationPreflightError) as failure:
+                            manager.apply_parameters()
+                    self.assertEqual(len(captured.records), 1)
+                    record = captured.records[0]
+                    message = record.getMessage()
+                    self.assertIn('core[E0000098]', message)
+                    for family in ('Files', 'INI', 'Folders'):
+                        self.assertIn(family, message)
+                    self.assertEqual(record.msg.kwargs, {
+                        'path': CONFIG_PATH,
+                        'context': 'computer' if machine else 'user',
+                        'error_type': type(error).__name__,
+                    })
+                    self.assertNotIn('private-', message)
+                    self.assertNotIn('private-', str(failure.exception))
+                    self.assertIs(manager.secure_path_policy, original_policy)
+                    for name, handler in handlers.items():
+                        handler.apply.assert_not_called()
+                        handler.admin_context_apply.assert_not_called()
+                        handler.user_context_apply.assert_not_called()
+                        results = [result for result in manager.results if result.name == name]
+                        self.assertTrue(results)
+                        for result in results:
+                            self.assertEqual(result.status, 'failed')
+                            self.assertIs(result.metadata['blocked'], True)
+                            self.assertIn(CONFIG_PATH, result.metadata['policy_diagnostic'])
+                    method = 'apply' if machine else 'user_context_apply'
+                    getattr(independent, method).assert_called_once_with()
+
+    def test_secure_path_validation_logs_only_rejected_configurations(self):
+        valid = '[file:/etc/fixture/token]\nprofile=private\nowner=root\ngroup=root\n'
+        for text, rejected in ((None, False), (valid, False),
+                               ('[private-config-content\n', True),
+                               (valid.replace('profile=private', 'profile=private-unknown-profile'), True),
+                               (valid.replace('/etc/fixture/token', '/etc/cron.daily/fixture'), True)):
+            with self.subTest(text=text, rejected=rejected):
+                files = Mock(secure_config_family='Files', enabled=True, files=[])
+                files.state_manager.find_removed.return_value = []
+                files.apply.return_value = ApplierResult.applied('files')
+                manager = frontend_manager.__new__(frontend_manager)
+                manager.is_machine, manager.username = True, 'fixture'
+                manager.results, manager.blocked_appliers = [], {}
+                manager.machine_appliers = {'files': files}
+                with patch('gpoa_lib.frontend.secure_paths_preflight.read_secure_paths_text', return_value=text), \
+                        patch('frontend.frontend_manager.plugin_manager',
+                              return_value=Mock(packages_ready=True, results=[])), \
+                        patch('frontend.frontend_manager.is_root', return_value=True), \
+                        patch('frontend.frontend_manager.log') as log:
+                    if rejected:
+                        with self.assertRaises(ApplicationPreflightError):
+                            manager.apply_parameters()
+                    else:
+                        manager.apply_parameters()
+                errors = [call for call in log.call_args_list if call.args[0] == 'E98']
+                self.assertEqual(len(errors), 1 if rejected else 0)
+                if rejected:
+                    files.apply.assert_not_called()
+                    self.assertEqual(errors[0].args[1]['error_type'], 'SecurePathsError')
+                    self.assertNotIn('private-', str(log.call_args_list))
+                else:
+                    files.apply.assert_called_once_with()
+                    self.assertEqual(len(manager.secure_path_policy.rules), 0 if text is None else 1)
+
     def test_shortcut_dependency_preparation_failure_does_not_cancel_user_handlers(self):
         cases = ((None, {}), (False, {}),
                  (True, {'Software/BaseALT/Policies/Preferences/Machine': {'Shortcuts': 'corrupt'}}))

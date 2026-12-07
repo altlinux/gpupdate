@@ -182,7 +182,7 @@ class LoggingContractTests(unittest.TestCase):
             finally:
                 gettext.bindtextdomain('gpoa', old_directory)
                 gettext.textdomain(old_domain)
-        for code in ([f'E{number}' for number in range(83, 98)] +
+        for code in ([f'E{number}' for number in range(83, 99)] +
                      [f'I{number}' for number in range(44, 51)] +
                      ['W61', 'W62', 'W63', 'W64', 'W902', 'W3316', 'W3317', 'D900']):
             with self.subTest(code=code):
