@@ -555,6 +555,7 @@ _WARNING_MESSAGES = {
     61: 'Early policy plugin reported a diagnostic',
     62: 'Role directory is missing; skipping roles',
     63: 'Policy process is no longer accessible',
+    64: 'ALT cron ignores this target name; file deployment does not activate a job',
     902: 'Using the legacy oddjob D-Bus service',
     3316: 'Failed to enumerate local source files',
     3317: 'Failed to enumerate SMB source files',

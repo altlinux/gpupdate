@@ -42,13 +42,21 @@ class SecureDirectory:
 # such as /etc/ssh/ssh_host_rsa_key must not protect its whole parent directory.
 SECURE_DIRECTORIES = {
     '/etc/sudoers.d': SecureDirectory(0o440, 0o755, ('root', 'root')),
-    '/etc/cron.d': SecureDirectory(0o600, 0o755, ('root', 'root')),
+    '/etc/cron.d': SecureDirectory(0o600, 0o700, ('root', 'root')),
     '/var/spool/cron/crontabs': SecureDirectory(0o600, 0o700, ('root', 'root')),
     '/etc/sssd/conf.d': SecureDirectory(0o600, 0o700, ('root', 'root')),
     '/etc/ssl/private': SecureDirectory(0o600, 0o710, ('root', 'ssl-cert')),
     '/etc/pki/tls/private': SecureDirectory(0o600, 0o710, ('root', 'root')),
     '/etc/pki/CA/private': SecureDirectory(0o600, 0o710, ('root', 'root')),
 }
+
+# run-parts reads only direct children. These are not recursive executable
+# directory profiles: execution is selected when Files publishes new content.
+CRON_DIRECTORIES = (
+    '/etc/cron.hourly', '/etc/cron.daily', '/etc/cron.weekly', '/etc/cron.monthly',
+)
+CRON_TABLE_DIRECTORIES = ('/etc/cron.d',)
+CRON_TABLE_FILES = ('/etc/crontab',)
 
 _SSSD_ALT_DIRECTORY = SecureDirectory(0o640, 0o750, ('root', '_sssd'))
 SECURE_PERMS_KEY = (
@@ -271,6 +279,80 @@ def get_secure_dir_permission(dirpath, username=None, *, policy=None):
     return settings[0] if settings is not None else None
 
 
+def is_cron_job(path):
+    '''Match only direct periodic jobs, without resolving filesystem links.'''
+    path = _expand_user_path(str(path), None)
+    return (not any(part in ('.', '..') for part in path.split('/')) and
+            os.path.dirname(path) in CRON_DIRECTORIES)
+
+
+def is_cron_table(path):
+    '''Include the existing protected cron.d descendants, not user spools.'''
+    path = _expand_user_path(str(path), None)
+    return (not any(part in ('.', '..') for part in path.split('/')) and
+            (path in CRON_TABLE_FILES or any(path.startswith(root + '/')
+                                            for root in CRON_TABLE_DIRECTORIES)))
+
+
+def cron_ignores_name(path):
+    '''Reflect ALT cron/run-parts name filters without renaming policy targets.'''
+    path = _expand_user_path(str(path), None)
+    name = os.path.basename(path)
+    if os.path.dirname(path) in CRON_TABLE_DIRECTORIES:
+        return '.' in name or name.endswith('~')
+    if is_cron_job(path):
+        return name.startswith('.') or '.rpm' in name or name.endswith('~')
+    return False
+
+
+def _cron_file_settings(info, settings, *, executable=None, read_only=False, create=False):
+    '''Select execution from policy or trusted metadata, never from content names.
+
+    Create and metadata-only repairs cannot bless local content by transferring
+    ownership or granting access. A full content replacement may explicitly
+    select execution without inheriting the old inode's trust.
+    '''
+    if executable is not None and type(executable) is not bool:
+        raise ValueError('Cron execution intent must be a boolean or None')
+    _, ownership = resolve_secure_settings(settings)
+    if info is not None and (create or executable is None):
+        if ((info.st_uid, info.st_gid) != ownership or
+                info.st_mode & 0o7022):
+            raise ValueError('Untrusted cron job metadata; use explicit Files Replace '
+                             'with executable=0 or executable=1')
+    was_executable = info is not None and bool(info.st_mode & 0o111)
+    if executable is None:
+        executable = was_executable
+    mode = 0o750 if executable else 0o640
+    if read_only:
+        mode &= ~0o200
+    if create and info is not None:
+        if executable and not was_executable:
+            raise ValueError('Files Create cannot enable existing cron contents; '
+                             'use Files Replace with executable=1')
+        mode &= stat.S_IMODE(info.st_mode)
+    return mode, ownership
+
+
+def _cron_table_existing_settings(info, settings):
+    '''Do not activate an invalid local table by repairing its owner or mode.'''
+    mode, ownership = resolve_secure_settings(settings)
+    if ((info.st_uid, info.st_gid) != ownership or
+            (info.st_mode & 0o7533) != 0o400):
+        raise ValueError('Files Create cannot activate untrusted or invalid cron table contents; '
+                         'use Files Replace')
+    return mode & stat.S_IMODE(info.st_mode), ownership
+
+
+def _check_cron_parent(fd, settings):
+    '''Publishing a root job requires a private, correctly owned parent.'''
+    _, ownership = resolve_secure_settings(settings)
+    info = os.fstat(fd)
+    reject_extended_acl(fd)
+    if (info.st_uid, info.st_gid) != ownership or info.st_mode & 0o022:
+        raise ValueError('Cron job parent must have protected ownership and no group/world write')
+
+
 def _sssd_directory_rule():
     # ALT's unprivileged SSSD uses root:_sssd and 0640/0750. Recognize only
     # that safe main-config profile; do not copy arbitrary local permissions
@@ -328,6 +410,10 @@ def _get_builtin_settings(path, username=None, *, directory=False):
         return None
 
     if not directory:
+        if is_cron_job(expanded):
+            # The protected writer selects x from the Files operation, not a
+            # global profile. Other callers cannot implicitly enable a job.
+            return 0o640, ('root', 'root')
         if expanded == '/etc/sssd/sssd.conf':
             rule = _sssd_directory_rule()
             return rule.file_mode, rule.ownership
@@ -343,6 +429,8 @@ def _get_builtin_settings(path, username=None, *, directory=False):
                         _resolve_user_group(username)
                         if owner is None else owner
                     )
+    elif expanded in CRON_DIRECTORIES:
+        return 0o750, ('root', 'root')
 
     rule = _directory_rule(
         expanded if directory else os.path.dirname(expanded), username
@@ -377,6 +465,12 @@ def apply_secure_permissions(
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
         fd = os.open(path.name, flags, dir_fd=parent)
         try:
+            if is_cron_job(path):
+                _check_cron_parent(parent, settings)
+                settings = _cron_file_settings(os.fstat(fd), settings, create=True)
+            elif is_cron_table(path):
+                _check_cron_parent(parent, settings)
+                settings = _cron_table_existing_settings(os.fstat(fd), settings)
             return _protect_descriptor(fd, path, settings)
         finally:
             os.close(fd)

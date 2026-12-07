@@ -25,7 +25,9 @@ import secrets
 import stat
 
 from .secure_paths import (_directory_descriptor, _protect_descriptor,
-                           resolve_secure_settings, reject_extended_acl)
+                           resolve_secure_settings, reject_extended_acl,
+                           is_cron_job, is_cron_table, _cron_file_settings,
+                           _cron_table_existing_settings, _check_cron_parent)
 
 
 def _open_existing(parent, name):
@@ -72,22 +74,39 @@ def remove_secure_file(path):
     return True
 
 
-def write_secure_file(path, writer, settings, *, create=False):
+def _protect_existing(fd, path, settings, *, executable=None, read_only=False):
+    if is_cron_job(path):
+        settings = _cron_file_settings(os.fstat(fd), settings, executable=executable,
+                                      read_only=read_only, create=True)
+    elif is_cron_table(path):
+        settings = _cron_table_existing_settings(os.fstat(fd), settings)
+    return _protect_descriptor(fd, path, settings)
+
+
+def write_secure_file(path, writer, settings, *, create=False, executable=None, read_only=False):
     """Write privately, assign final metadata, then publish in the opened parent.
 
     ``writer`` receives a binary stream, never a pathname that it could reopen
     with weaker permissions. Create uses an exclusive link, not an overwriting
     rename, and leaves existing content alone even if another creator wins.
+    Execution and readonly intent apply only to direct periodic cron jobs.
     """
     path = Path(path)
     settings = resolve_secure_settings(settings)
+    cron_job = is_cron_job(path)
+    cron_table = is_cron_table(path)
     with _directory_descriptor(path.parent) as parent:
+        if cron_job or cron_table:
+            _check_cron_parent(parent, settings)
         existing = _open_existing(parent, path.name)
         label = None
+        info = None
         if existing is not None:
             try:
+                info = os.fstat(existing)
                 if create:
-                    _protect_descriptor(existing, path, settings)
+                    _protect_existing(existing, path, settings, executable=executable,
+                                      read_only=read_only)
                     return False
                 try:
                     label = os.getxattr(existing, 'security.selinux')
@@ -96,6 +115,8 @@ def write_secure_file(path, writer, settings, *, create=False):
                         raise
             finally:
                 os.close(existing)
+        if cron_job:
+            settings = _cron_file_settings(info, settings, executable=executable, read_only=read_only)
         name = '.gpupdate-' + secrets.token_hex(16)
         fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
                      os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=parent)
@@ -119,7 +140,8 @@ def write_secure_file(path, writer, settings, *, create=False):
                     if existing is None:
                         raise FileNotFoundError('Concurrent creator removed protected destination')
                     try:
-                        _protect_descriptor(existing, path, settings)
+                        _protect_existing(existing, path, settings, executable=executable,
+                                          read_only=read_only)
                     finally:
                         os.close(existing)
                     return False

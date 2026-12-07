@@ -27,6 +27,8 @@ from ...util.secure_paths import (
       apply_secure_permissions
     , ensure_secure_directory
     , get_secure_settings
+    , is_cron_job
+    , cron_ignores_name
 )
 from ...util.secure_paths_config import load_secure_path_policy, is_reserved_path, SecurePathsError
 from ...util.secure_paths_io import write_secure_file, remove_secure_file
@@ -65,6 +67,7 @@ class Files_cp:
         self.archive = str2bool(file_obj.archive)
         self.hidden = str2bool(file_obj.hidden)
         self.suppress = str2bool(file_obj.suppress)
+        self.executable_value = file_obj.executable
         self.executable = str2bool(file_obj.executable)
         self.username = username
         self.pw = get_user_info(username) if username else None
@@ -90,6 +93,10 @@ class Files_cp:
                     raise SecurePathsError('Secure-path configuration requires computer preflight')
                 # Resolve file identities before creating or modifying parents.
                 self._secure_file_settings(destination)
+                if self.secure_permissions and is_cron_job(destination):
+                    self._cron_execution(destination, fromFile)
+                if cron_ignores_name(destination):
+                    log('W64', {'path': str(destination)})
                 self._ensure_directory(destination.parent)
                 return destination
 
@@ -129,7 +136,22 @@ class Files_cp:
                     shutil.copyfileobj(stream, output)
             else:
                 self.file_cache.copy_to(source, output)
-        return write_secure_file(target, copy_to_stream, settings, create=create)
+        options = {}
+        if is_cron_job(target):
+            options = dict(executable=self._cron_execution(target, source), read_only=self.readOnly)
+        return write_secure_file(target, copy_to_stream, settings, create=create, **options)
+
+    def _cron_execution(self, target, source):
+        value = self.executable_value
+        if value is not None:
+            if isinstance(value, str):
+                value = value.lower()
+            if value in (True, 1, '1', 'true', 'yes'):
+                return True
+            if value in (False, 0, '0', 'false', 'no'):
+                return False
+            raise ValueError('Cron Files executable must be 0 or 1, or omitted')
+        return True if self.set_exe_file(target, source) else None
 
     def set_exe_file(self, targetFile, fromFile):
         if self.executable:

@@ -211,9 +211,9 @@ def _rule_path(path):
 
 
 def _check_builtin_conflict(kind, path):
-    from .secure_paths import SECURE_DIRECTORIES, SECURE_PERMISSIONS
+    from .secure_paths import CRON_DIRECTORIES, SECURE_DIRECTORIES, SECURE_PERMISSIONS
 
-    for root in SECURE_DIRECTORIES:
+    for root in (*SECURE_DIRECTORIES, *CRON_DIRECTORIES):
         if path == root or path.startswith(root + '/'):
             raise SecurePathsError('Path already has built-in directory protection: ' + path)
         if kind == 'directory' and root.startswith(path + '/'):
