@@ -184,7 +184,7 @@ class LoggingContractTests(unittest.TestCase):
                 gettext.textdomain(old_domain)
         for code in ([f'E{number}' for number in range(83, 98)] +
                      [f'I{number}' for number in range(44, 51)] +
-                     ['W61', 'W62', 'W63', 'W902', 'W3316', 'W3317', 'D900']):
+                     ['W61', 'W62', 'W63', 'W64', 'W902', 'W3316', 'W3317', 'D900']):
             with self.subTest(code=code):
                 message = messages.get_message(code)
                 self.assertNotIn('Unknown', message)

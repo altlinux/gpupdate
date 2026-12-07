@@ -55,7 +55,7 @@ class SecureDirectoryLookupTests(unittest.TestCase):
                 ('/etc/ssl/private/nested.key', 0o710),
                 ('/etc/pki/tls/private/nested.key/deep', 0o710),
                 ('/etc/sudoers.d/nested', 0o755),
-                ('/etc/cron.d/nested', 0o755),
+                ('/etc/cron.d/nested', 0o700),
                 ('/var/spool/cron/crontabs/nested', 0o700)):
             with self.subTest(path=path):
                 self.assertEqual(
