@@ -237,6 +237,33 @@ Use \fBman 5 secure-paths.conf\fP for the reference and
 \fBless /etc/gpupdate/secure-paths.conf\fP to inspect the actual INI file.
 Passing that configuration path to \fBman\fP treats it as manual-page markup,
 not as INI, and loses its layout.
+.SS "Cron files through Group Policy"
+Use Files preferences for crontab syntax and shell scripts. \fB/etc/crontab\fP
+and managed \fB/etc/cron.d/\fP files remain \fB0600 root:root\fP without
+execution bits; \fB/etc/cron.d\fP uses \fB0700 root:root\fP.
+.PP
+The named hourly, daily, weekly and monthly cron directories use
+\fB0750 root:root\fP. Only their direct file children are periodic jobs.
+For those files, XML \fBexecutable="1"\fP selects \fB0750\fP and
+\fBexecutable="0"\fP selects \fB0640\fP, always \fBroot:root\fP.
+\fBreadOnly="1"\fP selects \fB0550\fP or \fB0440\fP respectively.
+An explicit zero overrides machine execution markers. If omitted, matching
+machine markers still apply; otherwise new jobs are nonexecutable and
+replacement preserves execution only from trusted existing metadata.
+.PP
+Files Create cannot enable existing periodic content or activate an invalid
+local cron table by repairing its ownership or permissions. It fails instead;
+use explicit Files Replace to publish the intended content. Trusted existing
+Create targets can only have permissions removed. Update and Replace use
+private atomic publication. No job is executed as part of applying these rules.
+.PP
+Do not add overlapping periodic cron rules to \fBsecure-paths.conf\fP;
+validate older additions before upgrading. No new executable data profiles,
+spool management or package-permission restoration is involved.
+ALT cron/run-parts name filters differ: \fBjob.sh\fP is permitted by run-parts
+but ignored in \fB/etc/cron.d\fP. Warning \fBW64\fP reports ignored target
+names without renaming them. See \fBsecure-paths.conf\fP(5) and the
+secure-path guide for trust requirements and complete Files XML examples.
 .
 .SH "REGISTRY PROFILE MODE"
 Profile mode is the default. It may also be stated explicitly:

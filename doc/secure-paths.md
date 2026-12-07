@@ -24,7 +24,7 @@ The built-in protected roots are:
 | Directory | File mode | Directory mode | Owner and group |
 | --- | --- | --- | --- |
 | `/etc/sudoers.d` | `0440` | `0755` | `root:root` |
-| `/etc/cron.d` | `0600` | `0755` | `root:root` |
+| `/etc/cron.d` | `0600` | `0700` | `root:root` |
 | `/var/spool/cron/crontabs` | `0600` | `0700` | `root:root` |
 | `/etc/sssd/conf.d` | `0600` | `0700` | `root:root` |
 | `/etc/ssl/private` | `0600` | `0710` | `root:ssl-cert` |
@@ -44,11 +44,121 @@ The selected profile applies to both the main configuration and the
 `conf.d` tree. It is captured before a managed file is overwritten or
 replaced, so replacement cannot accidentally reset the main config's group.
 
+## Cron jobs deployed through Files
+
+Cron tables and executable periodic jobs have different built-in rules. These
+rules protect objects reached by policy; they do not restore package metadata,
+scan installed jobs, restart cron or execute a job during policy application.
+The directory modes and name diagnostics below follow ALT's cron/run-parts.
+
+- `/etc/crontab` and managed `/etc/cron.d/` files remain `0600 root:root`, even
+  if a Files element requests execution. `/etc/cron.d` uses `0700 root:root`.
+- `/etc/cron.hourly`, `/etc/cron.daily`, `/etc/cron.weekly` and
+  `/etc/cron.monthly` use `0750 root:root` for the named directories only.
+  Their direct regular-file children are protected periodic jobs. This is not
+  recursive executable-directory inheritance: nested trees and sibling names
+  do not become cron jobs.
+- Local additions under those periodic roots are rejected conservatively.
+  Remove any such older additions before deploying this version and validate
+  the candidate with the new `gpoa --check-secure-paths`. No executable profile
+  needs to be added to `secure-paths.conf`.
+
+For periodic Files jobs, the existing XML `executable` attribute selects a
+bounded mode, not arbitrary chmod bits:
+
+| Execution | Normal | `readOnly=1` | Ownership |
+| --- | --- | --- | --- |
+| `executable=1` | `0750` | `0550` | `root:root` |
+| `executable=0` | `0640` | `0440` | `root:root` |
+
+An explicit `0` overrides machine `ExtensionMarker`/`MarkerUsagePath` matching.
+If the attribute is absent, a matching machine marker can still request
+execution. Otherwise a new file is nonexecutable, and a replacement preserves
+only the execution state of a single-linked `root:root` file without special
+bits or group/world write. Unsafe existing metadata requires an explicit
+execution choice and full Files replacement; an executable bit by itself is
+not proof that local content is trusted. The filename or directory alone does
+not grant execution, including for `000anacron`.
+
+Files `Create` never overwrites existing content and cannot activate it by
+adding execution or repairing untrusted ownership. Existing periodic files must
+already have trusted metadata; only permission removal is allowed. Existing
+cron tables must already meet ALT cron's owner/read/nonexecution requirements
+before their permissions can be tightened. An incompatible target, including a
+concurrent creator's target, fails without changing its contents or metadata;
+use explicit Files `Replace` to publish the intended policy content instead.
+Apply-once receipts are not advanced on failure. `Update` and `Replace` publish
+new content through the private descriptor-anchored writer, never by truncating
+the old inode. A source acquisition failure retains the old file.
+
+The same system ownership applies to privileged User Files operations; a
+system cron job is not transferred to the target user. Folders do not repair
+or enable sibling jobs. INI has no execution switch and cannot turn an
+existing nonexecutable periodic file into an executable one; use Files, not
+an INI editor, for shell scripts and crontab syntax.
+
+### Examples
+
+Deploy a periodic script from a trusted policy source, explicitly enabling it:
+
+```xml
+<Files>
+  <File uid="cron-maintenance">
+    <Properties action="R"
+                fromPath="\\files.example.org\SYSVOL\example.org\scripts\maintenance"
+                targetPath="/etc/cron.monthly/company-maintenance"
+                executable="1" />
+  </File>
+</Files>
+```
+
+Deploy a system table, not an executable script. Its source contains crontab
+lines with the user field, for example
+`15 3 * * * root /usr/local/sbin/company-maintenance`:
+
+```xml
+<Files>
+  <File uid="cron-table">
+    <Properties action="R"
+                fromPath="\\files.example.org\SYSVOL\example.org\config\company-job"
+                targetPath="/etc/cron.d/company-job"
+                executable="0" />
+  </File>
+</Files>
+```
+
+Explicitly deploy a disabled version of a periodic script without deleting it:
+
+```xml
+<Files>
+  <File uid="cron-maintenance">
+    <Properties action="U"
+                fromPath="\\files.example.org\SYSVOL\example.org\scripts\maintenance"
+                targetPath="/etc/cron.monthly/company-maintenance"
+                executable="0" />
+  </File>
+</Files>
+```
+
+ALT cron ignores `/etc/cron.d` basenames containing a dot or ending in `~`.
+ALT run-parts permits `job.sh` in periodic directories but ignores dotfiles,
+names containing `.rpm` and names ending in `~`. A `.disabled` suffix does
+**not** disable an executable periodic job. Files logs warning `W64` for
+ignored names without renaming them; successful copying does not prove that
+the scheduler will run the job. A visible executable job may run as soon as
+the scheduler reaches it, so publication must happen only after the complete
+content and final metadata are ready.
+
+No new rules manage ALT's user spool, at queue, sockets, PID/lock files,
+control modes, or anacron timestamps. Public sensitive-data profiles remain
+nonexecutable and do not gain special bits.
+
 ## Application boundaries
 
-Files, INI files and folder preferences use the same rules. Existing protected
-files reached by a Files `Create` action have their permissions corrected
-without replacing their content. An INI value that already matches does not
+Files, INI files and folder preferences use the same protection. Existing
+protected data files reached by Files `Create` can have permissions corrected
+without replacing content; cron has the stricter activation checks above.
+An INI value that already matches does not
 prevent correcting its file permissions. Newly created intermediate directories
 also receive their directory rule.
 
@@ -180,8 +290,11 @@ The resulting detached policy is shared by Files, INI and Folders, including the
 forked user phase. New rules therefore protect files deployed in the same pass.
 The ordinary handlers do not apply the control edits a second time. Configuration
 failure blocks these three handlers, including their cleanup, while independent
-handlers may finish; the CLI reports failure. Protection failures are also errors
-in legacy registry mode, and `bypassErrors` does not convert them to success.
+handlers may finish; the CLI reports failure. An ERROR diagnostic (`E98`) names
+the skipped handlers and records the configuration path, computer/user context
+and exception type without logging configuration contents or raw exception text.
+Protection failures are also errors in legacy registry mode, and `bypassErrors`
+does not convert them to success.
 Files, INI and Folders also propagate withdrawal errors instead of suppressing
 them through `bypassErrors`; an absent target remains a normal no-op. Other
 preference families retain their existing cleanup error policy.

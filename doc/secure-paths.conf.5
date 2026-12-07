@@ -109,6 +109,41 @@ exact-file rule cannot override a built-in file pattern or protected directory.
 Among additions, an exact file rule takes precedence for that file; otherwise
 the nearest matching directory rule is used. Section order does not change
 this priority. A file/directory type mismatch is an error.
+.SH BUILT-IN CRON RULES
+Periodic cron paths have built-in protection, not an executable profile in
+this configuration. Do not add overlapping rules for \fB/etc/cron.hourly\fP,
+\fB/etc/cron.daily\fP, \fB/etc/cron.weekly\fP or \fB/etc/cron.monthly\fP.
+Older additions under those roots must be removed before deploying the new
+rules. The named directories use \fB0750 root:root\fP; only their direct
+file children are treated as periodic jobs, without recursive chmod.
+.PP
+For Files deployment, XML \fBexecutable="1"\fP selects \fB0750\fP,
+and \fBexecutable="0"\fP selects \fB0640\fP, with ownership \fBroot:root\fP.
+\fBreadOnly="1"\fP selects \fB0550\fP or \fB0440\fP respectively.
+An explicit zero overrides machine execution markers. When omitted, matching
+machine markers still apply; otherwise new files are nonexecutable and
+replacement preserves execution only from trusted existing metadata.
+Trust requires matching ownership, no special bits or group/world write,
+and the ordinary descriptor/link/ACL checks. No filename alone grants execution.
+.PP
+Files Create does not overwrite existing content or grant it new access.
+An existing disabled job cannot be enabled by Create, and untrusted ownership
+cannot be repaired into a root job. An invalid existing cron table cannot be
+activated by metadata repair either. These cases fail with a request for
+explicit Files Replace. Concurrent Create winners receive the same checks.
+.PP
+System tables \fB/etc/crontab\fP and managed \fB/etc/cron.d/\fP files stay
+\fB0600 root:root\fP regardless of execution requests; \fB/etc/cron.d\fP
+uses \fB0700 root:root\fP, matching ALT. Folders do not change unrelated
+jobs, and INI cannot grant periodic-file execution. Use Files for shell scripts
+and crontab syntax. User Files keeps system cron ownership too.
+No job is executed during policy application, and no new rules manage user
+spools, at queues, timestamps, control binaries or runtime files.
+.PP
+ALT cron ignores dots in \fB/etc/cron.d\fP basenames. ALT run-parts permits
+\fBjob.sh\fP but ignores dotfiles, names containing \fB.rpm\fP and names
+ending in \fB~\fP. A \fB.disabled\fP suffix alone does not disable a job.
+Files warning \fBW64\fP identifies ignored names without renaming them.
 .SH TRUST AND LIMITS
 The configuration must be a regular, root-owned file with a single hard link,
 not writable by group or others. Every parent directory must also be root-owned
@@ -179,8 +214,11 @@ An explicit Computer Files Replace can repair syntactically invalid but trusted
 input; root must repair unsafe ownership or parent directories separately.
 .PP
 Configuration failure blocks Files, INI and Folders, including their cleanup;
-independent handlers may still finish, but the CLI reports failure. Protection
-failures remain errors in legacy registry mode and are not suppressed by
+independent handlers may still finish, but the CLI reports failure. An ERROR
+diagnostic (\fBE98\fP) names the skipped handlers and records the configuration
+path, computer/user context and exception type, without configuration contents
+or raw exception text. Protection failures remain errors in legacy registry
+mode and are not suppressed by
 \fBbypassErrors\fP.
 .SH APPLICATION BOUNDARIES
 Only objects reached by active preference operations are processed. Existing
@@ -188,6 +226,9 @@ Files Create targets and matching INI values can have their permissions
 corrected without replacing content. Skipped or disabled preferences do not
 repair a tree. Removing a preference or a local rule does not roll back modes
 or ownership.
+.PP
+Cron targets additionally obey the activation checks in BUILT-IN CRON RULES;
+Create or a metadata-only operation cannot make unsafe existing content runnable.
 .PP
 Protected writes reject destination symlinks, shared regular-file inodes and
 extended POSIX access/default ACLs. Profiles do not configure SELinux labels,
