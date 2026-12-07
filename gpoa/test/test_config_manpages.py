@@ -26,6 +26,7 @@ from unittest.mock import patch
 
 from gpoa_lib.util.config import GPConfig
 from gpoa_lib.util.secure_paths_config import PROFILES, SecurePathPolicy
+from gpt.files import read_files
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -43,6 +44,23 @@ def ini_examples(path):
 
 
 class ConfigurationManpageTests(unittest.TestCase):
+    def test_cron_guide_xml_uses_explicit_files_execution_intent(self):
+        guide = (ROOT / 'doc/secure-paths.md').read_text()
+        examples = re.findall(r'^```xml\n(.*?)^```$', guide, re.M | re.S)
+        expected = [('/etc/cron.monthly/company-maintenance', 'R', '1'),
+                    ('/etc/cron.d/company-job', 'R', '0'),
+                    ('/etc/cron.monthly/company-maintenance', 'U', '0')]
+        self.assertEqual(len(examples), len(expected))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'Files.xml'
+            for xml, (target, action, execution) in zip(examples, expected):
+                with self.subTest(target=target, execution=execution):
+                    path.write_text(xml)
+                    entry, = read_files(path)
+                    self.assertEqual(entry.targetPath, target)
+                    self.assertEqual(entry.action, action)
+                    self.assertEqual(entry.executable, execution)
+
     def test_both_profile_tables_match_every_runtime_profile(self):
         for name in ('gpoa.1', 'secure-paths.conf.5'):
             with self.subTest(manpage=name):
