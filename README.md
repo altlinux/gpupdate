@@ -31,7 +31,8 @@ and the standalone `gpoa-lib` Python library, developed by the ALT Linux team.
 
 Install matching versions of `gpupdate` and `gpoa-lib` from ALT repositories.
 Install only `gpoa-lib` for standalone SDK use. Current sources require Python
-3.9 or later; RPM dependencies are defined in [gpupdate.spec](gpupdate.spec).
+3.9 or later; RPM dependencies are defined in
+[gpupdate.spec](https://github.com/altlinux/gpupdate/blob/master/gpupdate.spec).
 Domain use requires a configured Samba or FreeIPA client: installing gpupdate
 does not join a domain or configure the authentication provider.
 
@@ -43,8 +44,9 @@ cd gpupdate
 gear-rpm -ba
 ```
 
-Gear archives the selected Git tree using [.gear/rules](.gear/rules); ordinary
-builds exclude uncommitted changes. Use matching spec and SDK versions.
+Gear archives the selected Git tree using
+[.gear/rules](https://github.com/altlinux/gpupdate/blob/master/.gear/rules).
+Ordinary builds exclude uncommitted changes. Use matching spec and SDK versions.
 Certificates also needs the system `ca-trust` helper, not just pip dependencies.
 
 ## Usage
