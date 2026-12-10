@@ -76,12 +76,16 @@ class WindowsVarExpander:
         if '%' not in text:
             return text
 
-        include_user_sid = any(match.group(1).upper() == 'LDAPUSERSID'
-                               for match in cls._PATTERN.finditer(text))
-        include_domain = include_user_sid or any(
-            match.group(1).upper() == 'DOMAINNAME' for match in cls._PATTERN.finditer(text))
+        requested = {match.group(1).upper() for match in cls._PATTERN.finditer(text)}
+        include_user_sid = 'LDAPUSERSID' in requested
+        include_domain = include_user_sid or 'DOMAINNAME' in requested
         variables = cls._build_map(username, include_user_sid=include_user_sid,
                                    include_domain=include_domain)
+        if 'DESKTOPDIR' in requested:
+            # XDG may initialize a first-login profile. Ordinary path macros
+            # must not trigger it or add its result to the common path cache.
+            desktop = xdg_get_desktop(username, variables['HOME'])
+            variables = dict(variables, DESKTOPDIR=desktop if desktop.endswith('/') else desktop + '/')
         unknown = []
 
         def _replace(match: re.Match) -> str:
@@ -109,7 +113,6 @@ class WindowsVarExpander:
             appdata      = '/etc/skel'
             localappdata = '/etc/skel'
 
-        desktop = xdg_get_desktop(username, homedir)
         tmp     = os.path.join(tempfile.gettempdir(), username) if username else tempfile.gettempdir()
 
         info   = get_kerberos_identity() if include_domain else {}
@@ -126,7 +129,6 @@ class WindowsVarExpander:
             'SYSTEMROOT':        '/',
             'SYSTEMDRIVE':       '/',
             'WINDIR':            '/',
-            'DESKTOPDIR':        desktop,
             'STARTMENUDIR':      start_menu,
             'APPDATA':           appdata,
             'LOCALAPPDATA':      localappdata,
