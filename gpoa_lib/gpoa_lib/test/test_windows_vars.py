@@ -98,6 +98,59 @@ class WindowsComputerNameTests(unittest.TestCase):
                 self.assertEqual(get_machine_name(), account_name)
 
 
+class WindowsDesktopDemandTests(unittest.TestCase):
+    def setUp(self):
+        WindowsVarExpander.clear_cache()
+        self.addCleanup(WindowsVarExpander.clear_cache)
+        for target, value in (
+                ('get_homedir', '/fixture/home'),
+                ('get_machine_name', 'CLIENT42$'),
+                ('get_kerberos_identity', {'dns_domain': 'example.test'}),
+                ('xdg_get_desktop', '/fixture/My Desktop')):
+            replacement = patch('gpoa_lib.util.windows_vars.' + target, return_value=value)
+            mocked = replacement.start()
+            self.addCleanup(replacement.stop)
+            if target == 'xdg_get_desktop':
+                self.desktop = mocked
+
+    def test_ordinary_macros_do_not_resolve_or_initialize_desktop(self):
+        for username in (None, 'fixture-user'):
+            for text in ('%HOME%', '%USERPROFILE%', '%APPDATA%', '%USERNAME%',
+                         '%TEMP%', '%COMPUTERNAME%', '%DOMAINNAME%', '%UNKNOWN%',
+                         '%DesktopDir_SUFFIX%', '%DesktopDir', 'literal text'):
+                with self.subTest(username=username, text=text):
+                    WindowsVarExpander.clear_cache()
+                    self.desktop.reset_mock()
+                    expand_windows_var(text, username)
+                    self.desktop.assert_not_called()
+
+    def test_desktop_is_resolved_on_demand_without_polluting_the_path_cache(self):
+        self.assertEqual(expand_windows_var('%HOME%', 'fixture-user'), '/fixture/home/')
+        self.desktop.assert_not_called()
+        self.assertEqual(expand_windows_var('%dEsKtOpDiR%notes.txt', 'fixture-user'),
+                         '/fixture/My Desktop/notes.txt')
+        self.desktop.assert_called_once_with('fixture-user', '/fixture/home/')
+        self.desktop.reset_mock()
+        self.assertEqual(expand_windows_var('%APPDATA%', 'fixture-user'), '/fixture/home/.config/')
+        self.desktop.assert_not_called()
+
+    def test_repeated_desktop_tokens_are_resolved_once_and_keep_existing_slash(self):
+        self.desktop.return_value = '/fixture/Рабочий стол/'
+        self.assertEqual(expand_windows_var('%DesktopDir%one|%DESKTOPDIR%two', 'fixture-user'),
+                         '/fixture/Рабочий стол/one|/fixture/Рабочий стол/two')
+        self.desktop.assert_called_once()
+
+    def test_desktop_resolution_does_not_borrow_another_users_path(self):
+        self.desktop.side_effect = lambda username, home: '/fixture/' + username + '/Desktop'
+        for username in ('first-user', 'second-user', 'first-user'):
+            self.assertEqual(expand_windows_var('%DesktopDir%', username),
+                             '/fixture/' + username + '/Desktop/')
+
+    def test_machine_home_does_not_resolve_desktop(self):
+        self.assertEqual(expand_windows_var('%HOME%'), '/etc/skel/')
+        self.desktop.assert_not_called()
+
+
 class WindowsUserSidDemandTests(unittest.TestCase):
     def setUp(self):
         WindowsVarExpander.clear_cache()
