@@ -146,13 +146,14 @@ original. Unknown pre-installation history cannot be reconstructed.
 | GSettings, User | Own user value or known absence, not an effective Machine default |
 | Firefox / Thunderbird, Machine | One top-level policy object with exact JSON types |
 | Chromium / Yandex Browser, Machine | One top-level policy object; managed and recommended are distinct |
+| KDE, Machine | Separate entry-value, per-entry lock and shared group-presence resources |
 
 One handler executes both its current assignments and its explicit restores.
 Browser JSON updates retain unrelated objects and later edits to them. Machine
 GSettings retains unrelated override keys, independent override files and locks.
-Restoration preserves configuration semantics, not JSON/INI formatting or the
-absence of an empty aggregate file. Invalid or unsupported shared data fails
-closed rather than being silently discarded.
+Browser JSON and GSettings restoration preserves configuration semantics, not
+JSON/INI formatting or the absence of an empty aggregate file. Invalid or
+unsupported shared data fails closed rather than being silently discarded.
 Machine override publication guards the same bytes used for the merge: a
 concurrent administrator edit rejects publication rather than losing that edit.
 Restoring an already absent key/section is a no-op, so acknowledgement retries
@@ -204,7 +205,7 @@ isolated view fails instead of silently selecting another source. Root-owned
 regular UID profiles directly under ALT's sticky `/run/dconf/user` are supported;
 untrusted writable paths and user-owned substitutions are rejected.
 
-No new automatic restore is added for Systemd, NTP, Polkit, CIFS, KDE, LAPS,
+No new automatic restore is added for Systemd, NTP, Polkit, CIFS, User KDE, LAPS,
 firewall, packages, scripts, GPP actions, arbitrary plugins or direct non-Software
 dconf assignments. Except for the fixed-name Polkit cleanup below, empty unrelated
 handlers are not constructed just to clean their outputs. Existing Source and
@@ -238,6 +239,89 @@ activation do not select the output namespace. Old API files written under GPO
 names cannot be identified automatically: reapply through the updated SDK before
 the first complete GPO cleanup. Retired Polkit journal entries are ignored, not
 deleted; the shared private state may still be needed by Source or Certificates.
+
+### Machine KDE
+
+The Machine KDE handler edits assigned entries in `/etc/xdg/<file>`. It does not
+delete the standard KDE configuration files or rebuild them from the current
+GPO alone. Unrelated keys, localized entries, nested groups, comments and empty
+groups remain in place. In particular, an empty `[KDE Action Restrictions]`
+group is meaningful and must not disappear during another setting's update.
+
+Inputs retain their existing registry layout:
+
+```text
+Software/BaseALT/Policies/KDE/<file>/<group>/<key>
+Software/BaseALT/Policies/KDELocks/<file>.<group>.<key>
+```
+
+Nested groups use `)(` between components; for example,
+`Greeter)(Wallpaper)(org.kde.image)(General`. KConfig file/group/key spelling is
+case-sensitive. Filenames must be simple basenames, not paths. Ambiguous dotted
+lock targets, unsupported syntax and untrusted files fail without truncating
+the configuration. A lock-only assignment requires one identifiable existing
+entry; it does not invent a value for a missing key.
+Repeated entries with conflicting lock markers are rejected rather than
+silently removing an existing lock during a value-only update.
+
+`KdeApplier` remains experimental. Its existing switch is
+`Software/BaseALT/Policies/GPUpdate/KdeApplier`; when unset, the existing
+`GlobalExperimental` gate applies. This change does not enable KDE handling.
+
+The private store tracks values, per-entry locks and group presence separately:
+
+- a lock-only policy changes/restores its own `[$i]` marker, not the value;
+- existing file/group immutability is not removed to unlock an entry;
+- removing a value restores its original entry or removes the newly assigned key;
+- a newly created group is removed only after its last managed entry is released,
+  and only if no unrelated content now requires the group;
+- originally present empty groups are retained.
+
+Restoration is confirmed per resource only after its file has been published
+successfully. Successful files can be acknowledged independently; originals for
+files that failed remain pending.
+
+Each changed file is prepared privately and atomically replaced, preserving its
+owner, group, permissions and extended attributes. A concurrent content or
+metadata change detected by the final revalidation rejects publication. The lock
+serializes gpupdate writers; it is not a lock respected by all other editors.
+Unchanged files are not rewritten. Symlinks, shared inodes, writable/untrusted
+inputs and oversized files are rejected. Separate files are not an atomic
+multi-file transaction.
+
+Non-destructive editing also applies to standalone SDK and `legacy` Machine
+calls; it does not extend private-state capture/restoration to them or to User KDE.
+
+#### Existing installations
+
+This fix cannot reconstruct configuration that an older gpupdate already deleted
+or overwritten. The first capture observes the actual current file, not a proven
+pre-upgrade or factory original. Neither `Previous` nor the desired GPO value is
+used to manufacture an original.
+
+Before relying on restoration for an affected installation, establish a known
+baseline: identify the owning RPM and version, compare its configuration with
+the current file and approved backups, and recover the affected entries/files
+as a separate administrator-approved operation. Preserve local changes and
+current policy intent. Do not reinstall packages, replace all XDG files or
+delete the private state automatically.
+
+#### Verification
+
+Local tests exercise the real Machine handler and the dconf/private-state
+lifecycle in isolated filesystems. They cover empty input, preservation,
+reapplication, changed/withdrawn assignments, group ownership, locks, partial
+snapshots and failed-publication retries. The optional KConfig reader test uses
+only a temporary file and private HOME/XDG directories; missing native tools
+produce an explicit skip, not native compatibility evidence.
+
+Release acceptance also needs a disposable ALT Workstation K client with the
+intended package versions. Compare clean-system behavior with empty, assigned,
+changed and withdrawn KDE GPOs. Check file contents/metadata and native KConfig
+reads. For authorization-dependent notification behavior, compare the actual
+`KAuthorized` decision in the same locale and use a fresh user profile: absence
+of a popup alone may merely reflect the yearly suppression flag. Do not change
+the development host's configuration or clock to run this check.
 
 ## Source release gate
 
