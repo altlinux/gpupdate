@@ -31,6 +31,28 @@ from gpoa_lib.util.secure_paths_config import CONFIG_PATH, SecurePathPolicy, Sec
 
 
 class OriginalPreflightTests(TestCase):
+    def test_machine_kde_failure_fails_the_pass_after_independent_handlers(self):
+        for result in (ApplierResult.failed('kde', 'private-backend-value'),
+                       ApplierResult('kde', 'partial', items=[
+                           ItemStatus('kde:key:fixture', 'set', 'failed', 'private-backend-value')])):
+            with self.subTest(status=result.status):
+                kde, independent = Mock(), Mock()
+                kde.apply.return_value = result
+                independent.apply.return_value = ApplierResult.applied('independent')
+                manager = frontend_manager.__new__(frontend_manager)
+                manager.is_machine, manager.username = True, 'fixture'
+                manager.results, manager.resource_results, manager.blocked_appliers = [], [], {}
+                manager._registry_view = Mock()
+                manager.machine_appliers = {'kde': kde, 'independent': independent}
+                with patch('frontend.frontend_manager.plugin_manager',
+                           return_value=Mock(packages_ready=True, results=[])), \
+                        patch('frontend.frontend_manager.is_root', return_value=True):
+                    with self.assertRaisesRegex(ApplicationPreflightError, 'KDE') as failure:
+                        manager.apply_parameters()
+                independent.apply.assert_called_once_with()
+                self.assertNotIn('private-backend-value', str(failure.exception))
+                self.assertIn(result, manager.resource_results)
+
     def test_secure_path_failure_logs_skipped_handlers_in_every_context(self):
         for machine, root in ((True, True), (False, True), (False, False)):
             for error in (SecurePathsError('private-config-content'),
