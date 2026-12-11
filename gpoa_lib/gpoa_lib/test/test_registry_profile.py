@@ -58,6 +58,19 @@ class RegistryProfileTests(unittest.TestCase):
             assert StorageAdapter.from_dconf_path('/etc/dconf/db/policy').get_dict() == before
         ''')
 
+    def test_locale_suffixed_registry_names_do_not_depend_on_the_reader_locale(self):
+        self.run_program('''
+            import os
+            os.environ.update(LANG='C.UTF-8', LC_ALL='C.UTF-8', LANGUAGE='C')
+            branch = 'Software/BaseALT/Policies/KDE/kdeglobals/General'
+            values = {'Name': 'base', 'Name[ru]': 'policy-ru', 'Name[de]': 'policy-de'}
+            from gpoa_lib.storage.policy_publication import publish_policy
+            publish_policy(Path('/etc/dconf/db/policy.d/policy.ini'), {branch: values})
+            view = RegistryProfileView(Dconf_registry)
+            for name, value in values.items():
+                assert view.get_key_value(branch + '/' + name) == value, (name, view.get_storage())
+        ''')
+
     def test_scalar_lookup_does_not_copy_unrelated_managed_values(self):
         self.run_program('''
             class CountedList(list):
