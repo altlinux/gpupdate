@@ -40,6 +40,7 @@ class _MultiString(list):
 
 _DCONF_NUMERIC_SEGMENT_PREFIX = 'gpupdate-numseg-'
 _DCONF_ESCAPED_SEGMENT_PREFIX = 'gpupdate-escseg-'
+_DCONF_LITERAL_SEGMENT_PREFIX = _DCONF_ESCAPED_SEGMENT_PREFIX + 'hex-'
 
 from .branch_filter import reserved_registry_key, without_branch_metadata
 from .dynamic_attributes import RegistryKeyMetadata
@@ -1396,6 +1397,11 @@ def encode_dconf_segment(segment):
     if not segment:
         return segment
 
+    # GKeyFile treats brackets as locale/section syntax while compiling or
+    # reading dconf text. Encode literal registry names independently of LANG.
+    if '[' in segment or ']' in segment:
+        return _DCONF_LITERAL_SEGMENT_PREFIX + segment.encode('utf-8').hex()
+
     if segment.startswith(_DCONF_NUMERIC_SEGMENT_PREFIX) or segment.startswith(_DCONF_ESCAPED_SEGMENT_PREFIX):
         return f'{_DCONF_ESCAPED_SEGMENT_PREFIX}{segment}'
 
@@ -1413,6 +1419,17 @@ def decode_dconf_segment(segment):
         decoded = segment[len(_DCONF_ESCAPED_SEGMENT_PREFIX):]
         if decoded.startswith(_DCONF_NUMERIC_SEGMENT_PREFIX) or decoded.startswith(_DCONF_ESCAPED_SEGMENT_PREFIX):
             return decoded
+
+    if segment.startswith(_DCONF_LITERAL_SEGMENT_PREFIX):
+        encoded = segment[len(_DCONF_LITERAL_SEGMENT_PREFIX):]
+        if re.fullmatch(r'(?:[0-9a-f]{2})+', encoded):
+            try:
+                decoded = bytes.fromhex(encoded).decode('utf-8')
+            except UnicodeDecodeError:
+                pass
+            else:
+                if '[' in decoded or ']' in decoded:
+                    return decoded
 
     if segment.startswith(_DCONF_NUMERIC_SEGMENT_PREFIX):
         decoded = segment[len(_DCONF_NUMERIC_SEGMENT_PREFIX):]
