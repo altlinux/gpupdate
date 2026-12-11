@@ -31,6 +31,8 @@ from gpoa_lib.storage.dconf_registry import (
     convert_string_dconf,
     remove_empty_values,
     flatten_dictionary,
+    encode_dconf_segment,
+    decode_dconf_segment,
 )
 
 
@@ -62,6 +64,25 @@ class GplistTestCase(unittest.TestCase):
     def test_count_empty(self):
         gl = gplist()
         self.assertEqual(gl.count(), 0)
+
+
+class LiteralRegistryNameEncodingTests(unittest.TestCase):
+    def test_brackets_are_encoded_without_colliding_with_literal_escape_names(self):
+        names = ('Name', 'Name[ru]', 'Name[de]', '1Name[ru]', '[Группа]',
+                 'gpupdate-escseg-hex-4e616d655b72755d', 'gpupdate-escseg-Name[ru]')
+        encoded = [encode_dconf_segment(name) for name in names]
+        self.assertEqual(len(set(encoded)), len(names))
+        for name, value in zip(names, encoded):
+            with self.subTest(name=name):
+                self.assertNotIn('[', value)
+                self.assertNotIn(']', value)
+                self.assertEqual(decode_dconf_segment(value), name)
+
+    def test_malformed_literal_escapes_remain_literal(self):
+        for suffix in ('', 'ff', '5', 'gg', '4e616d65', '5B72755D'):
+            name = 'gpupdate-escseg-hex-' + suffix
+            with self.subTest(name=name):
+                self.assertEqual(decode_dconf_segment(name), name)
 
 
 class SingleRegistryEntryTests(unittest.TestCase):
