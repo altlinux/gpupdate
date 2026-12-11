@@ -32,7 +32,7 @@ from ..util.logging import log
 from ..util.util import get_homedir
 
 from .applier_frontend import applier_frontend, DualContextApplier, check_enabled
-from ..applier_result import ApplierResult, ItemStatus, RESULT_SUCCESS
+from ..applier_result import ApplierResult, ItemStatus, RESULT_SUCCESS, RESULT_FAILED, STATUS_PARTIAL
 
 KDE_TOOL_PATH = '/usr/lib/kf5/bin:/usr/lib/kf6/bin:/usr/bin'
 
@@ -65,9 +65,17 @@ class kde_applier(applier_frontend):
     def apply(self):
         if self.__module_enabled:
             log('D198')
-            create_dict(self.kde_settings, self.all_kde_settings, self.locks_settings, self.locks_dict)
-            apply(self.all_kde_settings, self.locks_dict)
-            return ApplierResult.applied('kde', [ItemStatus(key='kde_settings', action='set', result=RESULT_SUCCESS)])
+            from .kde_state import assignments, apply_machine
+            try:
+                lifecycle = getattr(self.storage, 'managed_lifecycle', None)
+                current = assignments(self.storage, getattr(lifecycle, 'records', None))
+                restores = getattr(lifecycle, 'kde_restores', {})
+                items = apply_machine(current, restores, getattr(lifecycle, 'kde_group_restores', {}))
+            except Exception as exc:
+                return ApplierResult.failed('kde', type(exc).__name__)
+            if any(item.result == RESULT_FAILED for item in items):
+                return ApplierResult('kde', STATUS_PARTIAL, items=items)
+            return ApplierResult.applied('kde', items)
         else:
             log('D199')
             return ApplierResult.skipped('kde')
@@ -212,37 +220,16 @@ def apply(all_kde_settings, locks_dict, username = None):
     modified_files = set()
     errors = []
     if username is None:
-        system_path_settings = '/etc/xdg/'
-        system_files = [
-            "baloofilerc",
-            "kcminputrc",
-            "kded_device_automounterrc",
-            "kdeglobals",
-            "kscreenlockerrc",
-            "ksplashrc",
-            "kwinrc",
-            "plasma-localerc",
-            "plasmarc",
-            "powermanagementprofilesrc"
-        ]
-        for file in system_files:
-            file_to_remove = f'{system_path_settings}{file}'
-            if os.path.exists(file_to_remove):
-                os.remove(file_to_remove)
+        from ..util.kconfig import KConfigDocument, KConfigFile, policy_groups
         for file_name, sections in all_kde_settings.items():
-            file_path = f'{system_path_settings}{file_name}'
-            with open(file_path, 'w') as file:
-                for section, keys in sections.items():
-                    section = section.replace(')(', '][')
-                    file.write(f'[{section}]\n')
-                    for key, value in keys.items():
-                        lock = f"{file_name}.{section}.{key}".replace('][', ')(')
-                        if locks_dict.get(lock) == 1:
-                            file.write(f'{key}[$i]={value}\n')
-                        else:
-                            file.write(f'{key}={value}\n')
-                    file.write('\n')
-            modified_files.add(file_name)
+            original = KConfigFile.read(file_name)
+            document = KConfigDocument(original.content)
+            for section, keys in sections.items():
+                for key, value in keys.items():
+                    lock = locks_dict.get(f'{file_name}.{section}.{key}')
+                    document.set(policy_groups(section), key, value, locked=lock)
+            if original.publish(document.to_bytes()):
+                modified_files.add(file_name)
     else:
         if kde_applier_user.kde_version not in (5, 6):
             raise RuntimeError('Unable to determine KDE configuration tool version')

@@ -275,7 +275,8 @@ class frontend_manager:
     def _collect_result(self, name, apply_result, elapsed=None):
         if isinstance(apply_result, ApplierResult):
             self.results.append(apply_result)
-            if name in ('control', 'gsettings', 'firefox', 'thunderbird', 'chromium', 'yandex_browser'):
+            if name in ('control', 'gsettings', 'firefox', 'thunderbird', 'chromium', 'yandex_browser') or (
+                    name == 'kde' and self.is_machine):
                 if hasattr(self, 'resource_results'):
                     self.resource_results.append(apply_result)
             logdata = {
@@ -505,6 +506,10 @@ class frontend_manager:
                                 and (result.status in ('failed', 'partial') or result.failed_count)})
         if file_failures:
             raise ApplicationPreflightError('File preference application failed: ' + ', '.join(file_failures))
+        if self.is_machine and any(result.name == 'kde' and
+                                   (result.status == 'failed' or result.failed_count)
+                                   for result in self.results):
+            raise ApplicationPreflightError('Machine KDE settings failed')
         if getattr(self, '_registry_view', None) is not None:
             failed = sorted({result.name for result in self.results
                              if result.name in ('control', 'firefox', 'thunderbird', 'chromium',

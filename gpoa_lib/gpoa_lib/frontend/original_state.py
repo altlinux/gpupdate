@@ -52,7 +52,7 @@ BROWSERS = {
                        (('/etc/opt/yandex/browser/policies/managed/policies.json', ''),
                         ('/etc/opt/yandex/browser/policies/recommended/policies.json', '/Recommended'))),
 }
-SUPPORTED_HANDLERS = ('control', 'gsettings', *BROWSERS)
+SUPPORTED_HANDLERS = ('control', 'gsettings', *BROWSERS, 'kde')
 
 
 def _flat(storage, *, effective=True):
@@ -73,6 +73,8 @@ def pending_original_paths(data, known, *, is_machine):
     aliases = set()
     if is_machine:
         branches.extend((CONTROL, GSETTINGS + 'Locks', *(entry[1] for entry in BROWSERS.values())))
+        from .kde_state import KDE, KDE_LOCKS
+        branches.extend((KDE, KDE_LOCKS))
     else:
         aliases = {path.casefold() for path in WINDOWS_GSETTINGS}
     from ..storage.managed_scope import registry_identity
@@ -84,6 +86,8 @@ def pending_original_paths(data, known, *, is_machine):
         for key in values:
             path = branch + '/' + key
             folded = path.casefold()
+            if is_machine and folded == 'software/basealt/policies/kde/plasma/update':
+                continue  # User refresh control, not a Machine configuration entry.
             if (registry_identity(path) not in historical and
                     (folded in aliases or any(_under(path, candidate) for candidate in branches))):
                 pending.add(registry_identity(path))
@@ -290,6 +294,8 @@ class OriginalCapture(_AliasPreparation):
         self.failures = {}
         self.restorations = {}
         self.machine_restores = {}
+        self.kde_restores = {}
+        self.kde_group_restores = {}
         self.resets = []
         self._completed = set()
         self._completed_resources = set()
@@ -300,6 +306,17 @@ class OriginalCapture(_AliasPreparation):
     def _resource(path, uid=None):
         from .appliers.control import control_subst
         folded = path.casefold()
+        if uid is None:
+            from .kde_state import KDE, KDE_LOCKS, key_resource
+            if _under(path, KDE) or _under(path, KDE_LOCKS):
+                if folded == (KDE + '/Plasma/Update').casefold():
+                    return None, None
+                try:
+                    return 'kde', key_resource(path)
+                except ValueError:
+                    # Preserve handler membership, but let KDE preparation
+                    # reject this input without aborting unrelated handlers.
+                    return 'kde', 'kde:invalid:' + path
         if _under(path, CONTROL):
             return 'control', 'control:' + control_subst(path.rpartition('/')[2]).casefold()
         if _under(path, GSETTINGS) or _under(path, GSETTINGS + 'Locks'):
@@ -322,6 +339,8 @@ class OriginalCapture(_AliasPreparation):
 
     @staticmethod
     def _handler(resource):
+        if resource.startswith('kde:'):
+            return 'kde'
         if resource.startswith('control:'):
             return 'control'
         if resource.startswith('gsettings:'):
@@ -356,6 +375,25 @@ class OriginalCapture(_AliasPreparation):
 
     def _requests(self, handler):
         data = _flat(self.storage)
+        if handler == 'kde':
+            from .kde_state import assignments, observe, observe_group, observe_lock
+            snapshots = {}
+            requests, groups = [], {}
+            current = getattr(self, '_kde_current', None)
+            if current is None:
+                current = assignments(self.storage, self.records)
+            for resource, (target, _, _) in current.items():
+                is_lock = resource.startswith('kde:lock:')
+                reader = observe_lock if is_lock else observe
+                requests.append(OriginalRequest(target.path, resource,
+                    lambda target=target, reader=reader: reader(target, snapshots),
+                    (target.lock_path,) if is_lock else ()))
+                for group in target.group_targets:
+                    groups.setdefault(group.resource, (group, target.path))
+            requests.extend(OriginalRequest(path, resource,
+                lambda group=group: observe_group(group, snapshots))
+                for resource, (group, path) in groups.items())
+            return requests
         if handler == 'control':
             from .appliers.control import control_subst
             aliases = self._control_aliases(self.storage)
@@ -425,7 +463,15 @@ class OriginalCapture(_AliasPreparation):
         resource, path = record['resource'], record['path']
         handler = self._handler(resource)
         value = self.store.value(record)
-        if handler == 'gsettings':
+        if handler == 'kde':
+            from .kde_state import original, original_group, original_lock
+            if resource.startswith('kde:group:'):
+                self.kde_group_restores[resource] = original_group(value, resource)
+            elif resource.startswith('kde:lock:'):
+                self.kde_restores[resource] = original_lock(value, resource)
+            else:
+                self.kde_restores[resource] = original(value, resource)
+        elif handler == 'gsettings':
             from gi.repository import Gio, GLib
             schema, _, key = path.rpartition('/')[2].rpartition('.')
             isolated = self.uid is not None and getattr(self.storage, '_contextual', False) is True
@@ -473,7 +519,7 @@ class OriginalCapture(_AliasPreparation):
         return [request for request in requests if request.resource not in self.unavailable_controls], captured
 
     @classmethod
-    def assignment_resources(cls, paths, uid=None, *, windows_mapping=True):
+    def assignment_resources(cls, paths, uid=None, *, windows_mapping=True, records=None):
         """Classify accepted targets without constructing handlers or reading OS state."""
         windows = {key.casefold() for key in WINDOWS_GSETTINGS}
         resources = set()
@@ -485,6 +531,17 @@ class OriginalCapture(_AliasPreparation):
                 continue
             if resource is not None:
                 resources.add(resource)
+                if handler == 'kde' and not resource.startswith('kde:invalid:'):
+                    from .kde_state import KDE, KdeTarget
+                    if _under(path, KDE):
+                        target = KdeTarget.from_path(path)
+                        resources.update(group.resource for group in target.group_targets)
+        if uid is None:
+            from .kde_state import KdeTarget
+            for resource, record in (records or {}).items():
+                if resource.startswith(('kde:key:', 'kde:lock:')) and resource in resources:
+                    target = KdeTarget.from_path(record['path'])
+                    resources.update(group.resource for group in target.group_targets)
         return frozenset(resources)
 
     def capture(self):
@@ -504,7 +561,15 @@ class OriginalCapture(_AliasPreparation):
         managed = getattr(self.storage, '_managed', None)
         paths = assignment_paths(managed) if managed is not None else tuple(_flat(self.storage, effective=False))
         self.current.update(self.assignment_resources(paths, self.uid,
-                            windows_mapping=check_windows_mapping_enabled(self.storage)))
+                            windows_mapping=check_windows_mapping_enabled(self.storage), records=self.records))
+        if self.uid is None and check_enabled(self.storage, 'KdeApplier', True):
+            try:
+                from .kde_state import assignments
+                self._kde_current = assignments(self.storage, self.records)
+                self.current.update(group.resource for target, _, _ in self._kde_current.values()
+                                    for group in target.group_targets)
+            except Exception as exc:
+                self.failures['kde'] = 'KDE target preparation failed: ' + original_state_error(exc)
         if self.source == 'domain' and self.complete:
             promotions = {resource: self.records[resource]['capture_id']
                           for resource in self.current & self.records.keys()
@@ -522,12 +587,13 @@ class OriginalCapture(_AliasPreparation):
                     ('gsettings', 'GSettingsApplierUser' if self.uid is not None else 'GSettingsApplier')]
         if self.uid is None:
             handlers.extend((name, definition[0]) for name, definition in BROWSERS.items())
+            handlers.append(('kde', 'KdeApplier'))
         for handler, flag in handlers:
             if handler == 'control' and self.uid is not None or handler in self.failures:
                 continue
             removed = [self.records[resource] for resource in sorted(self.plan.restore)
                        if self._handler(resource) == handler]
-            if not check_enabled(self.storage, flag, False):
+            if not check_enabled(self.storage, flag, handler == 'kde'):
                 if removed:
                     self.failures[handler] = 'Original-state restoration requires an enabled handler'
                 continue
@@ -541,7 +607,11 @@ class OriginalCapture(_AliasPreparation):
                     self.records.update((record['resource'], record) for record in captured)
                     for request in requests:
                         self._completed_resources.add(request.resource)
-                        self._completed.update(registry_identity(path) for path in (request.path, *request.aliases))
+                        if request.resource.startswith('kde:group:'):
+                            continue  # Group presence does not capture an entry value.
+                        paths = (request.aliases if request.resource.startswith('kde:lock:') else
+                                 (request.path, *request.aliases))
+                        self._completed.update(registry_identity(path) for path in paths)
                 if removed and not self.store.writable():
                     raise OriginalStateError('An administrator must restore private original state')
                 for record in removed:

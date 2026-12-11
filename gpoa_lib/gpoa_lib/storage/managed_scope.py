@@ -40,9 +40,10 @@ def _browser_branches():
 
 
 def registry_identity(path):
-    """Registry branches fold case; emitted browser JSON names do not."""
+    """Registry branches fold case; emitted browser/KConfig names do not."""
     path = normalize_path(path)
-    for branch in _browser_branches():
+    for branch in (*_browser_branches(), 'Software/BaseALT/Policies/KDE',
+                   'Software/BaseALT/Policies/KDELocks'):
         if within_branch(path, branch) and len(path) > len(branch):
             return branch.casefold() + path[len(branch):]
     return path.casefold()

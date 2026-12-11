@@ -652,6 +652,8 @@ class RegistryProfileView:
         if lifecycle is not None and name in ('control', 'gsettings', 'firefox', 'thunderbird',
                                               'chromium', 'yandex_browser'):
             return lifecycle.required(name)
+        if lifecycle is not None and name == 'kde' and self.uid is None:
+            return lifecycle.required(name)
         from ..handler_catalog import builtin_handlers
         spec = builtin_handlers().get(name)
         branches = spec.branches if spec is not None else ()

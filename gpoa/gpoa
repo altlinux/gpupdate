@@ -364,11 +364,13 @@ class gpoa_controller:
             if source == 'domain' and complete:
                 # Protect recorded aliases conservatively, without consulting
                 # handler switches, effective values or OS readers.
-                resources = OriginalCapture.assignment_resources(paths, self.policy_uid)
+                resources = OriginalCapture.assignment_resources(paths, self.policy_uid,
+                                                                 records=self._original_records)
                 promoted = self._original_store.promote_domain(
                     {resource: capture_id for resource, capture_id in local.items()
-                     if resource in resources or OriginalCapture._resource(
-                         self._original_records[resource]['path'], self.policy_uid)[1] in resources})
+                     if resource in resources or (not resource.startswith('kde:') and
+                         OriginalCapture._resource(
+                             self._original_records[resource]['path'], self.policy_uid)[1] in resources)})
                 self._original_records.update(promoted)
         except BranchFilterError:
             raise
@@ -383,7 +385,9 @@ class gpoa_controller:
         from gpoa_lib.frontend.original_state import pending_original_paths
         data = Dconf_registry.global_registry_dict
         known = {path for record in self._original_records.values()
-                 for path in (record['path'], *record['aliases'])}
+                 if not record['resource'].startswith('kde:group:')
+                 for path in ((*record['aliases'],) if record['resource'].startswith('kde:lock:')
+                              else (record['path'], *record['aliases']))}
         keys = pending_original_paths(data, known, is_machine=self.is_machine)
         if keys:
             # Publish with the policy itself so a retry can distinguish an
@@ -413,9 +417,10 @@ class gpoa_controller:
             flags = {'gsettings': 'GSettingsApplierUser' if self.policy_uid is not None else 'GSettingsApplier'}
             if self.policy_uid is None:
                 flags.update(control='ControlApplier')
+                flags.update(kde='KdeApplier')
                 flags.update({name: entry[0] for name, entry in BROWSERS.items()})
             self._original_failures = {name: error for name, error in self._original_failures.items()
-                                       if name in flags and check_enabled(self._registry_view, flags[name], False)}
+                                        if name in flags and check_enabled(self._registry_view, flags[name], name == 'kde')}
             return
         from gpoa_lib.storage.managed_scope import assignment_context
         self._registry_view.validate_snapshot()
