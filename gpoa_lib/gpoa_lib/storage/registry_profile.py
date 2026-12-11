@@ -371,7 +371,9 @@ def _read_literals(profile, deadline, env, identity, *, worker=False):
             continue
         keyfile = GLib.KeyFile()
         try:
-            keyfile.load_from_data(text, len(text.encode('utf-8')), GLib.KeyFileFlags.NONE)
+            # Locale suffixes are literal registry names, not translations of
+            # the reader's own settings. Never discard keys in another locale.
+            keyfile.load_from_data(text, len(text.encode('utf-8')), GLib.KeyFileFlags.KEEP_TRANSLATIONS)
             for group in keyfile.get_groups()[0]:
                 section = decode_dconf_path(normalize_path(root + '/' + group))
                 if not _registry_section(section):
